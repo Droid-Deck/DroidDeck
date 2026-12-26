@@ -28,6 +28,9 @@ object EaAuth {
     const val REDIRECT = "qrc:///html/login_successful.html"
     private const val REFRESH_MARGIN_MS = 5 * 60 * 1000L
     private val refreshLock = Any()
+    /** Counts sign-ins and sign-outs. A token refresh is neither. */
+    @Volatile internal var signIns = 0
+        private set
     private val random = SecureRandom()
 
     private val PC_SIGN_KEYS = mapOf(
@@ -164,7 +167,10 @@ object EaAuth {
             .put("persona_id", player?.personaId.orEmpty())
             .put("display_name", player?.displayName.orEmpty())
             .put("ea_id", player?.eaId.orEmpty())
-        StoreAccounts.write(context.applicationContext, Store.EA, record)
+        synchronized(refreshLock) {
+            signIns++
+            StoreAccounts.write(context.applicationContext, Store.EA, record)
+        }
     }
 
     private fun fresh(a: Account) = a.expiresAt - System.currentTimeMillis() > REFRESH_MARGIN_MS || a.refreshToken.isEmpty()
@@ -258,6 +264,9 @@ object EaAuth {
 
     /** Waits for any refresh in progress, so it cannot write the sign-in back afterwards. */
     fun signOut(context: Context) {
-        synchronized(refreshLock) { StoreAccounts.clear(context.applicationContext, Store.EA) }
+        synchronized(refreshLock) {
+            signIns++
+            StoreAccounts.clear(context.applicationContext, Store.EA)
+        }
     }
 }

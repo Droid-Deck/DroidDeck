@@ -26,6 +26,7 @@ object EaLsx {
     private const val CHALLENGE_VERSION = "10,5,30,15625"
     private const val LANGUAGES = "ar_SA,de_DE,en_US,es_ES,es_MX,fr_FR,it_IT,ja_JP,ko_KR,pl_PL,pt_BR,ru_RU,zh_CN,zh_TW"
     private val CLIENT_NAME = Regex("[A-Za-z0-9._-]{1,128}")
+    private const val ACCOUNT_CHANGED = "refused, the EA account changed since launch"
     /** EA's own launcher and web clients. Their codes act for the whole account, so no session gets one. */
     private val LAUNCHER_CLIENTS = setOf(EaAuth.CLIENT_ID, "ORIGIN_PC", "ORIGIN_JS_SDK", "ORIGIN_SPA_ID")
 
@@ -52,6 +53,8 @@ object EaLsx {
         val token: String = "",
         val tokenExpiresAt: Long = 0L,
         val contentIds: Set<String> = emptySet(),
+        val userId: String = "",
+        val signIns: Int = EaAuth.signIns,
     ) {
         val validToken: String? get() = token.takeIf { it.isNotEmpty() && System.currentTimeMillis() < tokenExpiresAt }
     }
@@ -60,7 +63,8 @@ object EaLsx {
     class Message(val recipient: String, val id: String, val name: String, val attrs: Map<String, String>, val children: List<Pair<String, String>>)
 
     interface Account {
-        val userId: String
+        /** Null when no account is saved. */
+        val userId: String?
         val personaId: String
         val persona: String
         fun authCode(clientId: String, scope: String?): String
@@ -75,7 +79,10 @@ object EaLsx {
     @Volatile internal var generation = 0
     /** The first trusted session of the current launch, the only one that may license it or get an auth token. */
     private val holder = java.util.concurrent.atomic.AtomicReference<Session?>(null)
-    /** The game SDK's own session, trusted for codes and entitlements beside a [holder] that asked for a licence. */
+    /**
+     * The game SDK's own session, trusted for codes and entitlements beside a [holder] that asked for a licence.
+     * It keeps them when the holder leaves: a game may close its activation connection while its SDK is in use.
+     */
     private val gameSession = java.util.concurrent.atomic.AtomicReference<Session?>(null)
     private val sessionNumbers = java.util.concurrent.atomic.AtomicInteger()
     private var server: ServerSocket? = null
@@ -198,9 +205,20 @@ object EaLsx {
     /** Trust and eviction exclude each other: an evicted session never becomes trusted, a trusted one is never evicted. */
     internal fun promote(session: Session, matches: Boolean) {
         synchronized(sessions) {
-            session.trusted = matches && !session.evicted && session.born == generation &&
-                (holder.compareAndSet(null, session) || joinsHolder(session))
+            val admissible = matches && !session.evicted && session.born == generation
+            if (!admissible) {
+                release(session)
+                session.askedLicence = false
+            }
+            session.trusted = admissible && (holds(session) || holder.compareAndSet(null, session) || joinsHolder(session))
         }
+    }
+
+    private fun holds(session: Session) = holder.get() === session || gameSession.get() === session
+
+    private fun release(session: Session) {
+        holder.compareAndSet(session, null)
+        gameSession.compareAndSet(session, null)
     }
 
     private fun joinsHolder(session: Session): Boolean {
@@ -277,8 +295,7 @@ object EaLsx {
         } catch (e: Exception) {
             why = e.javaClass.simpleName
         } finally {
-            holder.compareAndSet(session, null)
-            gameSession.compareAndSet(session, null)
+            release(session)
             note("game disconnected, session ${session.number} ($why)")
             runCatching { client.close() }
         }
@@ -439,8 +456,12 @@ object EaLsx {
             }
             "RequestLicense" -> {
                 if (isFirst(session)) session.askedLicence = true
-                val token = who?.takeIf { isFirst(session) }?.license(g?.contentId.orEmpty(), m.attrs["RequestTicket"].orEmpty(), m.attrs["TicketEngine"].orEmpty())?.takeIf { isFirst(session) }.orEmpty()
-                tag("RequestLicenseResponse", "License" to token)
+                val token = who?.takeIf { isFirst(session) }?.let { first ->
+                    val license = if (sameAccount(first)) first.license(g?.contentId.orEmpty(), m.attrs["RequestTicket"].orEmpty(), m.attrs["TicketEngine"].orEmpty()) else null
+                    if (sameAccount(first)) license?.takeIf { isFirst(session) }
+                    else null.also { note("session ${session.number} RequestLicense $ACCOUNT_CHANGED") }
+                }
+                tag("RequestLicenseResponse", "License" to token.orEmpty())
             }
             "QueryEntitlements" -> {
                 val group = m.attrs["Group"].orEmpty()
@@ -467,20 +488,31 @@ object EaLsx {
         }
     }
 
+    /** The saved account is still the launch's. A launch without a user id accepts the one a refresh fills in. */
+    private fun sameAccount(who: Account): Boolean {
+        val launch = game ?: return false
+        val userId = who.userId ?: return false
+        return if (launch.userId.isNotEmpty()) userId == launch.userId else launch.signIns == EaAuth.signIns
+    }
+
+    private fun refusal(session: Session, who: Account?): String? = when {
+        who == null || !session.trusted -> "refused as untrusted"
+        !sameAccount(who) -> ACCOUNT_CHANGED
+        else -> null
+    }
+
     /** Asks [who] on behalf of a trusted [session] and logs how it ended, never what EA returned. */
     private fun <T> forTrusted(session: Session, who: Account?, request: String, granted: (T) -> String = { "granted" }, ask: (Account) -> T): T? {
         fun log(outcome: String) = note("session ${session.number} $request $outcome")
-        val result = who?.takeIf { session.trusted }?.let { runCatching { ask(it) } }
-        if (result == null || !session.trusted) {
-            log("refused as untrusted")
-            return null
-        }
+        refusal(session, who)?.let { log(it); return null }
+        val result = runCatching { ask(who!!) }
+        refusal(session, who)?.let { log(it); return null }
         return result.onSuccess { log(granted(it)) }.onFailure { log("failed at EA (${safeReason(it)})") }.getOrNull()
     }
 
-    private class AppAccount(private val app: Context) : Account {
+    internal class AppAccount(private val app: Context) : Account {
         private val saved get() = EaAuth.load(app)
-        override val userId: String get() = saved?.userId.orEmpty()
+        override val userId: String? get() = saved?.userId
         override val personaId: String get() = saved?.personaId.orEmpty()
         override val persona: String get() = saved?.eaId?.ifEmpty { null } ?: saved?.displayName.orEmpty()
 
