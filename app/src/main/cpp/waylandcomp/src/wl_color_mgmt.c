@@ -1093,14 +1093,34 @@ static void cm_surface_resource_destroy(struct wl_resource *r) {
     cs->pending_dirty = 1;
 }
 
-void droiddeck_color_commit(struct wl_resource *surface) {
-    if (atomic_load(&g_gate) != 1) return;
+int droiddeck_color_take(struct wl_resource *surface, void **desc_out) {
+    *desc_out = NULL;
+    if (atomic_load(&g_gate) != 1) return 0;
     struct cm_surf *cs = surf_of(surface);
-    if (!cs || !cs->pending_dirty) return;
+    if (!cs || !cs->pending_dirty) return 0;
     cs->pending_dirty = 0;
-    if (cs->pending == cs->current) return;
+    *desc_out = cs->pending;
+    cs->pending = NULL;
+    return 1;
+}
+
+void droiddeck_color_discard(void *desc) {
+    desc_unref(desc);
+}
+
+void droiddeck_color_apply(struct wl_resource *surface, void *desc, int dirty) {
+    struct cm_desc *next = desc;
+    if (!dirty || atomic_load(&g_gate) != 1) {
+        desc_unref(next);
+        return;
+    }
+    struct cm_surf *cs = surf_of(surface);
+    if (!cs || next == cs->current) {
+        desc_unref(next);
+        return;
+    }
     struct cm_desc *old = cs->current;
-    cs->current = desc_ref(cs->pending);
+    cs->current = next;
     char who[160];
     describe_surface(surface, who, sizeof(who));
     if (cs->current) {
@@ -1119,6 +1139,12 @@ void droiddeck_color_commit(struct wl_resource *surface) {
         droiddeck_log(TAG, "%s: image description #%u removed - its frames are sRGB again", who, old->c.identity);
     }
     desc_unref(old);
+}
+
+void droiddeck_color_commit(struct wl_resource *surface) {
+    void *desc = NULL;
+    int dirty = droiddeck_color_take(surface, &desc);
+    droiddeck_color_apply(surface, desc, dirty);
 }
 
 const struct droiddeck_color *droiddeck_color_of(struct wl_resource *surface) {

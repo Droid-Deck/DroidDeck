@@ -55,6 +55,11 @@ static void wl_list_insert_list(struct wl_list *list, struct wl_list *other) {
 }
 static int wl_list_length(const struct wl_list *l) { int n = 0; for (struct wl_list *e = l->next; e != l; e = e->next) n++; return n; }
 #define wl_container_of(ptr, sample, member) (__typeof__(sample))((char *)(ptr) - offsetof(__typeof__(*sample), member))
+#define wl_list_for_each(pos, head, member) \
+    for (pos = wl_container_of((head)->next, pos, member); &pos->member != (head); pos = wl_container_of(pos->member.next, pos, member))
+#define wl_list_for_each_safe(pos, tmp, head, member) \
+    for (pos = wl_container_of((head)->next, pos, member), tmp = wl_container_of(pos->member.next, tmp, member); \
+         &pos->member != (head); pos = tmp, tmp = wl_container_of(pos->member.next, tmp, member))
 
 struct dmabuf_buffer { int fd[4]; int n_planes; int ahb; };
 struct wl_resource { struct wl_list link; struct wl_listener *listener; struct dmabuf_buffer *db; int released, destroyed; };
@@ -86,7 +91,7 @@ struct wl_event_source { int fd; int (*fd_cb)(int, uint32_t, void *); int (*time
 struct wl_event_loop;
 struct wl_display;
 static struct wl_display *g_display;
-static struct wl_event_source sources[32];
+static struct wl_event_source sources[128];
 static int n_sources;
 static struct wl_event_loop *wl_display_get_event_loop(struct wl_display *d) { (void)d; return NULL; }
 static struct wl_event_source *wl_event_loop_add_fd(struct wl_event_loop *l, int fd, uint32_t mask,
@@ -124,6 +129,7 @@ static int ahb_swapchain_has_ahb(const struct dmabuf_buffer *b) { return b->ahb;
 static int64_t rect_area(const int32_t *r, int bw, int bh) { (void)bw; (void)bh; return (int64_t)r[2] * r[3]; }
 
 struct damage_list { int32_t r[DAMAGE_RECTS][4]; int n; };
+struct region { int set, exact; int x, y, w, h; };
 struct surface {
     struct wl_resource *resource, *xdg_toplevel;
     int toplevel_committed;
@@ -135,25 +141,82 @@ struct surface {
     int pending_dst[2], pending_opaque[4];
     struct damage_list pending_damage_buf, pending_damage_local;
     struct wl_list pending_frames, pending_feedback;
+    struct wl_list children, child_link, sub_pos_updates;
+    int sub_x, sub_y, sub_pending_x, sub_pending_y, sub_pending;
     struct surface_state *waiting;
     struct wl_event_source *waiting_source, *waiting_timer;
     int waiting_fd;
     int64_t waiting_since_ns;
 };
+struct constraint {
+    struct wl_list link;
+    struct wl_resource *resource, *pointer;
+    struct surface *surface;
+    int is_lock, active, defunct;
+    struct region region, pending_region;
+    int pending_region_set;
+    int hint_set, pending_hint_set;
+    double hint_x, hint_y, pending_hint_x, pending_hint_y;
+    struct wl_list pending_updates;
+};
+struct constraint_update {
+    struct wl_list state_link;
+    struct wl_list constraint_link;
+    struct constraint *constraint;
+    int hint_set;
+    double hint_x, hint_y;
+    int region_set;
+    struct region region;
+};
+static struct wl_list g_constraints;
+static double g_ptr_x, g_ptr_y;
+static int g_ptr_known;
+static int g_cursor_composite;
+static int atomic_load(int *p) { return *p; }
+static int log_budget(void) { return 0; }
+static void schedule_render(void) {}
+static void constraint_origin(struct constraint *k, int *ox, int *oy) { (void)k; *ox = 0; *oy = 0; }
+static void confine_clamp(struct constraint *k, double *x, double *y) {
+    if (k->region.set && *x >= k->region.x + k->region.w) *x = k->region.x + k->region.w - 1;
+    if (k->region.set && *y >= k->region.y + k->region.h) *y = k->region.y + k->region.h - 1;
+}
+
+static void *color_pending, *color_current;
+static int color_pending_dirty, color_discards;
+static int droiddeck_color_take(struct wl_resource *surface, void **desc_out) {
+    (void)surface;
+    *desc_out = NULL;
+    if (!color_pending_dirty) return 0;
+    color_pending_dirty = 0;
+    *desc_out = color_pending;
+    color_pending = NULL;
+    return 1;
+}
+static void droiddeck_color_discard(void *desc) { if (desc) color_discards++; }
+static void droiddeck_color_apply(struct wl_resource *surface, void *desc, int dirty) {
+    (void)surface;
+    if (!dirty) { droiddeck_color_discard(desc); return; }
+    color_current = desc;
+}
+
 static void send_toplevel_configure(struct surface *s) { (void)s; }
 struct wl_client;
 static struct surface surf;
 
+SUB_POS_STRUCT
 STATE_STRUCT
 
 static int applies, applied_attach, applied_frames, applied_opaque, applied_damage;
 static struct wl_resource *applied_buffer;
+static void constraints_state_take(struct surface *s, struct wl_list *out);
+static void constraints_state_discard(struct wl_list *list);
+static void constraints_state_merge(struct wl_list *older, struct wl_list *newer);
+static void constraints_state_apply(struct surface *s, struct wl_list *list);
 static void surface_state_apply(struct surface *s, struct surface_state *st);
 
 FUNCTIONS
 
 static void surface_state_apply(struct surface *s, struct surface_state *st) {
-    (void)s;
     dd_frame_acquire_clear(&st->frame_acquire);
     applies++;
     applied_attach = st->attach;
@@ -165,9 +228,14 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
     struct wl_resource *r, *t;
     wl_resource_for_each_safe(r, t, &st->frames) wl_resource_destroy(r);
     feedback_discard_all(&st->feedback);
+    sub_pos_apply(&st->sub_positions);
+    constraints_state_apply(s, &st->constraint_updates);
+    droiddeck_color_apply(s->resource, st->color_desc, st->color_dirty);
+    st->color_desc = NULL;
+    st->color_dirty = 0;
 }
 
-static struct wl_resource frame_res[16];
+static struct wl_resource frame_res[64];
 static int n_frames;
 static void attach(struct wl_resource *b) {
     if (surf.pending_buffer) wl_list_remove(&surf.pending_buffer_destroy.link);
@@ -183,6 +251,8 @@ static void commit(void) { surface_commit(NULL, NULL); }
 int main(void) {
     wl_list_init(&surf.pending_frames); wl_list_init(&surf.pending_feedback);
     wl_list_init(&surf.pending_buffer_destroy.link);
+    wl_list_init(&surf.children); wl_list_init(&surf.child_link); wl_list_init(&surf.sub_pos_updates);
+    wl_list_init(&g_constraints);
     surf.waiting_fd = -1;
     struct dmabuf_buffer d1 = {{10, -1}, 1, 0}, d2 = {{11, -1}, 1, 0}, d3 = {{12, -1}, 1, 0}, dz = {{13, -1}, 1, 1};
     struct wl_resource b1 = {.db = &d1}, b2 = {.db = &d2}, b3 = {.db = &d3}, bz = {.db = &dz};
@@ -295,6 +365,80 @@ int main(void) {
     dispatch(0);
     CHECK(applies == 12 && applied_buffer == &b2 && !surf.waiting, "final b2 applied once ready");
     CHECK(g_pace.replaced == replaced_before && g_perf.commit_wait_limits == limits_before, "no livelock timeouts");
+
+    /* Color description, subsurface positions, and pointer constraints stay bound to their owning commit. */
+    struct surface child = {0};
+    wl_list_init(&child.children); wl_list_init(&child.sub_pos_updates);
+    wl_list_insert(surf.children.prev, &child.child_link);
+    struct constraint lock_k = {.surface = &surf, .is_lock = 1, .active = 1};
+    struct constraint conf_k = {.surface = &surf, .is_lock = 0, .active = 1};
+    wl_list_init(&lock_k.pending_updates); wl_list_init(&conf_k.pending_updates);
+    wl_list_insert(g_constraints.prev, &lock_k.link);
+    wl_list_insert(g_constraints.prev, &conf_k.link);
+    int c1 = 1, c2 = 2;
+
+    /* Early promotion of finished A while unfinished B is committed must not consume B's updates. */
+    ready[11] = 0; ready[12] = 0;
+    clock_ns = 30000000000;
+    color_pending = &c1; color_pending_dirty = 1;
+    child.sub_pending_x = 10; child.sub_pending_y = 20; child.sub_pending = 1;
+    lock_k.pending_hint_set = 1; lock_k.pending_hint_x = 100; lock_k.pending_hint_y = 200;
+    conf_k.pending_region_set = 1; conf_k.pending_region = (struct region){.set = 1, .x = 0, .y = 0, .w = 300, .h = 300};
+    attach(&b2); commit();
+    CHECK(applies == 12 && color_current == NULL && child.sub_x == 0 && !lock_k.hint_set && !conf_k.region.set,
+          "A updates held until A applies");
+
+    clock_ns += 20000000;
+    ready[11] = 1;
+    color_pending = &c2; color_pending_dirty = 1;
+    child.sub_pending_x = 30; child.sub_pending_y = 40; child.sub_pending = 1;
+    lock_k.pending_hint_set = 1; lock_k.pending_hint_x = 500; lock_k.pending_hint_y = 600;
+    conf_k.pending_region_set = 1; conf_k.pending_region = (struct region){.set = 1, .x = 0, .y = 0, .w = 700, .h = 700};
+    attach(&b3); commit();
+    CHECK(applies == 13 && applied_buffer == &b2, "finished A promoted on B commit");
+    CHECK(color_current == &c1 && child.sub_x == 10 && child.sub_y == 20, "A keeps its own color and child pos");
+    CHECK(lock_k.hint_set && lock_k.hint_x == 100 && lock_k.hint_y == 200 && g_ptr_x == 100 && g_ptr_y == 200,
+          "A keeps its own lock hint");
+    CHECK(conf_k.region.set && conf_k.region.w == 300, "A keeps its own confine region");
+
+    clock_ns += 20000000;
+    ready[12] = 1;
+    dispatch(0);
+    CHECK(applies == 14 && applied_buffer == &b3, "B applies once ready");
+    CHECK(color_current == &c2 && child.sub_x == 30 && child.sub_y == 40, "B applies its own color and child pos");
+    CHECK(lock_k.hint_x == 500 && lock_k.hint_y == 600 && g_ptr_x == 500 && g_ptr_y == 600, "B applies its own lock hint");
+    CHECK(conf_k.region.w == 700, "B applies its own confine region");
+
+    /* Merge of unfinished A into unfinished B preserves non-overridden A updates and discards overridden ones. */
+    ready[11] = 0; ready[12] = 0;
+    const int discards_before = color_discards;
+    clock_ns = 40000000000;
+    color_pending = &c1; color_pending_dirty = 1;
+    child.sub_pending_x = 11; child.sub_pending_y = 22; child.sub_pending = 1;
+    lock_k.pending_hint_set = 1; lock_k.pending_hint_x = 111; lock_k.pending_hint_y = 222;
+    conf_k.pending_region_set = 1; conf_k.pending_region = (struct region){.set = 1, .x = 0, .y = 0, .w = 333, .h = 333};
+    attach(&b2); commit();
+    clock_ns += 10000000;
+    lock_k.pending_hint_set = 1; lock_k.pending_hint_x = 444; lock_k.pending_hint_y = 555;
+    attach(&b3); commit();
+    CHECK(applies == 14 && surf.waiting && color_discards == discards_before, "merge keeps A color alive when B has none");
+    ready[12] = 1;
+    dispatch(0);
+    CHECK(applies == 15 && applied_buffer == &b3 && color_current == &c1 && child.sub_x == 11 && child.sub_y == 22,
+          "merged commit preserves A color and child pos");
+    CHECK(lock_k.hint_x == 444 && lock_k.hint_y == 555 && conf_k.region.w == 333,
+          "merged commit applies B hint and preserves A confine region");
+
+    /* Overriding color on merge discards A's color description cleanly. */
+    ready[11] = 0; ready[12] = 0;
+    color_pending = &c1; color_pending_dirty = 1;
+    attach(&b2); commit();
+    color_pending = &c2; color_pending_dirty = 1;
+    attach(&b3); commit();
+    CHECK(color_discards == discards_before + 1, "overridden color description discarded on merge");
+    ready[12] = 1;
+    dispatch(0);
+    CHECK(applies == 16 && color_current == &c2, "newer color description applied");
     puts("PASS");
     return 0;
 }
@@ -310,10 +454,16 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         functions = '\n'.join(re.search(pattern, source, re.M).group(0) for pattern in
                               (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown, \*g_unwaited;$')) + '\n' + '\n'.join(
             function(source, name) for name in
-            ('note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'state_unfinished_fd',
+            ('note_damage', 'sub_pos_update_free', 'sub_pos_updates_clear', 'sub_pos_take', 'sub_pos_merge',
+             'sub_pos_apply', 'constraint_update_free', 'constraints_state_take', 'constraints_state_discard',
+             'constraints_state_merge', 'constraints_state_apply',
+             'on_state_buffer_destroyed', 'surface_state_take', 'state_unfinished_fd',
              'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
              'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
-        probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)
+        probe = (HARNESS
+                 .replace('SUB_POS_STRUCT', block(source, 'struct sub_pos_update {'))
+                 .replace('STATE_STRUCT', block(source, 'struct surface_state {'))
+                 .replace('FUNCTIONS', functions))
         probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = &surf; (void)r;')
         with tempfile.TemporaryDirectory(prefix='droiddeck-commit-wait-') as temp:
             folder = Path(temp)

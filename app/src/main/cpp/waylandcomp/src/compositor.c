@@ -332,6 +332,7 @@ struct surface {
     struct wl_resource *subsurface;
     struct wl_list children;
     struct wl_list child_link;
+    struct wl_list sub_pos_updates;
     int sub_x, sub_y, sub_pending_x, sub_pending_y, sub_pending;
     int below_parent;
     int sub_desync;
@@ -803,7 +804,10 @@ static atomic_int g_zoom_request_pending = 0;
 
 struct surface;
 static void constraints_surface_gone(struct surface *s);
-static void constraints_surface_commit(struct surface *s);
+static void constraints_state_take(struct surface *s, struct wl_list *out);
+static void constraints_state_discard(struct wl_list *list);
+static void constraints_state_merge(struct wl_list *older, struct wl_list *newer);
+static void constraints_state_apply(struct surface *s, struct wl_list *list);
 static void constraints_pointer_gone(struct wl_resource *pointer);
 static void relative_pointers_pointer_gone(struct wl_resource *pointer);
 static void constraints_focus_entered(struct wl_resource *target, struct wl_client *client);
@@ -959,6 +963,13 @@ static void on_pending_buffer_destroyed(struct wl_listener *l, void *data) {
     s->pending_buffer = NULL;
 }
 
+struct sub_pos_update {
+    struct wl_list state_link;
+    struct wl_list child_link;
+    struct surface *child;
+    int x, y;
+};
+
 struct surface_state {
     struct dd_frame_acquire frame_acquire;
     struct wl_resource *buffer;
@@ -969,7 +980,68 @@ struct surface_state {
     int dst[2], opaque[4];
     struct damage_list damage_buf, damage_local;
     struct wl_list frames, feedback;
+    struct wl_list sub_positions;
+    struct wl_list constraint_updates;
+    void *color_desc;
+    int color_dirty;
 };
+
+static void sub_pos_update_free(struct sub_pos_update *u) {
+    wl_list_remove(&u->state_link);
+    wl_list_remove(&u->child_link);
+    free(u);
+}
+
+static void sub_pos_updates_clear(struct wl_list *list) {
+    struct sub_pos_update *u, *tmp;
+    wl_list_for_each_safe(u, tmp, list, state_link)
+        sub_pos_update_free(u);
+}
+
+static void sub_pos_updates_clear_child(struct surface *child) {
+    struct sub_pos_update *u, *tmp;
+    wl_list_for_each_safe(u, tmp, &child->sub_pos_updates, child_link)
+        sub_pos_update_free(u);
+}
+
+static void sub_pos_take(struct surface *s, struct wl_list *out) {
+    struct surface *child;
+    wl_list_init(out);
+    wl_list_for_each(child, &s->children, child_link) {
+        if (!child->sub_pending) continue;
+        struct sub_pos_update *u = calloc(1, sizeof(*u));
+        if (!u) continue;
+        u->child = child;
+        u->x = child->sub_pending_x;
+        u->y = child->sub_pending_y;
+        child->sub_pending = 0;
+        wl_list_insert(out->prev, &u->state_link);
+        wl_list_insert(child->sub_pos_updates.prev, &u->child_link);
+    }
+}
+
+static void sub_pos_merge(struct wl_list *older, struct wl_list *newer) {
+    struct sub_pos_update *u, *tmp, *n;
+    wl_list_for_each_safe(u, tmp, older, state_link) {
+        int covered = 0;
+        wl_list_for_each(n, newer, state_link) {
+            if (n->child == u->child) { covered = 1; break; }
+        }
+        if (!covered) {
+            wl_list_remove(&u->state_link);
+            wl_list_insert(newer->prev, &u->state_link);
+        }
+    }
+}
+
+static void sub_pos_apply(struct wl_list *list) {
+    struct sub_pos_update *u, *tmp;
+    wl_list_for_each_safe(u, tmp, list, state_link) {
+        u->child->sub_x = u->x;
+        u->child->sub_y = u->y;
+        sub_pos_update_free(u);
+    }
+}
 
 static void on_state_buffer_destroyed(struct wl_listener *l, void *data) {
     struct surface_state *st = wl_container_of(l, st, buffer_destroy);
@@ -1010,6 +1082,9 @@ static void surface_state_take(struct surface *s, struct surface_state *st) {
     wl_list_init(&st->feedback);
     wl_list_insert_list(&st->feedback, &s->pending_feedback);
     wl_list_init(&s->pending_feedback);
+    sub_pos_take(s, &st->sub_positions);
+    constraints_state_take(s, &st->constraint_updates);
+    st->color_dirty = droiddeck_color_take(s->resource, &st->color_desc);
 }
 
 static void fire_frames(struct wl_list *frames) {
@@ -1560,8 +1635,6 @@ static void surface_drop_idle(struct surface *s) {
 }
 
 static void surface_state_apply(struct surface *s, struct surface_state *st) {
-    struct surface *child;
-
     if (st->src_set) {
         s->src_set = st->src[2] > 0;
         memcpy(s->src, st->src, sizeof(s->src));
@@ -1620,20 +1693,16 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
     dd_frame_acquire_clear(&st->frame_acquire);
     pending_releases_apply(s);
 
-    wl_list_for_each(child, &s->children, child_link) {
-        if (child->sub_pending) {
-            child->sub_x = child->sub_pending_x;
-            child->sub_y = child->sub_pending_y;
-            child->sub_pending = 0;
-        }
-    }
+    sub_pos_apply(&st->sub_positions);
 
     wl_list_insert_list(s->frames.prev, &st->frames);
     wl_list_init(&st->frames);
     wl_list_insert_list(s->feedback.prev, &st->feedback);
     wl_list_init(&st->feedback);
-    constraints_surface_commit(s);
-    droiddeck_color_commit(s->resource);
+    constraints_state_apply(s, &st->constraint_updates);
+    droiddeck_color_apply(s->resource, st->color_desc, st->color_dirty);
+    st->color_desc = NULL;
+    st->color_dirty = 0;
 
     if (s->role == ROLE_TOPLEVEL && s->xdg_toplevel) {
         if (s->has_content) map_toplevel(s);
@@ -1689,6 +1758,11 @@ static void surface_state_discard(struct surface_state *st) {
     wl_list_remove(&st->buffer_destroy.link);
     wl_resource_for_each_safe(cb, tmp, &st->frames) wl_resource_destroy(cb);
     feedback_discard_all(&st->feedback);
+    sub_pos_updates_clear(&st->sub_positions);
+    constraints_state_discard(&st->constraint_updates);
+    droiddeck_color_discard(st->color_desc);
+    st->color_desc = NULL;
+    st->color_dirty = 0;
     free(st);
 }
 
@@ -1730,6 +1804,14 @@ static void surface_state_merge(struct surface_state *older, struct surface_stat
                     older->damage_local.r[i][2], older->damage_local.r[i][3]);
     wl_list_insert_list(&newer->frames, &older->frames);
     wl_list_init(&older->frames);
+    sub_pos_merge(&older->sub_positions, &newer->sub_positions);
+    constraints_state_merge(&older->constraint_updates, &newer->constraint_updates);
+    if (older->color_dirty && !newer->color_dirty) {
+        newer->color_dirty = 1;
+        newer->color_desc = older->color_desc;
+        older->color_dirty = 0;
+        older->color_desc = NULL;
+    }
     surface_state_discard(older);
 }
 
@@ -1795,7 +1877,7 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
     }
     struct surface_state *st = calloc(1, sizeof(*st));
     if (!st) {
-        struct surface_state now;
+        struct surface_state now = {0};
         surface_state_take(s, &now);
         surface_state_apply(s, &now);
         return;
@@ -2065,6 +2147,7 @@ static void bind_frame_acquire(struct wl_client *client, void *data, uint32_t ve
 #endif
 
 static void detach_from_parent(struct surface *s) {
+    sub_pos_updates_clear_child(s);
     if (!s->parent) return;
     wl_list_remove(&s->child_link);
     wl_list_init(&s->child_link);
@@ -2171,6 +2254,7 @@ static void compositor_create_surface(struct wl_client *c, struct wl_resource *r
     wl_list_init(&s->feedback);
     wl_list_init(&s->children);
     wl_list_init(&s->child_link);
+    wl_list_init(&s->sub_pos_updates);
     wl_list_init(&s->toplevel_link);
     wl_list_init(&s->pending_buffer_destroy.link);
     s->waiting_fd = -1;
@@ -4007,7 +4091,18 @@ struct constraint {
     int pending_region_set;
     int hint_set, pending_hint_set;
     double hint_x, hint_y, pending_hint_x, pending_hint_y;
+    struct wl_list pending_updates;
     int gave_keys;
+};
+
+struct constraint_update {
+    struct wl_list state_link;
+    struct wl_list constraint_link;
+    struct constraint *constraint;
+    int hint_set;
+    double hint_x, hint_y;
+    int region_set;
+    struct region region;
 };
 static struct wl_list g_constraints;
 static struct constraint *g_active_constraint;
@@ -4243,10 +4338,23 @@ static void constraints_focus_entered(struct wl_resource *target, struct wl_clie
     }
 }
 
+static void constraint_update_free(struct constraint_update *u) {
+    wl_list_remove(&u->state_link);
+    wl_list_remove(&u->constraint_link);
+    free(u);
+}
+
+static void constraint_updates_clear_constraint(struct constraint *k) {
+    struct constraint_update *u, *tmp;
+    wl_list_for_each_safe(u, tmp, &k->pending_updates, constraint_link)
+        constraint_update_free(u);
+}
+
 static void constraints_surface_gone(struct surface *s) {
     struct constraint *k;
     wl_list_for_each(k, &g_constraints, link) {
         if (k->surface != s) continue;
+        constraint_updates_clear_constraint(k);
         constraint_end(k, 1, "window closed");
         k->surface = NULL;
         k->defunct = 1;
@@ -4263,31 +4371,86 @@ static void constraints_pointer_gone(struct wl_resource *pointer) {
     }
 }
 
-static void constraints_surface_commit(struct surface *s) {
+static void constraints_state_take(struct surface *s, struct wl_list *out) {
     struct constraint *k;
-    const double was_x = g_ptr_x, was_y = g_ptr_y;
+    wl_list_init(out);
     wl_list_for_each(k, &g_constraints, link) {
-        if (k->surface != s) continue;
+        if (k->surface != s || (!k->pending_hint_set && !k->pending_region_set)) continue;
+        struct constraint_update *u = calloc(1, sizeof(*u));
+        if (!u) continue;
+        u->constraint = k;
         if (k->pending_hint_set) {
-            k->hint_set = 1;
-            k->hint_x = k->pending_hint_x;
-            k->hint_y = k->pending_hint_y;
+            u->hint_set = 1;
+            u->hint_x = k->pending_hint_x;
+            u->hint_y = k->pending_hint_y;
             k->pending_hint_set = 0;
-            if (k->active && k->is_lock) {
-                int ox, oy;
-                constraint_origin(k, &ox, &oy);
-                g_ptr_x = ox + k->hint_x;
-                g_ptr_y = oy + k->hint_y;
-                g_ptr_known = 1;
-                if (log_budget())
-                    droiddeck_log("pointer", "position hint: pointer moved to %d,%d", (int)g_ptr_x, (int)g_ptr_y);
-            }
         }
         if (k->pending_region_set) {
-            k->region = k->pending_region;
+            u->region_set = 1;
+            u->region = k->pending_region;
             k->pending_region_set = 0;
-            if (k->active && !k->is_lock) confine_clamp(k, &g_ptr_x, &g_ptr_y);
         }
+        wl_list_insert(out->prev, &u->state_link);
+        wl_list_insert(k->pending_updates.prev, &u->constraint_link);
+    }
+}
+
+static void constraints_state_discard(struct wl_list *list) {
+    struct constraint_update *u, *tmp;
+    wl_list_for_each_safe(u, tmp, list, state_link)
+        constraint_update_free(u);
+}
+
+static void constraints_state_merge(struct wl_list *older, struct wl_list *newer) {
+    struct constraint_update *u, *tmp, *n;
+    wl_list_for_each_safe(u, tmp, older, state_link) {
+        struct constraint_update *match = NULL;
+        wl_list_for_each(n, newer, state_link) {
+            if (n->constraint == u->constraint) { match = n; break; }
+        }
+        if (!match) {
+            wl_list_remove(&u->state_link);
+            wl_list_insert(newer->prev, &u->state_link);
+        } else {
+            if (u->hint_set && !match->hint_set) {
+                match->hint_set = 1;
+                match->hint_x = u->hint_x;
+                match->hint_y = u->hint_y;
+            }
+            if (u->region_set && !match->region_set) {
+                match->region_set = 1;
+                match->region = u->region;
+            }
+        }
+    }
+}
+
+static void constraints_state_apply(struct surface *s, struct wl_list *list) {
+    struct constraint_update *u, *tmp;
+    const double was_x = g_ptr_x, was_y = g_ptr_y;
+    wl_list_for_each_safe(u, tmp, list, state_link) {
+        struct constraint *k = u->constraint;
+        if (k && k->surface == s) {
+            if (u->hint_set) {
+                k->hint_set = 1;
+                k->hint_x = u->hint_x;
+                k->hint_y = u->hint_y;
+                if (k->active && k->is_lock) {
+                    int ox, oy;
+                    constraint_origin(k, &ox, &oy);
+                    g_ptr_x = ox + k->hint_x;
+                    g_ptr_y = oy + k->hint_y;
+                    g_ptr_known = 1;
+                    if (log_budget())
+                        droiddeck_log("pointer", "position hint: pointer moved to %d,%d", (int)g_ptr_x, (int)g_ptr_y);
+                }
+            }
+            if (u->region_set) {
+                k->region = u->region;
+                if (k->active && !k->is_lock) confine_clamp(k, &g_ptr_x, &g_ptr_y);
+            }
+        }
+        constraint_update_free(u);
     }
     if ((g_ptr_x != was_x || g_ptr_y != was_y) && atomic_load(&g_cursor_composite))
         schedule_render();
@@ -4296,6 +4459,7 @@ static void constraints_surface_commit(struct surface *s) {
 static void constraint_resource_destroy(struct wl_resource *r) {
     struct constraint *k = wl_resource_get_user_data(r);
     if (!k) return;
+    constraint_updates_clear_constraint(k);
     constraint_end(k, 0, "released by the program");
     wl_list_remove(&k->link);
     free(k);
@@ -4350,6 +4514,7 @@ static void constraint_create(struct wl_client *c, struct wl_resource *r, uint32
     k->resource = res;
     k->pointer = pointer_res;
     k->surface = s;
+    wl_list_init(&k->pending_updates);
     k->is_lock = is_lock;
     k->lifetime = lifetime == ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT
                   ? ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT : ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT;
