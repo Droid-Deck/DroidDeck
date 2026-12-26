@@ -115,10 +115,20 @@ internal object QamLayout {
         "if (!s) { s = document.createElement('style'); s.id = 'dd-qam-wide'; document.head.appendChild(s); } " +
         "const css = '${(if (wide) WIDE_CSS else "") + (if (parked) PARKED_CSS else "")}'; " +
         "if (s.textContent !== css) s.textContent = css; if (document.scrollingElement.scrollLeft) document.scrollingElement.scrollLeft = 0; " +
-        "const w = innerWidth; let right = 0; for (const e of document.body.querySelectorAll('*')) { " +
+        "const g = globalThis; let c = g.__ddQamBounds; if (!c || c.doc !== document) { " +
+        "if (c && c.observer) c.observer.disconnect(); c = { doc: document, dirty: true }; " +
+        "c.observer = new MutationObserver(() => { c.dirty = true; }); " +
+        "c.observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] }); " +
+        "c.resize = () => { c.dirty = true; }; addEventListener('resize', c.resize); g.__ddQamBounds = c; } " +
+        "const w = innerWidth, h = innerHeight, d = devicePixelRatio, sc = document.scrollingElement; " +
+        "if (sc.scrollLeft) { sc.scrollLeft = 0; c.dirty = true; } " +
+        "const animating = document.getAnimations().some(a => a.playState === 'running'); if (animating) c.dirty = true; " +
+        "if (!c.dirty && c.w === w && c.h === h && c.d === d && c.css === css) return JSON.stringify([w, h, d, c.right]); " +
+        "let right = 0; for (const e of document.body.querySelectorAll('*')) { " +
         "const r = e.getBoundingClientRect(); const tab = /(^| )tab_/.test(String(e.className)); " +
         "if (r.width > 0 && r.height > 0 && (tab || r.width < w * 0.75) && r.right > right) right = r.right; } " +
-        "return JSON.stringify([w, innerHeight, devicePixelRatio, right]); })()"
+        "c.w = w; c.h = h; c.d = d; c.css = css; c.right = right; c.dirty = animating; " +
+        "return JSON.stringify([w, h, d, right]); })()"
 }
 
 private const val TICK_MS = 1_000L
@@ -233,6 +243,7 @@ internal fun SteamQamPanel() {
             // The lease is renewed on its own, so slow discovery or a retry backoff never lets the held menu lapse.
             val renew = launch {
                 while (isActive) {
+                    com.droiddeck.launcher.core.SteamSleep.keepAwake(true)
                     if (SessionState.phase == SessionPhase.READY && aspect[0] > 0f) SteamQam.hold(context, aspect[0], owner, split())
                     delay(TICK_MS)
                 }
@@ -295,6 +306,7 @@ internal fun SteamQamPanel() {
             } finally {
                 withContext(NonCancellable) {
                     renew.cancelAndJoin()
+                    com.droiddeck.launcher.core.SteamSleep.keepAwake(false)
                     // The pages outlive these connections, so the widened layouts would otherwise stay on the top screen.
                     qam.stop(QamLayout.contentScript(wide = false))
                     mainMenu.stop(MainMenuLayout.CONTENT_SCRIPT)

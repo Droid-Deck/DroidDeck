@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
@@ -20,6 +21,7 @@
 #endif
 #include <unistd.h>
 
+#include "memspill.h"
 
 #ifndef PR_SET_SYSCALL_USER_DISPATCH
 #define PR_SET_SYSCALL_USER_DISPATCH 59
@@ -43,9 +45,13 @@
 #define ZR_INLINE_KB (32UL << 10)
 #define ZR_INLINE_CHUNKS 512UL
 #define ZR_FAILED (~0UL)
+#ifndef ZR_MEMINFO
+#define ZR_MEMINFO "/proc/meminfo"
+#endif
 #define ZR_CANCELLED (-2L)
 #define ZR_FUTEX_WAIT 0
 #define ZR_PTRACE_DETACH 17
+#define ZR_PTRACE_GETREGSET 0x4204
 #define ZR_PTRACE_SEIZE 0x4206
 #define ZR_PTRACE_INTERRUPT 0x4207
 #define ZR_PTRACE_SETOPTIONS 0x4200
@@ -54,6 +60,7 @@
 #define ZR_SPILL_RUNS ((16UL << 20) / sizeof(struct zr_run))
 #define ZR_SPILL_TIDS 8192
 #define ZR_PARK_MS 3000
+#define ZR_REFUSED_MS 100
 #define ZR_RESUME_POLL_MS 50
 #define ZR_STACK (128UL << 10)
 #define ZR_THREAD (CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM | \
@@ -228,6 +235,9 @@ static unsigned long zr_run_count;
 static long zr_owner;
 static long zr_reaper;
 static int zr_seized;
+static int zr_refused;
+static long zr_held_at;
+static uint32_t zr_tool;
 static int zr_tids[ZR_SPILL_TIDS];
 static signed char zr_stopped[ZR_SPILL_TIDS];
 static unsigned char zr_signals[ZR_SPILL_TIDS];
@@ -258,33 +268,89 @@ static char *zr_find(char *text, char c, size_t n) {
 static char zr_ctl[ZR_PATH] = ZR_CTL;
 static char zr_hold[ZR_PATH + sizeof(".hold")];
 static char zr_resume[ZR_PATH + sizeof(".resume")];
+static char zr_moving[ZR_PATH + sizeof(".move")];
 
 static int zr_open(const char *path) {
   return (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
 }
 
+// Taken by whoever writes into another process, until the write is done. A mover holds it alone while it compares memory
+// and maps a file there, so such a write is over before the comparison or comes after the mapping. A mover holds it for
+// a few ms, so a writer that gets nothing for 2 s gives up. Returns 0, or the errno the write fails with: only a session
+// without the file, and so without a mover, is written to unlocked.
+__attribute__((visibility("hidden"))) int dd_write_lock(int *lock) {
+  *lock = -1;
+  int fd = zr_open(zr_moving);
+  if (fd < 0) return fd == -ENOENT ? 0 : -fd;
+  for (long waited = 0, step = 50;; step = step < 500 ? step * 2 : 1000) {
+    long got = zr_sys(SYS_flock, fd, LOCK_SH | LOCK_NB);
+    if (got == 0) {
+      *lock = fd;
+      return 0;
+    }
+    if (got != -EAGAIN && got != -EINTR) {
+      zr_sys(SYS_close, fd);
+      return (int)-got;
+    }
+    if (waited >= 2000000) {
+      zr_sys(SYS_close, fd);
+      return EAGAIN;
+    }
+    struct { long sec, nsec; } wait = {0, step * 1000};
+    zr_sys(SYS_nanosleep, &wait, 0);
+    waited += step;
+  }
+}
+
 // The number after a request's mode: kB to trim, or for a spill the resume count it was asked under.
 static unsigned long zr_request_arg;
 
+static void zr_path(char *path, const char *suffix, int session, long pid) {
+  char digits[20];
+  size_t n = 0, d = 0;
+  for (const char *p = zr_ctl; *p; p++) path[n++] = *p;
+  for (const char *p = suffix; *p; p++) path[n++] = *p;
+  if (session) path[n++] = 's';
+  do digits[d++] = (char)('0' + pid % 10); while ((pid /= 10) > 0);
+  while (d > 0) path[n++] = digits[--d];
+  path[n] = 0;
+}
+
+static long zr_read_text(const char *path, char *text, size_t size) {
+  int fd = zr_open(path);
+  if (fd < 0) return 0;
+  long n = zr_sys(SYS_read, fd, text, size);
+  zr_sys(SYS_close, fd);
+  return n;
+}
+
+// The session asks and is answered under names of its own ("s" before the pid): in a loaded session its programs know this
+// one by the number it was saved with, which may be the kernel's number of another by now, and the app by the kernel's.
+int dd_pid_virtual(int real) __attribute__((weak));
+static long zr_session_pid(long pid) { return dd_pid_virtual ? dd_pid_virtual((int)pid) : pid; }
+static int zr_by_session;        // who asked last
+static int zr_spill_by_session;  // who asked for the spill under way
+
 static int zr_mode(unsigned long *want) {
   char text[24];
-  long n = 0;
-  int fd = zr_open(zr_hold);
-  if (fd >= 0) {
-    n = zr_sys(SYS_read, fd, text, sizeof(text));
-    zr_sys(SYS_close, fd);
+  char own[sizeof(zr_ctl) + sizeof(".hold.s") + 20];
+  long pid = zr_sys(SYS_getpid);
+  zr_path(own, ".hold.", 0, pid);
+  long n = zr_read_text(own, text, sizeof(text));
+  if (n < 1) n = zr_read_text(zr_hold, text, sizeof(text));
+  int session = n < 1;
+  if (session) {
+    zr_path(own, ".hold.", 1, zr_session_pid(pid));
+    n = zr_read_text(own, text, sizeof(text));
+    session = n > 0;
   }
-  if (n < 1) {
-    fd = zr_open(zr_ctl);
-    if (fd < 0) return -1;
-    n = zr_sys(SYS_read, fd, text, sizeof(text));
-    zr_sys(SYS_close, fd);
-  }
+  if (n < 1) n = zr_read_text(zr_ctl, text, sizeof(text));
   if (n < 1 || text[0] < '0' || text[0] > '4') return -1;
   unsigned long kb = 0;
   for (long i = 2; i < n && text[i] >= '0' && text[i] <= '9'; i++)
     kb = kb * 10 + (unsigned long)(text[i] - '0');
   zr_request_arg = kb;
+  zr_by_session = session;
   *want = kb / (zr_page / 1024);
   if ((text[0] == '2' || text[0] == '3') && *want == 0) return -1;
   return text[0] - '0';
@@ -307,12 +373,28 @@ static int zr_eligible(const char *line, int compress, unsigned long *start, uns
   *end = zr_hex(&p);
   if (*p++ != ' ' || p[0] != 'r' || p[3] != 'p') return 0;
   if (!compress) return 1;
-  if (p[1] != 'w') return 0;
+  int writable = p[1] == 'w';
+  if (p[2] == 'x' && !writable) return 0;
   for (int field = 0; field < 4; field++) {
     while (*p && *p != ' ') p++;
     while (*p == ' ') p++;
   }
-  return *p == 0 || zr_prefix(p, "[heap]") || zr_prefix(p, "[anon:");
+  return (writable || compress == 1) && (*p == 0 || zr_prefix(p, "[heap]") || zr_prefix(p, "[anon:"));
+}
+
+static long zr_field(const char *text, const char *key);
+
+// "0 <kB>" keeps that much memory free. Without room, each page read back makes Android reclaim another one,
+// and its low memory killer ends programs over that, this session's included.
+static int zr_may_read(void) {
+  unsigned long keep = zr_request_arg, want;
+  char text[160];
+  if (keep == 0) return 1;
+  if (zr_mode(&want) != 0) return 0;
+  long n = zr_read_text(ZR_MEMINFO, text, sizeof(text) - 1);
+  if (n < 1) return 1;
+  text[n] = 0;
+  return zr_field(text, "MemFree:") >= (long)keep;
 }
 
 static void zr_read_back(int pagemap, unsigned long start, unsigned long end) {
@@ -329,6 +411,10 @@ static void zr_read_back(int pagemap, unsigned long start, unsigned long end) {
       if (!(zr_entries[i] & ZR_SWAPPED)) continue;
       zr_iov[n].iov_base = (void *)(addr + i * zr_page);
       zr_iov[n++].iov_len = 1;
+    }
+    if (n > 0 && !zr_may_read()) {
+      zr_visits = 0;
+      return;
     }
     for (unsigned long done = 0; done < n;) {
       local.iov_len = n - done;
@@ -446,7 +532,7 @@ static unsigned long zr_walk(int mode, unsigned long want, unsigned long lo, uns
     while (done < want && zr_visits > 0 && (nl = zr_find(line, '\n', have - (size_t)(line - zr_maps))) != NULL) {
       *nl = 0;
       unsigned long s, e;
-      if (zr_eligible(line, mode != 0, &s, &e) && e > s) {
+      if (zr_eligible(line, mode, &s, &e) && e > s) {
         if (mode == 0) zr_read_back(pagemap, s, e);
         else if (mode == 1) zr_sys(SYS_madvise, s, e - s, MADV_PAGEOUT);
         else done += zr_trim(pagemap, s, e, want - done, mode == 3, lo, hi);
@@ -462,20 +548,15 @@ static unsigned long zr_walk(int mode, unsigned long want, unsigned long lo, uns
   return done;
 }
 
-static void zr_ack(long value, const char *suffix) {
-  char path[sizeof(zr_ctl) + sizeof(".restored.") + 20];
+static void zr_answer_to(int session, long value, const char *suffix) {
+  char path[sizeof(zr_ctl) + sizeof(".restored.s") + 20];
   char digits[20];
-  size_t n = 0, d = 0;
-  for (const char *p = zr_ctl; *p; p++) path[n++] = *p;
-  for (const char *p = suffix; *p; p++) path[n++] = *p;
+  size_t n = 0, d;
   long pid = __atomic_load_n(&zr_owner, __ATOMIC_ACQUIRE);
   if (pid == 0) pid = zr_sys(SYS_getpid);
-  do digits[d++] = (char)('0' + pid % 10); while ((pid /= 10) > 0);
-  while (d > 0) path[n++] = digits[--d];
-  path[n] = 0;
+  zr_path(path, suffix, session, session ? zr_session_pid(pid) : pid);
   int fd = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (fd < 0) return;
-  n = 0;
   if (value < -1) {
     path[n++] = '-';
     value = -value;
@@ -486,26 +567,25 @@ static void zr_ack(long value, const char *suffix) {
   zr_sys(SYS_close, fd);
 }
 
-#if defined(__aarch64__)
-static int zr_read_small(const char *path, char *text, long size) {
-  int fd = zr_open(path);
-  if (fd < 0) return 0;
-  long n;
-  do n = zr_sys(SYS_read, fd, text, size); while (n == -EINTR);
-  zr_sys(SYS_close, fd);
-  return n > 0 ? (int)n : 0;
-}
+static void zr_ack(long value, const char *suffix) { zr_answer_to(zr_by_session, value, suffix); }
 
+#if defined(__aarch64__) || defined(__x86_64__)
 static void zr_nap(int *word, int value, long ms) {
   struct { long sec, nsec; } wait = {ms / 1000, ms % 1000 * 1000000};
   zr_sys(SYS_futex, word, ZR_FUTEX_WAIT, value, &wait, NULL, 0);
 }
 
-static long zr_now_ms(void) {
+// The mark (SHIFT_MARK in tools/nativeguest/hook/clockshift.c) takes the call past the filter of a session loaded from
+// a save. Its trap would kill a helper, which has every signal blocked, and before Linux 5.16 the program with it.
+#define ZR_CLOCK_MARK 0x000044c55ca1ab1eULL
+
+static long zr_now_us(void) {
   struct { long sec, nsec; } now = {0, 0};
-  zr_sys(SYS_clock_gettime, CLOCK_MONOTONIC, &now);
-  return now.sec * 1000 + now.nsec / 1000000;
+  zr_sys(SYS_clock_gettime, CLOCK_MONOTONIC, &now, 0, 0, 0, ZR_CLOCK_MARK);
+  return now.sec * 1000000 + now.nsec / 1000;
 }
+
+static long zr_now_ms(void) { return zr_now_us() / 1000; }
 
 static size_t zr_digits(char *out, long value) {
   char digits[20];
@@ -517,16 +597,22 @@ static size_t zr_digits(char *out, long value) {
 
 static int zr_seized_index(long tid) {
   for (int i = 0; i < zr_seized; i++)
-    if (zr_tids[i] == tid) return i;
+    if (zr_tids[i] == tid && zr_stopped[i] >= 0) return i;
   return -1;
 }
 
-// Seizes and interrupts the owner's threads it has not seized yet; returns how many it added, or -1.
+static void zr_proc_path(char *path, long pid, const char *name) {
+  size_t n = 6 + zr_digits(path + 6, pid);
+  for (const char *p = "/proc/"; *p; p++) *path++ = *p;
+  for (path += n - 6; *name; name++) *path++ = *name;
+  *path = 0;
+}
+
+// Seizes the owner's threads it has not seized yet, which run on. Returns how many, or -1. One that ends just now counts
+// as well: it may have started another that is not in this list.
 static long zr_seize_new(void) {
-  char path[48] = "/proc/";
-  size_t n = 6 + zr_digits(path + 6, zr_owner);
-  for (const char *p = "/task"; *p; p++) path[n++] = *p;
-  path[n] = 0;
+  char path[48];
+  zr_proc_path(path, zr_owner, "/task");
   int fd = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
   if (fd < 0) return -1;
   long added = 0, got;
@@ -543,7 +629,11 @@ static long zr_seize_new(void) {
         break;
       }
       long r = zr_sys(SYS_ptrace, ZR_PTRACE_SEIZE, tid, 0, 0);
-      if (r == -ESRCH) continue;
+      if (r == -ESRCH || (r == -EPERM && tid != zr_owner)) {
+        zr_refused = 1;
+        added++;
+        continue;
+      }
       if (r < 0) {
         added = -1;
         break;
@@ -551,7 +641,6 @@ static long zr_seize_new(void) {
       zr_tids[zr_seized] = (int)tid;
       zr_signals[zr_seized] = 0;
       zr_stopped[zr_seized++] = 0;
-      zr_sys(SYS_ptrace, ZR_PTRACE_INTERRUPT, tid, 0, 0);
       added++;
     }
     if (added < 0) break;
@@ -566,15 +655,34 @@ static void zr_detach_all(void) {
   zr_seized = 0;
 }
 
+// Whether the owner has no other threads than those held here and the one that waits for this process. The list of its
+// threads alone does not tell: the kernel leaves some out when another ends while it is read.
+static int zr_all_held(void) {
+  char path[48];
+  long held = 1;
+  zr_proc_path(path, zr_owner, "/status");
+  long n = zr_read_text(path, zr_maps, sizeof(zr_maps) - 1);
+  if (n <= 0) return 0;
+  zr_maps[n] = 0;
+  for (int i = 0; i < zr_seized; i++) held += zr_stopped[i] > 0;
+  return zr_field(zr_maps, "Threads:") == held;
+}
+
 // A thread stopped by ptrace stays stopped whatever its signal mask, and SIGCONT does not start it again:
 // only the detach after the restore does.
-static int zr_seize_all(void) {
+static int zr_seize_all(long limit) {
   zr_seized = 0;
+  zr_held_at = 0;
   long start = zr_now_ms(), added;
   int idle = 0;
   do {
+    int before = zr_seized;
+    zr_refused = 0;
     added = zr_seize_new();
     if (added < 0) return 0;
+    if (zr_held_at == 0) zr_held_at = zr_now_us();
+    // Asked together, all are stopped for as long as one takes, not for the sum.
+    for (int i = before; i < zr_seized; i++) zr_sys(SYS_ptrace, ZR_PTRACE_INTERRUPT, zr_tids[i], 0, 0);
     for (;;) {
       int status, waiting = 0;
       long tid;
@@ -588,11 +696,212 @@ static int zr_seize_all(void) {
       }
       for (int i = 0; i < zr_seized; i++) waiting += zr_stopped[i] == 0;
       if (waiting == 0) break;
-      if (zr_now_ms() - start >= ZR_PARK_MS) return 0;
-      zr_nap(&idle, 0, 2);
+      long waited = zr_now_ms() - start;
+      if (waited >= limit) return 0;
+      if (waited < 2) zr_sys(SYS_sched_yield);
+      else zr_nap(&idle, 0, 1);
     }
+    if (added == 0 && !zr_all_held()) {
+      zr_refused = 1;
+      added = 1;
+      zr_sys(SYS_sched_yield);
+    }
+    if (zr_refused && zr_now_ms() - start >= (limit < ZR_REFUSED_MS ? limit : ZR_REFUSED_MS)) return 0;
   } while (added > 0);
   return 1;
+}
+
+static void *zr_area(unsigned long len) {
+  long area = zr_sys(ZR_MMAP, 0, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if ((unsigned long)area > -4096UL) return NULL;
+  zr_name(area, len);
+  return (void *)area;
+}
+
+// The mover, for the tool that moves unused memory to a file: see memspill.h.
+static int zr_in_discard(void) {
+  if (__atomic_load_n(&dd_spill.busy, __ATOMIC_SEQ_CST) != 0) return 1;
+  for (int t = 0; t < zr_seized; t++) {
+    unsigned long regs[40];
+    struct iovec into = {regs, sizeof(regs)};
+    if (zr_stopped[t] <= 0) continue;
+    if (zr_sys(SYS_ptrace, ZR_PTRACE_GETREGSET, zr_tids[t], 1, &into) < 0) return 1;
+#if defined(__aarch64__)
+    unsigned long pc = regs[32];
+#else
+    unsigned long pc = regs[16];
+#endif
+    for (int i = 0; i < 2; i++)
+      if (pc > dd_spill.entry[i] && pc < dd_spill.entry[i] + dd_spill.entry_len[i]) return 1;
+  }
+  return 0;
+}
+
+static int zr_arm(void) {
+  int status = dd_spill.status == DD_SPILL_IDLE ? dd_spill_arm() : dd_spill.status;
+  if (status != DD_SPILL_WRITE) return status == DD_SPILL_ARMED;
+  char path[48];
+  zr_proc_path(path, zr_owner, "/mem");
+  int mem = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDWR | O_CLOEXEC, 0), written = 0;
+  if (mem < 0) return 0;
+  for (int i = 0; i < 2; i++)
+    written += zr_sys(SYS_pwrite64, mem, dd_spill.code[i], dd_spill.code_len, dd_spill.site[i]) == (long)dd_spill.code_len;
+  zr_sys(SYS_close, mem);
+  if (written == 2) __atomic_store_n(&dd_spill.status, DD_SPILL_ARMED, __ATOMIC_RELEASE);
+  return written == 2;
+}
+
+static long zr_hold_all(long limit) {
+  if (!zr_seize_all(limit)) return DD_MOVE_STUCK;
+  long answer = DD_MOVE_DONE;
+  int status = dd_spill.status;
+  if (status != DD_SPILL_ARMED && status != DD_SPILL_IDLE && status != DD_SPILL_WRITE) answer = DD_MOVE_NEVER;
+  else if (zr_in_discard()) answer = DD_MOVE_LATER;
+  else if (status != DD_SPILL_ARMED) answer = zr_arm() ? DD_MOVE_LATER : DD_MOVE_NEVER;
+  if (answer != DD_MOVE_DONE) zr_detach_all();
+  return answer;
+}
+
+// The bits come first: a discard of a page that is marked and not mapped only takes longer.
+static long zr_put(int file, const struct dd_move_run *run) {
+  struct dd_spill_table *t = (struct dd_spill_table *)dd_spill.table;
+  uint64_t a = 0, b = t ? t->count : 0;
+  while (a < b) {
+    uint64_t mid = (a + b) / 2;
+    if (t->runs[mid].end <= run->start) a = mid + 1;
+    else b = mid;
+  }
+  if (t == NULL || a == t->count || t->runs[a].start > run->start || t->runs[a].end < run->start + run->bytes) return -EINVAL;
+  uint64_t *bits = (uint64_t *)&t->runs[t->count];
+  uint64_t bit = t->runs[a].first + (run->start - t->runs[a].start) / DD_SPILL_PAGE;
+  for (uint64_t left = run->bytes / DD_SPILL_PAGE; left > 0; left--, bit++)
+    __atomic_fetch_or(&bits[bit / 64], 1ULL << bit % 64, __ATOMIC_RELAXED);
+  long at = zr_sys(SYS_mmap, run->start, run->bytes, run->protection, MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE, file, run->offset);
+  return at == (long)run->start ? 0 : at < 0 ? at : -EFAULT;
+}
+
+static int zr_receive(int fd, void *to, size_t size, long ms) {
+  const long end = zr_now_ms() + ms;
+  for (size_t have = 0; have < size;) {
+    struct { int fd; short events, revents; } wait = {fd, 1 /* POLLIN */, 0};
+    const long left = end > zr_now_ms() ? end - zr_now_ms() : 0;
+    struct { long sec, nsec; } time = {left / 1000, left % 1000 * 1000000};
+    long n = zr_sys(SYS_ppoll, &wait, 1, &time, NULL, 0);
+    if (n == -EINTR) continue;
+    if (n <= 0) return n < 0 || have > 0 ? -1 : 0;
+    n = zr_sys(SYS_read, fd, (char *)to + have, size - have);
+    if (n == -EINTR) continue;
+    if (n <= 0) return -1;
+    have += (size_t)n;
+  }
+  return 1;
+}
+
+static int zr_answer(int fd, long result, long value) {
+  struct dd_move_answer answer = {result, value};
+  return zr_sys(SYS_write, fd, &answer, sizeof(answer)) == (long)sizeof(answer);
+}
+
+static int zr_open_of(long pid, int number, int flags) {
+  char path[48], name[24] = "/fd/";
+  name[4 + zr_digits(name + 4, number)] = 0;
+  zr_proc_path(path, pid, name);
+  return (int)zr_sys(SYS_openat, AT_FDCWD, path, flags | O_CLOEXEC, 0);
+}
+
+// Its copies of the program's descriptors would keep pipes and sockets open that the program closes meanwhile.
+static int zr_close_all(void) {
+  int fd = (int)zr_sys(SYS_openat, AT_FDCWD, "/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+  long got;
+  if (fd < 0) return 0;
+  for (int closed = 1; closed;) {
+    closed = 0;
+    zr_sys(SYS_lseek, fd, 0, SEEK_SET);
+    while ((got = zr_sys(SYS_getdents64, fd, zr_maps, sizeof(zr_maps))) > 0)
+      for (long at = 0; at < got; at += *(unsigned short *)(zr_maps + at + 16)) {
+        const char *name = zr_maps + at + 19;
+        int number = 0;
+        if (*name < '0' || *name > '9') continue;
+        for (; *name; name++) number = number * 10 + (*name - '0');
+        if (number != fd && zr_sys(SYS_close, number) == 0) closed = 1;
+      }
+  }
+  zr_sys(SYS_close, fd);
+  return 1;
+}
+
+static void zr_drop_table(uint64_t at) {
+  const struct dd_spill_table *t = (const struct dd_spill_table *)at;
+  if (t == NULL) return;
+  const struct dd_spill_run *last = t->count ? &t->runs[t->count - 1] : NULL;
+  uint64_t pages = last ? last->first + (last->end - last->start) / DD_SPILL_PAGE : 0;
+  zr_sys(SYS_munmap, at, sizeof(*t) + t->count * sizeof(t->runs[0]) + (pages + 63) / 64 * 8);
+}
+
+static void zr_mover(void) {
+  static struct dd_move_run runs[DD_MOVE_RUNS];
+  zr_sys(SYS_prctl, PR_SET_NAME, "zr-move");
+  if (!zr_close_all()) return;
+  int orders = zr_open_of(zr_tool, dd_spill.orders, O_RDONLY);
+  int answers = zr_open_of(zr_tool, dd_spill.answers, O_WRONLY);
+  int file = zr_open_of(zr_tool, dd_spill.file, O_RDONLY);
+  int lock = zr_open(zr_moving);
+  if (orders < 0 || answers < 0 || file < 0 || lock < 0 || !zr_answer(answers, DD_MOVE_DONE, zr_sys(SYS_getpid))) return;
+  int held = 0;
+  for (;;) {
+    struct dd_move_order order;
+    int got = zr_receive(orders, &order, sizeof(order), held ? DD_MOVE_HOLD_MS : 1000);
+    if (got == 0 && !held && zr_sys(SYS_getppid) == zr_owner) continue;
+    if (got <= 0) break;
+    long result = -EINVAL, value = 0;
+    if (order.what == DD_MOVE_HOLD && !held) {
+      const int locked = zr_sys(SYS_flock, lock, LOCK_EX | LOCK_NB) == 0;
+      result = locked ? zr_hold_all((long)order.value) : DD_MOVE_LATER;
+      held = result == DD_MOVE_DONE;
+      // LATER with the lock taken has stopped the threads and let them go again.
+      value = held || (locked && result == DD_MOVE_LATER && zr_held_at) ? zr_now_us() - zr_held_at : 0;
+      if (!held && result != DD_MOVE_STUCK) zr_sys(SYS_flock, lock, LOCK_UN);
+    } else if (order.what == DD_MOVE_TABLE && held) {
+      long room = zr_sys(SYS_mmap, 0, order.value, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      if (room <= 0) break;
+      if (zr_receive(orders, (void *)room, order.value, DD_MOVE_HOLD_MS) != 1) {
+        zr_sys(SYS_munmap, room, order.value);
+        break;
+      }
+      // The program goes on from wherever this process dies, so what it knows of moved memory is dropped last.
+      uint64_t old = dd_spill.table;
+      __atomic_store_n(&dd_spill.table, (uint64_t)room, __ATOMIC_RELEASE);
+      __atomic_store_n(&dd_spill.moves, 0, __ATOMIC_RELEASE);
+      __atomic_store_n(&dd_spill.every, 0, __ATOMIC_RELEASE);
+      zr_drop_table(old);
+      result = 0;
+    } else if (order.what == DD_MOVE_MAP && held && order.count <= DD_MOVE_RUNS) {
+      if (zr_receive(orders, runs, order.count * sizeof(runs[0]), DD_MOVE_HOLD_MS) != 1) break;
+      for (result = 0; value < order.count && (result = zr_put(file, &runs[value])) == 0;) value++;
+    } else if (order.what == DD_MOVE_GO && held) {
+      zr_detach_all();
+      zr_sys(SYS_flock, lock, LOCK_UN);
+      held = 0;
+      result = 0;
+      value = zr_now_us() - zr_held_at;
+    }
+    // Threads that did not stop in time are still seized, and only the end of the tracer lets them go.
+    if (!zr_answer(answers, result, value) || result == DD_MOVE_STUCK) break;
+  }
+  zr_detach_all();
+  if (held) zr_answer(answers, DD_MOVE_LET_GO, zr_now_us() - zr_held_at);
+}
+
+#endif
+
+#if defined(__aarch64__)
+static int zr_read_small(const char *path, char *text, long size) {
+  int fd = zr_open(path);
+  if (fd < 0) return 0;
+  long n;
+  do n = zr_sys(SYS_read, fd, text, size); while (n == -EINTR);
+  zr_sys(SYS_close, fd);
+  return n > 0 ? (int)n : 0;
 }
 
 // The spill must not drop the memory it runs on: the stacks, this file's state and the run index.
@@ -654,17 +963,31 @@ static long zr_io(long call, int fd, unsigned long addr, unsigned long len, unsi
   return 0;
 }
 
-// Pages that cannot be written in place go back through /proc/<pid>/mem, which the tracer may write.
-static int zr_restore_run(int fd, int mem, const struct zr_run *run, int *direct) {
-  if (run->writable) return (int)zr_io(SYS_pread64, fd, run->addr, run->len, run->off, direct);
-  for (unsigned long done = 0; done < run->len; done += ZR_SPILL_CHUNK) {
-    unsigned long step = run->len - done > ZR_SPILL_CHUNK ? ZR_SPILL_CHUNK : run->len - done;
-    if (mem < 0 || zr_io(SYS_pread64, fd, (unsigned long)zr_bounce, step, run->off + done, direct) < 0) return -1;
-    for (unsigned long put = 0; put < step;) {
-      long n = zr_sys(SYS_pwrite64, mem, zr_bounce + put, step - put, run->addr + done + put);
-      if (n == -EINTR) continue;
-      if (n <= 0) return -1;
-      put += (unsigned long)n;
+// The runs are in the file in order and without gaps, so it is read in whole chunks, which storage serves many times
+// faster than each run on its own. Pages that cannot be written in place go back through /proc/<pid>/mem, which the
+// tracer may write.
+static int zr_restore_runs(int fd, int mem, int *direct) {
+  unsigned long total = zr_run_count ? zr_runs[zr_run_count - 1].off + zr_runs[zr_run_count - 1].len : 0;
+  for (unsigned long at = 0, i = 0; at < total; at += ZR_SPILL_CHUNK) {
+    unsigned long step = total - at > ZR_SPILL_CHUNK ? ZR_SPILL_CHUNK : total - at;
+    if (zr_io(SYS_pread64, fd, (unsigned long)zr_bounce, step, at, direct) < 0) return -1;
+    for (; i < zr_run_count && zr_runs[i].off < at + step; i++) {
+      const struct zr_run *run = &zr_runs[i];
+      unsigned long from = run->off > at ? run->off : at;
+      unsigned long to = run->off + run->len < at + step ? run->off + run->len : at + step;
+      unsigned long addr = run->addr + (from - run->off);
+      if (run->writable) {
+        memcpy((void *)addr, zr_bounce + (from - at), to - from);
+      } else {
+        for (unsigned long put = 0; put < to - from;) {
+          long n = mem < 0 ? -1 : zr_sys(SYS_pwrite64, mem, zr_bounce + (from - at) + put, to - from - put, addr + put);
+          if (n == -EINTR) continue;
+          if (n <= 0) return -1;
+          put += (unsigned long)n;
+        }
+      }
+      // The rest of it is in the next chunk.
+      if (to < run->off + run->len) break;
     }
   }
   return 0;
@@ -783,7 +1106,7 @@ static int zr_exit_kill(void) {
 
 static void zr_helper(void) {
   zr_sys(SYS_prctl, PR_SET_NAME, "zr-spill");
-  if (!zr_seize_all() || zr_resumed() || !zr_exit_kill()) {
+  if (!zr_seize_all(ZR_PARK_MS) || zr_resumed() || !zr_exit_kill()) {
     zr_detach_all();
     return;
   }
@@ -799,7 +1122,7 @@ static void zr_helper(void) {
   zr_helper_done = 1;
   // nothing written (a full volume): the owner pages out to zram instead and acknowledges that
   if (spilled > 0) {
-    zr_ack((long)(spilled / 1024), ".ack.");
+    zr_answer_to(zr_spill_by_session, (long)(spilled / 1024), ".ack.");
     while (!zr_resumed()) {
       // reparented: the owner is gone and there is nothing to read back into
       if (zr_sys(SYS_getppid) != zr_owner) {
@@ -814,11 +1137,9 @@ static void zr_helper(void) {
     path[n] = 0;
     int mem = (int)zr_sys(SYS_openat, AT_FDCWD, path, O_RDWR | O_CLOEXEC, 0);
     int restored = 1;
-    for (unsigned long i = 0; i < zr_run_count; i++) {
-      if (zr_restore_run(fd, mem, &zr_runs[i], &direct) < 0) {
-        zr_sys(SYS_kill, zr_owner, SIGKILL);
-        restored = 0;
-      }
+    if (zr_restore_runs(fd, mem, &direct) < 0) {
+      zr_sys(SYS_kill, zr_owner, SIGKILL);
+      restored = 0;
     }
     if (mem >= 0) zr_sys(SYS_close, mem);
     zr_sys(SYS_close, fd);
@@ -826,19 +1147,12 @@ static void zr_helper(void) {
     zr_detach_all();
     // After the detach, so a controller that sees the marker finds the process out of its tracing stop. It names
     // the count the spill was asked under: a marker that lands late cannot complete a later spill.
-    if (restored) zr_ack((long)zr_baseline, ".restored.");
+    if (restored) zr_answer_to(zr_spill_by_session, (long)zr_baseline, ".restored.");
     return;
   }
   zr_helper_released = 1;
   zr_sys(SYS_close, fd);
   zr_detach_all();
-}
-
-static void *zr_area(unsigned long len) {
-  long area = zr_sys(ZR_MMAP, 0, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-  if ((unsigned long)area > -4096UL) return NULL;
-  zr_name(area, len);
-  return (void *)area;
 }
 
 static int zr_spill(void) {
@@ -847,6 +1161,7 @@ static int zr_spill(void) {
   if (zr_bounce == NULL) zr_bounce = zr_area(ZR_SPILL_CHUNK);
   if (zr_runs == NULL || zr_helper_stack == NULL || zr_bounce == NULL) return 0;
   zr_baseline = zr_request_arg;
+  zr_spill_by_session = zr_by_session;
   zr_helper_done = 0;
   zr_helper_spilled = 0;
   zr_helper_discarded = 0;
@@ -866,8 +1181,40 @@ static int zr_spill(void) {
 }
 #endif
 
+#if defined(__aarch64__) || defined(__x86_64__)
+extern char __bss_start[] __attribute__((visibility("hidden")));
+extern char _end[] __attribute__((visibility("hidden")));
+
+static void zr_move(void) {
+  uint32_t tool = __atomic_exchange_n(&dd_spill.tool, 0, __ATOMIC_ACQ_REL);
+  if (tool == 0) return;
+  if (zr_helper_stack == NULL) zr_helper_stack = zr_area(ZR_STACK);
+  if (zr_helper_stack == NULL) return;
+  const unsigned long own[DD_MOVE_OWN][2] = {
+      {(unsigned long)__bss_start, (unsigned long)_end},
+      {(unsigned long)zr_stack, (unsigned long)zr_stack + ZR_STACK},
+      {(unsigned long)zr_helper_stack, (unsigned long)zr_helper_stack + ZR_STACK},
+      {(unsigned long)zr_runs, zr_runs ? (unsigned long)(zr_runs + ZR_SPILL_RUNS) : 0},
+      {(unsigned long)zr_bounce, zr_bounce ? (unsigned long)zr_bounce + ZR_SPILL_CHUNK : 0},
+  };
+  for (int i = 0; i < DD_MOVE_OWN; i++) dd_spill.own[i][0] = own[i][0], dd_spill.own[i][1] = own[i][1];
+  zr_tool = tool;
+  zr_reaper = zr_sys(SYS_gettid);
+  __atomic_store_n(&zr_owner, zr_sys(SYS_getpid), __ATOMIC_RELEASE);
+  long child = zr_clone(CLONE_VM, zr_helper_stack + ZR_STACK, NULL, NULL, NULL);
+  int status;
+  while (child > 0 && zr_sys(SYS_wait4, child, &status, __WALL, NULL) == -EINTR) {
+  }
+  __atomic_store_n(&zr_owner, 0, __ATOMIC_RELEASE);
+  zr_tool = 0;
+}
+#endif
+
 static void zr_request(int worker) {
   unsigned long want = 0;
+#if defined(__aarch64__) || defined(__x86_64__)
+  if (worker) zr_move();
+#endif
   int mode = zr_mode(&want);
   if (mode < 0) return;
   if (mode == 4) {
@@ -916,10 +1263,13 @@ static void zr_drain(int worker) {
 }
 
 void zr_thread(void) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__)
   long owner = __atomic_load_n(&zr_owner, __ATOMIC_ACQUIRE);
   if (owner != 0 && zr_sys(SYS_getpid) != owner) {
-    zr_helper();
+    if (zr_tool != 0) zr_mover();
+#if defined(__aarch64__)
+    else zr_helper();
+#endif
     return;
   }
 #endif
@@ -958,23 +1308,40 @@ static long zr_field(const char *text, const char *key) {
   return -1;
 }
 
-static int zr_status(long *threads, long *filters) {
+static int zr_status(char *text, long size, long *threads, long *filters) {
   int fd = zr_open("/proc/thread-self/status");
   if (fd < 0) return 0;
   long have = 0, n;
-  while (have < (long)sizeof(zr_maps) - 1 &&
-         ((n = zr_sys(SYS_read, fd, zr_maps + have, sizeof(zr_maps) - 1 - (size_t)have)) > 0 || n == -EINTR))
+  while (have < size - 1 &&
+         ((n = zr_sys(SYS_read, fd, text + have, (size_t)(size - 1 - have))) > 0 || n == -EINTR))
     if (n > 0) have += n;
   zr_sys(SYS_close, fd);
-  zr_maps[have] = 0;
-  *threads = zr_field(zr_maps, "Threads:");
-  *filters = zr_field(zr_maps, "Seccomp_filters:");
+  text[have] = 0;
+  *threads = zr_field(text, "Threads:");
+  *filters = zr_field(text, "Seccomp_filters:");
   return have > 0;
+}
+
+// Some programs look for a second thread before they go into a sandbox, so one that has none gets it only for a move,
+// which would otherwise keep it in this signal handler until the end.
+static int zr_may_start(long threads) {
+#if defined(__aarch64__) || defined(__x86_64__)
+  if (__atomic_load_n(&dd_spill.tool, __ATOMIC_ACQUIRE) != 0) return 1;
+#endif
+  return threads >= 2;
+}
+
+// Called by a restore before the threads run: a loaded session has one filter more than the program started with. One
+// that the program sets up for itself later still counts. zr_maps may hold what a thread was reading at the save.
+__attribute__((visibility("default"))) void dd_zram_restored(void) {
+  char text[2048];
+  long threads;
+  if (!zr_status(text, sizeof(text), &threads, &zr_filters)) zr_filters = -1;
 }
 
 static int zr_start(void) {
   long threads, filters;
-  if (!zr_status(&threads, &filters) || threads < 2 || filters > zr_filters) return 0;
+  if (!zr_status(zr_maps, sizeof(zr_maps), &threads, &filters) || !zr_may_start(threads) || filters > zr_filters) return 0;
   if (zr_stack == NULL) {
     long base = zr_sys(ZR_MMAP, 0, ZR_STACK, PROT_READ | PROT_WRITE,
                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK | MAP_NORESERVE, -1, 0);
@@ -1097,6 +1464,8 @@ static void zr_paths(void) {
   size_t n = strlen(zr_ctl);
   memcpy(zr_hold, zr_ctl, n);
   memcpy(zr_hold + n, ".hold", sizeof(".hold"));
+  memcpy(zr_moving, zr_ctl, n);
+  memcpy(zr_moving + n, ".move", sizeof(".move"));
   memcpy(zr_resume, zr_ctl, n);
   memcpy(zr_resume + n, ".resume", sizeof(".resume"));
 }
@@ -1110,7 +1479,7 @@ __attribute__((constructor)) static void zr_init(void) {
   long page = sysconf(_SC_PAGESIZE);
   zr_page = page > 0 ? (unsigned long)page : 4096UL;
   long threads;
-  if (!zr_status(&threads, &zr_filters)) zr_filters = -1;
+  if (!zr_status(zr_maps, sizeof(zr_maps), &threads, &zr_filters)) zr_filters = -1;
   struct sigaction old;
   if (sigaction(SIGURG, NULL, &old) != 0) return;
   if ((old.sa_flags & SA_SIGINFO) || old.sa_handler != SIG_DFL) return;

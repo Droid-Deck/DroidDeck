@@ -12,6 +12,7 @@ import com.droiddeck.launcher.stores.StoreInstalls
 import com.droiddeck.launcher.stores.StoreNet
 import com.droiddeck.launcher.stores.download.DownloadQueue
 import com.droiddeck.launcher.stores.download.DownloadStage
+import com.droiddeck.launcher.stores.download.ResumeRetry
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -31,6 +32,7 @@ internal class ItchInstaller(
     private val unpacker = StoreArchiveUnpacker(app, cancelled, "itch.io", R.string.stores_itch_archive, R.string.stores_itch_extract_failed, "itch-unrar")
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
+        if (cancelled.get() || handle.isCancelled) return null
         val key = ItchAuth.key(app)
         if (key.isBlank()) throw IllegalStateException(app.getString(R.string.stores_sync_sign_in))
         val downloadKeyId = item.extra["downloadKeyId"].orEmpty()
@@ -40,6 +42,7 @@ internal class ItchInstaller(
         previous = before
         updating = before != null && (before.isInstalled || before.state == StoreGameSidecar.STATE_UPDATING)
         val resuming = before?.let { it.state == StoreGameSidecar.STATE_INSTALLING && it.id == item.id } == true
+        if (cancelled.get() || handle.isCancelled) return null
         StoreInstalls.begin(folder, Store.ITCH, item.id, item.title, item.imageUrl, item.imageUrl)
         handle.stage(DownloadStage.MANIFEST)
         val uploads = ItchApi.uploads(key, gameId, downloadKeyId)
@@ -138,6 +141,12 @@ internal class ItchInstaller(
             handle.progress(expected, expected)
             return
         }
+        ResumeRetry.run({ cancelled.get() }, { target.length() }, { handle.log("itch.io: $it") }) {
+            fetch(key, downloadKeyId, uploadId, target, expected, handle)
+        }
+    }
+
+    private fun fetch(key: String, downloadKeyId: String, uploadId: String, target: File, expected: Long, handle: DownloadQueue.JobHandle) {
         for (attempt in 0..1) {
             val have = target.length()
             var conn: HttpURLConnection? = null
@@ -156,6 +165,7 @@ internal class ItchInstaller(
                     target.delete()
                     continue
                 }
+                if (code >= 500) throw java.io.IOException(app.getString(R.string.stores_itch_download_failed, code))
                 if (code !in 200..299) throw IllegalStateException(app.getString(R.string.stores_itch_download_failed, code))
                 val append = code == 206 && have > 0
                 if (have > 0) handle.log(if (append) "itch.io: resuming at ${have} bytes" else "itch.io: server ignored the resume, starting over")
@@ -175,7 +185,7 @@ internal class ItchInstaller(
                         }
                     }
                 }
-                if (total > 0 && done < total) throw IllegalStateException(app.getString(R.string.stores_itch_download_failed, code))
+                if (total > 0 && done < total) throw java.io.IOException(app.getString(R.string.stores_itch_download_failed, code))
                 return
             } finally {
                 runCatching { conn?.disconnect() }

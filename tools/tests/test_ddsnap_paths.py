@@ -34,6 +34,57 @@ int main(int argc, char **argv) {
   show("other", "/usr/lib/libc.so.6");
   show("sibling", "/files/linuxfs-other/tmp/seen");
   show("bare", "/files/linuxfs");
+  snprintf(full, sizeof(full), "%s/var", root);
+  mkdir(full, 0700);
+  snprintf(full, sizeof(full), "%s/var/lib", root);
+  mkdir(full, 0700);
+  printf("slot %d\n", note_outside_dump(host_path("/var/lib/droiddeck-snapshots/slot-1.new")));
+  note_outside_dump(host_path("/var/lib/droiddeck-snapshots/manual/save"));
+  note_outside_dump(host_path("/var/lib/droiddeck-snapshots/.manual"));
+  snprintf(full, sizeof(full), "%s/var/lib/droiddeck-snapshots/.outside", root);
+  FILE *cut = fopen(full, "ae");
+  if (!cut) return 3;
+  fputs("/fragment", cut);
+  fclose(cut);
+  note_outside_dump(host_path("/root/my save"));
+  note_outside_dump(host_path("/root/two\nlines"));
+  if (chdir(root) == 0) note_outside_dump("relative");
+  snprintf(full, sizeof(full), "%s/var/lib/droiddeck-snapshots/.outside", root);
+  chmod(full, 0400);
+  printf("unwritable %d\n", access(full, W_OK) ? note_outside_dump(host_path("/root/later")) : -9);
+  chmod(full, 0600);
+  // a relative save from a folder whose name is longer than PATH_LEN is listed in full
+  for (int i = 0; i < 6; i++) {
+    char part[101];
+    memset(part, 'd', 100);
+    part[100] = 0;
+    if (mkdir(part, 0700) && errno != EEXIST) return 4;
+    if (chdir(part)) return 5;
+  }
+  printf("deep %d\n", note_outside_dump("relative"));
+  // a folder that fits PATH_MAX but whose index names would not is refused as well
+  char here[PATH_MAX];
+  for (;;) {
+    if (!getcwd(here, sizeof(here))) return 8;
+    long left = PATH_MAX - 8 - (long)strlen(here) - (long)strlen("/relative");
+    if (left < 2) break;
+    char part[201];
+    size_t len = left - 1 > 200 ? 200 : (size_t)(left - 1);
+    memset(part, 'f', len);
+    part[len] = 0;
+    if (mkdir(part, 0700) && errno != EEXIST) return 9;
+    if (chdir(part)) return 10;
+  }
+  printf("edge %d\n", note_outside_dump("relative"));
+  // one past PATH_MAX could not be opened by the session script, so it is refused
+  for (int i = 0; i < 40; i++) {
+    char part[101];
+    memset(part, 'e', 100);
+    part[100] = 0;
+    if (mkdir(part, 0700) && errno != EEXIST) return 6;
+    if (chdir(part)) return 7;
+  }
+  printf("too_deep %d\n", note_outside_dump("relative"));
   return 0;
 }
 """
@@ -71,6 +122,20 @@ class DdsnapPathsTest(unittest.TestCase):
         self.assertEqual("/usr/lib/libc.so.6", seen["other"])
         self.assertEqual("/files/linuxfs-other/tmp/seen", seen["sibling"])
         self.assertEqual(f"{self.tmp.name}/app/files/linuxfs", seen["bare"])
+        # only the saves the session script would not find as slots are listed, each ended by a NUL
+        root = f"{self.tmp.name}/app/files/linuxfs"
+        self.assertEqual("0", seen["slot"])
+        listed = Path(root, "var/lib/droiddeck-snapshots/.outside").read_bytes().decode()
+        self.assertTrue(listed.endswith("\0"))
+        self.assertEqual([f"{root}/var/lib/droiddeck-snapshots/manual/save", f"{root}/var/lib/droiddeck-snapshots/.manual",
+                          "/fragment", f"{root}/root/my save", f"{root}/root/two\nlines", f"{root}/relative",
+                          "/".join([root] + ["d" * 100] * 6 + ["relative"])],
+                         [entry for entry in listed.split("\0") if entry])
+        # a list that cannot be written stops the save (root writes it anyway, so that case is not seen)
+        self.assertIn(seen["unwritable"], ("-1", "-9"))
+        self.assertEqual("0", seen["deep"])
+        self.assertEqual("-1", seen["edge"])
+        self.assertEqual("-1", seen["too_deep"])
 
 
 if __name__ == "__main__":

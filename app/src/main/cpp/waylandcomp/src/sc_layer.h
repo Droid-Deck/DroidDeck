@@ -26,8 +26,10 @@ int sc_layer_can_tag_hdr(void);
 void sc_layer_hdr_symbols(char *out, size_t size);
 
 
-int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const struct vkp_draw *draw,
+int sc_layer_present(struct vkp_image *src, int src_fence, int scene_w, int scene_h, const struct vkp_draw *draw,
                      const struct droiddeck_color *color, const struct vkp_draw *over, int *over_shown);
+/* How long the last sc_layer_present took to copy the frame, or -1: it also returns 0 when it left the frame out. */
+int64_t sc_layer_copy_ns(void);
 
 int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int scene_h);
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,
@@ -57,6 +59,7 @@ void sc_layer_hide(void);
 int sc_layer_prepare_fifo(void);
 void sc_layer_begin_scene(void);
 int sc_layer_needs_backdrop(void);
+int sc_layer_game_arriving(void);
 int sc_layer_scene_queued(void);
 int sc_layer_base_black(int width, int height);
 void sc_layer_hide_base(void);

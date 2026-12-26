@@ -167,6 +167,21 @@ class StoreInstallRootTest {
         assertEquals(roots, StoreInstallRoot.withSelectedLibrary(roots, library, base))
     }
 
+    @Test fun theSessionMountsOnlyTheXboxFolderOfTheSteamLibraryASecondTime() {
+        val other = File(app.filesDir, "other-card/Games")
+        val library = File(app.filesDir, "library/steam/Games").apply { mkdirs() }
+        val own = listOf(other to "/mnt/droiddeck-stores/OTHER")
+        val all = StoreInstallRoot.withSelectedLibrary(own, library, "/mnt/droiddeck-stores/ABCD-1234")
+
+        val mounted = StoreInstallRoot.sessionRoots(own, all)
+
+        assertEquals(own + (File(library, "Xbox") to "/mnt/droiddeck-stores/ABCD-1234/Xbox"), mounted)
+        assertTrue(File(library, "Xbox").isDirectory)
+        assertEquals(null, StoreInstallRoot.externalGuestPath(File(library, "Epic/Game/game.exe"), mounted))
+        assertEquals(StoreInstallRoot.externalGuestPath(File(library, "Xbox/Doom"), all),
+            StoreInstallRoot.externalGuestPath(File(library, "Xbox/Doom"), mounted))
+    }
+
     @Test fun externalStoreBindsCreateGuestTargetsAndSkipUnavailableVolumes() {
         val host = File(app.filesDir, "card/Games").apply { mkdirs() }
         val guestRoot = "/mnt/droiddeck-stores/card"

@@ -20,6 +20,25 @@ class AgentControlsTest {
     }
 
     @Test
+    fun aWriteThatLeftTheValueIsAwaitingConfirmation() {
+        assertTrue(AgentSettings.awaitingConfirmation(attempted = true, moved = false, promptShown = true))
+        assertFalse(AgentSettings.awaitingConfirmation(attempted = true, moved = true, promptShown = false))
+        assertFalse(AgentSettings.awaitingConfirmation(attempted = false, moved = false, promptShown = true))
+    }
+
+    @Test
+    fun aWriteThatLandsOnTheCurrentValueIsNotHeld() {
+        assertFalse(AgentSettings.awaitingConfirmation(attempted = true, moved = false, promptShown = false))
+    }
+
+    @Test
+    fun onlyTheBackgroundBehaviorRowOwnsTheNeverPrompt() {
+        assertEquals("suspend-never-confirm", AgentSettings.confirmTagFor("setting-suspend"))
+        assertNull(AgentSettings.confirmTagFor("setting-wineSync"))
+        assertNull(AgentSettings.confirmTagFor(null))
+    }
+
+    @Test
     fun chipTextLosesItsMenuArrow() {
         assertEquals("Follow device rotation", AgentSettings.chipText(" Follow device rotation ▾"))
         assertEquals("30 fps", AgentSettings.chipText("30 fps"))

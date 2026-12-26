@@ -13,13 +13,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{json, Value};
 
 use super::build_info::{self, BuildInfo};
+use super::launch;
 use super::locale;
 use super::manifest::{self, Manifest};
 use super::net;
+use crate::check_progress::CheckProgress;
 use schedule::{PlanFile, PlanPart};
 
 pub const BESIDE_CACHE_DIR: &str = ".chunks";
-const CHECK_PROGRESS_EVERY: usize = 16;
 
 pub trait Events: Sync {
     fn log(&self, line: &str);
@@ -46,6 +47,8 @@ pub struct Request {
     pub max_workers: usize,
     pub process_workers: usize,
     pub ca_bundle: String,
+    /// Where the install records the selected files; its previous content is pruned on update.
+    pub file_list: Option<PathBuf>,
 }
 
 impl Request {
@@ -64,6 +67,7 @@ impl Request {
             .and_then(|t| t.as_array())
             .map(|a| a.iter().filter_map(|t| t.as_str()).map(str::to_string).collect())
             .unwrap_or_default();
+        let file_list = net::str_of(v, "fileList");
         Ok(Request {
             info,
             game_dir: PathBuf::from(game_dir),
@@ -73,6 +77,7 @@ impl Request {
             max_workers: v.get("maxWorkers").and_then(|n| n.as_u64()).unwrap_or(32) as usize,
             process_workers: v.get("processWorkers").and_then(|n| n.as_u64()).unwrap_or(2) as usize,
             ca_bundle: net::str_of(v, "caBundle").to_string(),
+            file_list: (!file_list.is_empty() && file_list.starts_with('/')).then(|| PathBuf::from(file_list)),
         })
     }
 }
@@ -81,6 +86,7 @@ impl Request {
 pub struct Finished {
     pub build_version: String,
     pub launch_exe: String,
+    pub launch_args: Vec<String>,
     pub prereq_name: String,
     pub prereq_path: String,
     pub prereq_read: bool,
@@ -95,6 +101,7 @@ impl Finished {
         json!({
             "buildVersion": self.build_version,
             "launchExe": self.launch_exe,
+            "args": self.launch_args,
             "prereqName": self.prereq_name,
             "prereqPath": self.prereq_path,
             "prereqRead": self.prereq_read,
@@ -109,6 +116,7 @@ impl Finished {
 pub fn safe_relative(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
+        && !path.contains(['\r', '\n'])
         && path.split('/').all(|seg| !seg.is_empty() && seg != "." && seg != "..")
 }
 
@@ -129,6 +137,116 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), Stop> {
         Err(Stop::Cancelled)
     } else {
         Ok(())
+    }
+}
+
+/// Deletes files recorded by the previous install that the new build no longer ships.
+/// Only files from the recorded list are ever removed; anything else (user files, mods,
+/// the launcher metadata) is left alone. `before_delete` runs once before the first removal.
+fn prune_orphans(
+    game_dir: &Path,
+    previous: &[String],
+    selected: &HashSet<&str>,
+    cancel: &AtomicBool,
+    before_delete: &mut dyn FnMut() -> bool,
+    log: &dyn Fn(&str),
+) -> Result<usize, Stop> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+
+    let Ok(canonical_root) = fs::canonicalize(game_dir) else { return Ok(0) };
+    #[cfg(unix)]
+    let selected_ids: HashSet<(u64, u64)> = selected
+        .iter()
+        .filter_map(|rel| fs::metadata(canonical_root.join(rel)).ok())
+        .filter(|m| m.is_file())
+        .map(|m| (m.dev(), m.ino()))
+        .collect();
+    let mut removed = 0usize;
+    let mut gate_passed = false;
+    'outer: for rel in previous {
+        cancelled(cancel)?;
+        if !safe_relative(rel) || selected.contains(rel.as_str()) {
+            continue;
+        }
+        let mut cur = canonical_root.clone();
+        let mut segments = rel.split('/').peekable();
+        while let Some(seg) = segments.next() {
+            cur.push(seg);
+            if segments.peek().is_some() {
+                let Ok(meta) = fs::symlink_metadata(&cur) else { continue 'outer };
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    continue 'outer;
+                }
+            }
+        }
+        let Ok(meta) = fs::symlink_metadata(&cur) else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        #[cfg(unix)]
+        if selected_ids.contains(&(meta.dev(), meta.ino())) {
+            continue;
+        }
+        if !gate_passed {
+            if !before_delete() {
+                return Err(Stop::Failed(
+                    "The install record could not be switched to updating; nothing was replaced".into(),
+                ));
+            }
+            gate_passed = true;
+        }
+        cancelled(cancel)?;
+        match fs::remove_file(&cur) {
+            Ok(()) => {
+                log(&format!("removed {} (not in the installed build)", rel));
+                removed += 1;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(Stop::Failed(format!("Could not remove {rel}: {e}")));
+            }
+        }
+    }
+    cancelled(cancel)?;
+    Ok(removed)
+}
+
+fn install_dir_key(game_dir: &Path) -> String {
+    fs::canonicalize(game_dir)
+        .unwrap_or_else(|_| game_dir.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn read_file_list(path: Option<&Path>, game_dir: &Path) -> Vec<String> {
+    let Some(path) = path else { return Vec::new() };
+    let Ok(text) = fs::read_to_string(path) else { return Vec::new() };
+    let mut lines = text.lines();
+    let Some(owner) = lines.next() else { return Vec::new() };
+    // First line binds the list to `game_dir`; since `safe_relative` rejects leading `/`,
+    // this cannot collide with any recorded game file path.
+    if !owner.starts_with('/') || owner != install_dir_key(game_dir) {
+        return Vec::new();
+    }
+    lines.map(str::to_string).collect()
+}
+
+fn write_file_list(path: Option<&Path>, game_dir: &Path, selected: &[usize], manifest: &Manifest, log: &dyn Fn(&str)) {
+    let Some(path) = path else { return };
+    let mut text = install_dir_key(game_dir);
+    text.push('\n');
+    for &i in selected {
+        text.push_str(manifest.files[i].path.as_str());
+        text.push('\n');
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("tmp");
+    if let Err(e) = fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, path)) {
+        let _ = fs::remove_file(&tmp);
+        log(&format!("file list write: {e}"));
     }
 }
 
@@ -156,6 +274,7 @@ fn resume_from(stage: &Path, parts: &[PlanPart], size: u64) -> Option<HashSet<u6
 
 pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finished, Stop> {
     let failed = |m: String| Stop::Failed(m);
+    let previous_files = read_file_list(req.file_list.as_deref(), &req.game_dir);
     ev.status("Downloading the manifest…");
     let log = |line: &str| ev.log(line);
     let manifest = fetch_manifest(&req.info, &log).map_err(failed)?;
@@ -172,6 +291,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
             return Err(failed("The manifest conflicts with the staging folder".into()));
         }
     }
+    let selected_paths: HashSet<&str> = selected.iter().map(|&i| manifest.files[i].path.as_str()).collect();
     let disk_bytes: u64 = selected.iter().map(|&i| manifest.files[i].size).sum();
     ev.log(&format!(
         "manifest build={} version={} chunk_dir={} files={} selected={} tags={} disk_bytes={disk_bytes}",
@@ -189,18 +309,16 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     ev.status("Checking files…");
     let total_selected = selected.len() as u32;
     let mut pending: Vec<(usize, u64)> = Vec::new();
-    let mut checked_bytes = 0u64;
-    for (n, &i) in selected.iter().enumerate() {
+    let report = |done, total, files, files_total| ev.checking(done, total, files, files_total);
+    let mut progress = CheckProgress::start(disk_bytes, total_selected, &report);
+    for &i in &selected {
         let f = &manifest.files[i];
-        match delta::check(&req.game_dir.join(&f.path), f.size, f.sha1, cancel) {
+        match delta::check(&req.game_dir.join(&f.path), f.size, f.sha1, cancel, &mut |n| progress.read(n)) {
             delta::Check::Cancelled => return Err(Stop::Cancelled),
             delta::Check::UpToDate => {}
             delta::Check::Pending { old_size } => pending.push((i, old_size)),
         }
-        checked_bytes += f.size;
-        if (n + 1) % CHECK_PROGRESS_EVERY == 0 || n + 1 == selected.len() {
-            ev.checking(checked_bytes, disk_bytes, (n + 1) as u32, total_selected);
-        }
+        progress.file_done(f.size);
         cancelled(cancel)?;
     }
     let pending_bytes: u64 = pending.iter().map(|&(i, _)| manifest.files[i].size).sum();
@@ -210,6 +328,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     let mut finished = Finished {
         build_version: manifest.build_version.clone(),
         launch_exe: manifest.launch_exe.clone(),
+        launch_args: launch::split_command(&manifest.launch_command),
         prereq_name: manifest.prereq_name.clone(),
         prereq_path: manifest.prereq_path.clone(),
         prereq_read: manifest.prereq_read,
@@ -231,6 +350,13 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
         }
         ev.log("every selected file is already up to date");
         clean_caches();
+        if !previous_files.is_empty() {
+            let removed = prune_orphans(&req.game_dir, &previous_files, &selected_paths, cancel, &mut || ev.before_replace(), &log)?;
+            if removed > 0 {
+                ev.log(&format!("pruned {removed} files that left the build"));
+            }
+        }
+        write_file_list(req.file_list.as_deref(), &req.game_dir, &selected, &manifest, &log);
         ev.installing(disk_bytes, disk_bytes, total_selected, total_selected);
         return Ok(finished);
     }
@@ -358,6 +484,13 @@ cache_budget_mib={} overlap_mib={} free_game={free_game} workers={} process_work
     finished.bytes_written = stats.bytes_written;
     finished.files_written = stats.files_written;
     clean_caches();
+    if !previous_files.is_empty() {
+        let removed = prune_orphans(&req.game_dir, &previous_files, &selected_paths, cancel, &mut || true, &log)?;
+        if removed > 0 {
+            ev.log(&format!("pruned {removed} files that left the build"));
+        }
+    }
+    write_file_list(req.file_list.as_deref(), &req.game_dir, &selected, &manifest, &log);
     ev.installing(disk_bytes, disk_bytes, total_selected, total_selected);
     Ok(finished)
 }

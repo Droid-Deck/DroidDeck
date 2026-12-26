@@ -14,18 +14,19 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Override Steam's core choice | Settings › Performance (`droiddeck://settings/performance`) | steam client cores, cpu |
 | Game cores | Settings › Performance (`droiddeck://settings/performance`) | cpu, pin, cores, affinity |
 | Save power on steady games | Settings › Performance (`droiddeck://settings/performance`) | cpu |
+| Free Steam’s memory while playing (experimental) | Settings › Performance (`droiddeck://settings/performance`) | ram, memory |
 | Threaded GL | Settings › Performance (`droiddeck://settings/performance`) | opengl, gl |
 | Zink: lazy descriptors | Settings › Performance (`droiddeck://settings/performance`) |  |
 | Skip GL error checks | Settings › Performance (`droiddeck://settings/performance`) |  |
 | gamescope: realtime GPU queue | Settings › Performance (`droiddeck://settings/performance`) | gamescope |
 | Hold the GPU at its top clock | Settings › Performance (`droiddeck://settings/performance`) | gpu, clock, max |
+| Graphics memory limit | Settings › Performance (`droiddeck://settings/performance`) | vram, video memory, memory, ram, texture, crash |
 | Fan off on DroidDeck's menus | Settings › Performance (`droiddeck://settings/performance`) | fan, noise, redmagic, game space, cooling |
 | Lighter Steam interface | Settings › Performance (`droiddeck://settings/performance`) | blur, animations, big picture, slow, mali |
 | Pause downloads while you use the controls | Settings › Performance (`droiddeck://settings/performance`) | downloads, big picture, slow, lag |
-| Prepare shaders | Settings › Performance (`droiddeck://settings/performance`) | shader, precompile, pre-compile, fossilize, cache, stutter |
+| Compile shaders | Settings › Performance (`droiddeck://settings/performance`) | shader, compile, precompile, pre-compile, prepare, fossilize, cache, stutter |
 | Clear cached apps before a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, crash, sleep, killed |
 | Background apps during a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, background apps |
-| Memory readout | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, overlay |
 | Turnip: sysmem rendering | Settings › Performance (`droiddeck://settings/performance`) |  |
 | Skip Steam's xalia helper | Settings › Performance (`droiddeck://settings/performance`) |  |
 | droiddeck-esync | Settings › Performance (`droiddeck://settings/performance`) | esync, sync, wine |
@@ -34,7 +35,21 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Draw the cursor inside gamescope | Settings › Performance (`droiddeck://settings/performance`) | mouse, cursor |
 | Host name | Settings › Performance (`droiddeck://settings/performance`) | name |
 | Desktop runs as a user | Settings › Performance (`droiddeck://settings/performance`) | root, user, sudo, fakeroot |
-| Controller | Settings › Controller (`droiddeck://settings/controller`) | gamepad, buttons, mapping, profile, remap |
+| Controller | Settings › Controller (`droiddeck://settings/controller`) | gamepad, buttons, mapping, profile, remap, default profile, desktop mode, game mode |
+| Double-tap the top-right corner to open the in-game menu | Settings › Controller (`droiddeck://settings/controller`) | double tap, corner, in-game menu, drawer, shortcut |
+| Trackpad momentum | Settings › Controller (`droiddeck://settings/controller`) | trackpad, trackball, inertia, pointer, mouse, cursor, fling |
+| Virtual controller haptics | Settings › Controller (`droiddeck://settings/controller`) | touch, on-screen, vibration, haptics |
+| Game vibration | Settings › Controller (`droiddeck://settings/controller`) | rumble, haptics |
+| Left motor minimum | Settings › Controller (`droiddeck://settings/controller`) | rumble, vibration, strength |
+| Left motor maximum | Settings › Controller (`droiddeck://settings/controller`) | rumble, vibration, strength |
+| Right motor minimum | Settings › Controller (`droiddeck://settings/controller`) | rumble, vibration, strength |
+| Right motor maximum | Settings › Controller (`droiddeck://settings/controller`) | rumble, vibration, strength |
+| Stick dead zone | Settings › Controller (`droiddeck://settings/controller`) | deadzone, drift, stick |
+| Joy-Cons as VR controllers | Settings › Controller (`droiddeck://settings/controller`) | joycon, joy-con, vr |
+| Steam menu | Settings › Controller (`droiddeck://settings/controller`) | physical button shortcuts, shortcut, home button, guide button |
+| Open Quick Access Menu | Settings › Controller (`droiddeck://settings/controller`) | physical button shortcuts, shortcut, qam |
+| DroidDeck menu | Settings › Controller (`droiddeck://settings/controller`) | physical button shortcuts, shortcut |
+| Record input dispatch time | Settings › Controller (`droiddeck://settings/controller`) | input lag, latency, diagnostics |
 | Smart glasses | Settings › Smart glasses (`droiddeck://settings/glasses`) | xreal, viture, vr, ar |
 | Theme | Settings › Launcher (`droiddeck://settings/launcher`) | color, dark |
 | Tab layout | Settings › Launcher (`droiddeck://settings/launcher`) | dropdown, tabs, portrait, landscape |
@@ -52,6 +67,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Swipe between pages | Settings › Launcher (`droiddeck://settings/launcher`) | gesture |
 | Controller haptics | Settings › Launcher (`droiddeck://settings/launcher`) | vibration, rumble |
 | Dual screen launcher | Settings › Launcher (`droiddeck://settings/launcher`) | thor, second screen, bottom screen |
+| Android app screen | Settings › Launcher (`droiddeck://settings/launcher`) | android apps, primary screen, secondary screen, ask, launch |
 | Warn when storage is low | Settings › Launcher (`droiddeck://settings/launcher`) |  |
 | Show my game on Discord | Settings › Launcher (`droiddeck://settings/launcher`) | discord, rich presence, status, activity |
 | SteamGridDB API key | Settings › Launcher (`droiddeck://settings/launcher`) | artwork, steamgriddb |
@@ -70,6 +86,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 
 | Setting | Where | Also matches |
 | --- | --- | --- |
+| Files | Tabs › Files | file manager, explorer, folder, zip, extract, copy, trash |
 | Storage | Tabs › Storage | sd card, space, uninstall, disk |
 | Phone storage in Linux | Tabs › Storage | sdcard, mount, privacy, files |
 | Syncthing | Tabs › Syncthing | syncthing, saves |
@@ -106,6 +123,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | On-screen layout | In-game menu › Controller | touch layout, edit layout, on-screen, osc |
 | Controller mappings | In-game menu › Controller | remap, mapping, bindings, buttons, per game, profile |
 | PC keyboard | In-game menu › Controller | keyboard, typing |
+| Desktop text fields | In-game menu › Controller | desktop, keyboard, pc, android, default, ime |
 | Report a problem | In-game menu › Session | logs, log, bug, crash, share, zip |
 | Background behavior | In-game menu › Session | sleep, background, native, resume |
 

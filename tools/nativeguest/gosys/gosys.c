@@ -13,11 +13,13 @@
 // through the rootfs's dynamic linker and env, which then go through the hook.
 
 #include "gosys_abi.h"
+#include "../root_alias.h"
 
 typedef int64_t i64;
 typedef uint64_t u64;
 typedef uint32_t u32;
 typedef uint16_t u16;
+typedef uint8_t u8;
 
 #define AT_FDCWD (-100)
 #define SLOT_PATH_A 0u
@@ -25,6 +27,9 @@ typedef uint16_t u16;
 #define SLOT_ARGV 8192u
 #define SLOT_ENV 16384u
 #define SLOT_PATH_CAP 4096u
+#define SLOT_LOADER (SLOT_PATH_B + 1024u)
+#define LOADER_CAP 2048u
+#define ENV_CHUNK 8192u
 #define ARGV_CAP 1000u   // entries of the argv array that starts a program
 #define ENV_CAP 2000u
 
@@ -34,8 +39,9 @@ enum {
     NR_LLISTXATTR = 12, NR_REMOVEXATTR = 14, NR_LREMOVEXATTR = 15, NR_GETCWD = 17,
     NR_INOTIFY_ADD_WATCH = 27, NR_MKNODAT = 33, NR_MKDIRAT = 34, NR_UNLINKAT = 35, NR_SYMLINKAT = 36,
     NR_LINKAT = 37, NR_RENAMEAT = 38, NR_STATFS = 43, NR_TRUNCATE = 45, NR_FACCESSAT = 48,
-    NR_CHDIR = 49, NR_CHROOT = 51, NR_FCHMODAT = 53, NR_FCHOWNAT = 54, NR_OPENAT = 56,
+    NR_CHDIR = 49, NR_CHROOT = 51, NR_FCHMODAT = 53, NR_FCHOWNAT = 54, NR_OPENAT = 56, NR_CLOSE = 57, NR_READ = 63,
     NR_READLINKAT = 78, NR_NEWFSTATAT = 79, NR_UTIMENSAT = 88, NR_BIND = 200, NR_CONNECT = 203,
+    NR_SENDTO = 206, NR_SENDMSG = 211,
     NR_EXECVE = 221, NR_NAME_TO_HANDLE_AT = 264, NR_RENAMEAT2 = 276, NR_STATX = 291,
     NR_OPENAT2 = 437, NR_FACCESSAT2 = 439, NR_FCHMODAT2 = 452, NR_SETREGID = 143, NR_SETGID = 144,
     NR_SETREUID = 145, NR_SETUID = 146, NR_SETRESUID = 147, NR_GETRESUID = 148, NR_SETRESGID = 149,
@@ -139,6 +145,14 @@ static const char *rw_path(const struct gosys_hdr *h, const char *path, char *bu
         return buf;
     }
     if (in_root(h, path)) return path;
+    const char *alias = ddnatv_root_alias_suffix(path, h->root);
+    if (alias) {
+        u64 rest = slen(alias);
+        if (rl + rest + 1 > cap) return path;
+        mcopy(buf, h->root, rl);
+        mcopy(buf + rl, alias, rest + 1);
+        return buf;
+    }
     if (pre(path, "/dev/shm", 8)) {
         u64 rest = slen(path + 8);
         if (rl + 8 + rest + 1 > cap) return path;
@@ -277,6 +291,122 @@ static void put_hex16(char *out, u64 v) {
     }
 }
 
+static u64 put_dec(char *out, u64 v) {
+    char tmp[20];
+    u64 n = 0;
+    do {
+        tmp[n++] = (char)('0' + (v % 10));
+        v /= 10;
+    } while (v != 0 && n < sizeof tmp);
+    for (u64 i = 0; i < n; i++) out[i] = tmp[n - 1 - i];
+    return n;
+}
+
+static int ctx_hex(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static int ctx_alias(const char *p, u64 *hash) {
+    static const char pfx[] = "/proc/self/fd/";
+    static const char mid[] = "/.ctx_sock_";
+    for (u64 i = 0; pfx[i]; i++)
+        if (p[i] != pfx[i]) return 0;
+    p += 14;
+    if (*p < '0' || *p > '9') return 0;
+    while (*p >= '0' && *p <= '9') p++;
+    for (u64 i = 0; mid[i]; i++)
+        if (p[i] != mid[i]) return 0;
+    p += 11;
+    u64 value = 0;
+    for (int i = 0; i < 16; i++) {
+        int digit = ctx_hex(p[i]);
+        if (digit < 0) return 0;
+        value = (value << 4) | (u64)digit;
+    }
+    if (p[16] != '\0') return 0;
+    *hash = value;
+    return 1;
+}
+
+static void stable_ctx_sock(const struct gosys_hdr *h, char *out, u64 hash) {
+    u64 n = h->root_len;
+    if (n > 0) mcopy(out, h->root, n);
+    mcopy(out + n, "/tmp/.ctx_sock_", 15);
+    put_hex16(out + n + 15, hash);
+    out[n + 31] = '\0';
+}
+
+static i64 open_ctx_tmp(const struct gosys_hdr *h, char *dir) {
+    u64 n = h->root_len;
+    if (n > 0) mcopy(dir, h->root, n);
+    mcopy(dir + n, "/tmp", 5);
+    i64 flags = 010000000 | 040000 | 02000000;
+    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)dir, flags, 0, 0, 0);
+    if (fd < 0) {
+        sc(NR_MKDIRAT, AT_FDCWD, (i64)dir, 01777, 0, 0, 0);
+        fd = sc(NR_OPENAT, AT_FDCWD, (i64)dir, flags, 0, 0, 0);
+    }
+    return fd;
+}
+
+static i64 prep_proc_sock(const struct gosys_hdr *h, char *slot, char *sun, u64 hash, u64 *len_out) {
+    i64 fd = open_ctx_tmp(h, slot + SLOT_PATH_B);
+    if (fd < 0) return -1;
+    sun[0] = 1;
+    sun[1] = 0;
+    mcopy(sun + 2, "/proc/self/fd/", 14);
+    u64 k = 14 + put_dec(sun + 2 + 14, (u64)fd);
+    mcopy(sun + 2 + k, "/.ctx_sock_", 11);
+    k += 11;
+    put_hex16(sun + 2 + k, hash);
+    k += 16;
+    sun[2 + k] = '\0';
+    *len_out = 2 + k + 1;
+    return fd;
+}
+
+static i64 bind_hashed(const struct gosys_hdr *h, char *slot, char *out, u64 hash, i64 nr, i64 a0, i64 a1, i64 a2) {
+    u64 n = h->root_len;
+    if (n + 31 < 108) {
+        mcopy(out + 2, h->root, n);
+        mcopy(out + 2 + n, "/tmp/.ctx_sock_", 15);
+        put_hex16(out + 2 + n + 15, hash);
+        out[2 + n + 31] = '\0';
+        return sc(nr, a0, (i64)out, (i64)(2 + n + 32), 0, 0, 0);
+    }
+    u64 len = 0;
+    i64 fd = prep_proc_sock(h, slot, out, hash, &len);
+    if (fd < 0) return sc(nr, a0, a1, a2, 0, 0, 0);
+    i64 ret = sc(nr, a0, (i64)out, (i64)len, 0, 0, 0);
+    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    return ret;
+}
+
+static i64 call_rehomed(const struct gosys_hdr *h, char *slot, u64 hash, i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5, int sendmsg) {
+    char *sun = slot + SLOT_ARGV;
+    u64 len = 0;
+    i64 fd = prep_proc_sock(h, slot, sun, hash, &len);
+    if (fd < 0) return sc(nr, a0, a1, a2, a3, a4, a5);
+    i64 ret;
+    if (sendmsg) {
+        unsigned char *msg = (unsigned char *)(slot + SLOT_PATH_A);
+        void *name = sun;
+        int nlen = (int)len;
+        mcopy((char *)msg, (const char *)a1, 56);
+        mcopy((char *)msg, (const char *)&name, 8);
+        mcopy((char *)msg + 8, (const char *)&nlen, 4);
+        ret = sc(nr, a0, (i64)msg, a2, 0, 0, 0);
+    } else if (nr == NR_SENDTO) {
+        ret = sc(nr, a0, a1, a2, a3, (i64)sun, (i64)len);
+    } else {
+        ret = sc(nr, a0, (i64)sun, (i64)len, 0, 0, 0);
+    }
+    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    return ret;
+}
+
 // bind() and connect() of a Unix socket with a path: mapped like hook/setup.c does, and hashed
 // into /tmp when it does not fit the 108 bytes of sun_path (the same name, so a Go server and a
 // program using the C library find each other)
@@ -290,6 +420,8 @@ static i64 with_sockaddr(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i
     if (max > 108) max = 108;
     mcopy(orig, (const char *)sa + 2, max);
     orig[max] = '\0';
+    u64 alias = 0;
+    if (ctx_alias(orig, &alias)) return call_rehomed(h, slot, alias, nr, a0, a1, a2, 0, 0, 0, 0);
     const char *rw = rw_path(h, orig, slot + SLOT_PATH_B, SLOT_PATH_CAP);
     u64 rl = slen(rw);
     char *out = slot + SLOT_ARGV;
@@ -304,16 +436,96 @@ static i64 with_sockaddr(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i
         hash ^= (unsigned char)*p;
         hash *= 1099511628211ULL;
     }
-    u64 n = h->root_len;
-    if (n + 5 + 11 + 16 + 1 > 108) return sc(nr, a0, a1, a2, 0, 0, 0);
-    mcopy(out + 2, h->root, n);
-    mcopy(out + 2 + n, "/tmp/.ctx_sock_", 15);
-    put_hex16(out + 2 + n + 15, hash);
-    out[2 + n + 15 + 16] = '\0';
-    return sc(nr, a0, (i64)out, (i64)(2 + n + 15 + 16 + 1), 0, 0, 0);
+    return bind_hashed(h, slot, out, hash, nr, a0, a1, a2);
+}
+
+static i64 unix_path_alias(const unsigned char *sa, i64 addrlen, u64 *hash) {
+    if (!sa || addrlen < 4 || addrlen > 128 || sa[0] != 1 || sa[1] != 0 || sa[2] != '/') return 0;
+    char orig[128];
+    u64 max = (u64)addrlen - 2;
+    if (max > 108) max = 108;
+    mcopy(orig, (const char *)sa + 2, max);
+    orig[max] = '\0';
+    return ctx_alias(orig, hash);
+}
+
+static i64 with_sendto(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
+    u64 hash = 0;
+    if (!unix_path_alias((const unsigned char *)a4, a5, &hash)) return sc(NR_SENDTO, a0, a1, a2, a3, a4, a5);
+    return call_rehomed(h, take_slot(h, held), hash, NR_SENDTO, a0, a1, a2, a3, a4, a5, 0);
+}
+
+static i64 with_sendmsg(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64 a2) {
+    const unsigned char *msg = (const unsigned char *)a1;
+    if (!msg) return sc(NR_SENDMSG, a0, a1, a2, 0, 0, 0);
+    void *name = 0;
+    int namelen = 0;
+    mcopy((char *)&name, (const char *)msg, 8);
+    mcopy((char *)&namelen, (const char *)msg + 8, 4);
+    u64 hash = 0;
+    if (!unix_path_alias((const unsigned char *)name, namelen, &hash)) return sc(NR_SENDMSG, a0, a1, a2, 0, 0, 0);
+    return call_rehomed(h, take_slot(h, held), hash, NR_SENDMSG, a0, a1, a2, 0, 0, 0, 1);
 }
 
 // ---- Starting programs -------------------------------------------------------------------
+
+static int is_exec_loader(const char *path, i64 n) {
+    static const char name[] = "/libddexec.so";
+    i64 len = sizeof(name) - 1;
+    if (n < len) return 0;
+    for (i64 i = 0; i < len; i++)
+        if (path[n - len + i] != name[i]) return 0;
+    return 1;
+}
+
+static int find_exec_loader(char *buf, u64 cap) {
+    i64 n = sc(NR_READLINKAT, AT_FDCWD, (i64) "/proc/self/exe", (i64)buf, (i64)cap - 1, 0, 0);
+    if (n <= 0 || !is_exec_loader(buf, n)) return 0;
+    buf[n] = '\0';
+    return 1;
+}
+
+static i64 check_linker(const char *path, char *head) {
+    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)path, 02000000, 0, 0, 0);
+    if (fd < 0) return fd;
+    i64 n;
+    do n = sc(NR_READ, fd, (i64)head, 64, 0, 0, 0); while (n == -4);
+    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    if (n < 0) return n;
+    static const char elf64_le[] = "\177ELF\2\1\1";
+    if (n < 64) return -8;
+    for (u64 i = 0; i < sizeof(elf64_le) - 1; i++)
+        if (head[i] != elf64_le[i]) return -8;
+    return head[16] == 3 && !head[17] && (u8)head[18] == 183 && !head[19] ? 0 : -8;
+}
+
+static i64 own_env_value(const char *key, char *out, u64 cap, char *chunk) {
+    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64) "/proc/self/environ", 02000000, 0, 0, 0);
+    if (fd < 0) return 0;
+    u64 matched = 0, len = 0;
+    int skipping = 0, done = 0;
+    while (!done) {
+        i64 n = sc(NR_READ, fd, (i64)chunk, ENV_CHUNK, 0, 0, 0);
+        if (n == -4) continue;
+        if (n <= 0) break;
+        for (i64 i = 0; i < n && !done; i++) {
+            char c = chunk[i];
+            if (!skipping && !key[matched]) {
+                if (c == '\0' || len + 1 >= cap) done = c == '\0' ? 1 : -1;
+                else out[len++] = c;
+            } else if (c == '\0') {
+                matched = 0;
+                skipping = 0;
+            } else if (!skipping && c == key[matched]) {
+                matched++;
+            } else {
+                skipping = 1;
+            }
+        }
+    }
+    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    return done == 1 ? (i64)len : 0;
+}
 
 static int starts_with(const char *s, const char *lit) {
     for (u64 i = 0; lit[i]; i++)
@@ -381,33 +593,52 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 
     u32 argc = 0;
     while (argv && argv[argc]) argc++;
+    char *loader_kv = slot + SLOT_LOADER;
+    char *loader = loader_kv + 12;
+    int has_loader = argc + 14 <= ARGV_CAP && find_exec_loader(loader, LOADER_CAP);
     if (argc + 12 > ARGV_CAP) return sc(NR_EXECVE, (i64)p, a1, a2, 0, 0, 0);
+    if (has_loader) {
+        r = check_linker(h->ldso, slot + SLOT_ENV);
+        if (r < 0) return r;
+    }
 
     // DDNATV_ROOT must reach env even when the caller built an environment of its own
     char *const *env = envp;
     u32 envc = 0;
-    int has_root = 0;
+    int add_root = 1, add_loader = has_loader;
     while (envp && envp[envc]) {
         const char *e = envp[envc];
-        if (e[0] == 'D' && e[1] == 'D' && e[2] == 'N' && e[3] == 'A' && e[4] == 'T' && e[5] == 'V' &&
-            e[6] == '_' && e[7] == 'R' && e[8] == 'O' && e[9] == 'O' && e[10] == 'T' && e[11] == '=')
-            has_root = 1;
+        if (starts_with(e, "DDNATV_ROOT=")) add_root = 0;
+        else if (starts_with(e, "DDNATV_EXEC=/")) add_loader = 0;
         envc++;
     }
-    if (!has_root) {
-        if (envc + 2 > ENV_CAP) return sc(NR_EXECVE, (i64)p, a1, a2, 0, 0, 0);
+    if (add_loader && envc + (u32)add_root + 2 > ENV_CAP) has_loader = add_loader = 0;
+    if (add_root || add_loader) {
+        if (envc + (u32)(add_root + add_loader) + 1 > ENV_CAP) return sc(NR_EXECVE, (i64)p, a1, (i64)envp, 0, 0, 0);
         char **ne = (char **)(slot + SLOT_ENV);
-        char *kv = slot + SLOT_PATH_B;
-        mcopy(kv, "DDNATV_ROOT=", 12);
-        mcopy(kv + 12, h->root, h->root_len + 1);
-        for (u32 i = 0; i < envc; i++) ne[i] = envp[i];
-        ne[envc] = kv;
-        ne[envc + 1] = 0;
+        u32 at = 0;
+        for (u32 i = 0; i < envc; i++)
+            if (!add_loader || !starts_with(envp[i], "DDNATV_EXEC=")) ne[at++] = envp[i];
+        if (add_root) {
+            char *kv = slot + SLOT_PATH_B;
+            mcopy(kv, "DDNATV_ROOT=", 12);
+            mcopy(kv + 12, h->root, h->root_len + 1);
+            ne[at++] = kv;
+        }
+        if (add_loader) {
+            mcopy(loader_kv, "DDNATV_EXEC=", 12);
+            ne[at++] = loader_kv;
+        }
+        ne[at] = 0;
         env = ne;
     }
 
     char **v = (char **)(slot + SLOT_ARGV);
     u32 n = 0;
+    if (has_loader) {
+        v[n++] = loader;
+        v[n++] = (char *)h->ldso;
+    }
     v[n++] = (char *)h->ldso;
     if (h->hook_len) {
         v[n++] = (char *)"--preload";
@@ -423,10 +654,11 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
     } else {
         v[n++] = (char *)"--";
     }
-    v[n++] = (char *)path;
+    // Pass the same rooted file we checked, not the suffix of an Android alias.
+    v[n++] = (char *)(ddnatv_root_alias_suffix(path, h->root) ? p : path);
     for (u32 i = 1; i < argc; i++) v[n++] = argv[i];
     v[n] = 0;
-    return sc(NR_EXECVE, (i64)h->ldso, (i64)v, (i64)env, 0, 0, 0);
+    return sc(NR_EXECVE, (i64)(has_loader ? loader : h->ldso), (i64)v, (i64)env, 0, 0, 0);
 }
 
 // ---- The entry ---------------------------------------------------------------------------
@@ -435,7 +667,7 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 // the call, and shows the program the paths it expects in what the call returns.
 static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int i1, int i2) {
     char *slot = 0;
-    int proc_link = 0;
+    int proc_link = 0, own_exe = 0;
     int idx[2] = { i1, i2 };
     for (int k = 0; k < 2; k++) {
         int i = idx[k];
@@ -443,10 +675,25 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         const char *p = (const char *)a[i];
         if (!p || p[0] != '/') continue;
         if (!slot) slot = take_slot(h, held);
-        if (nr == NR_READLINKAT && k == 0 && pre(p, "/proc", 5)) proc_link = 1;
+        if (nr == NR_READLINKAT && k == 0 && pre(p, "/proc", 5)) {
+            proc_link = 1;
+            own_exe = pre(p, "/proc/self/exe", 14) || pre(p, "/proc/thread-self/exe", 21);
+        }
         a[i] = (i64)rw_path(h, p, slot + (k ? SLOT_PATH_B : SLOT_PATH_A), SLOT_PATH_CAP);
     }
     i64 r = sc(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
+    if (own_exe && r > 0) {
+        char *real = slot + SLOT_PATH_B;
+        i64 n = sc(NR_READLINKAT, a[0], a[1], (i64)real, SLOT_PATH_CAP, 0, 0);
+        if (n > 0 && is_exec_loader(real, n)) {
+            n = own_env_value("DDNATV_REAL_EXE=", real, SLOT_PATH_CAP, slot + SLOT_ENV);
+            if (n <= 0) return -2;
+            n = unmap_prefix(h, real, n, 0);
+            r = n < a[3] ? n : a[3];
+            mcopy((char *)a[2], real, (u64)r);
+            return r;
+        }
+    }
     if (proc_link && r > 0) r = unmap_prefix(h, (char *)a[2], r, 0);
     return r;
 }
@@ -461,7 +708,8 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
     case NR_INOTIFY_ADD_WATCH: case NR_CHDIR: case NR_CHROOT: case NR_STATFS: case NR_TRUNCATE:
     case NR_SETXATTR: case NR_LSETXATTR: case NR_GETXATTR: case NR_LGETXATTR: case NR_LISTXATTR:
     case NR_LLISTXATTR: case NR_REMOVEXATTR: case NR_LREMOVEXATTR: case NR_RENAMEAT: case NR_RENAMEAT2:
-    case NR_LINKAT: case NR_SYMLINKAT: case NR_GETCWD: case NR_BIND: case NR_CONNECT: case NR_EXECVE:
+    case NR_LINKAT: case NR_SYMLINKAT: case NR_GETCWD: case NR_BIND: case NR_CONNECT: case NR_SENDTO:
+    case NR_SENDMSG: case NR_EXECVE:
     case NR_GETUID: case NR_GETEUID: case NR_GETGID: case NR_GETEGID: case NR_GETRESUID: case NR_GETRESGID:
     case NR_SETUID: case NR_SETGID: case NR_SETREUID: case NR_SETREGID: case NR_SETRESUID: case NR_SETRESGID:
     case NR_SETGROUPS:
@@ -474,9 +722,19 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
     switch (nr) {
     case NR_OPENAT: case NR_FACCESSAT: case NR_FACCESSAT2: case NR_FCHMODAT: case NR_FCHMODAT2:
     case NR_FCHOWNAT: case NR_NEWFSTATAT: case NR_STATX: case NR_READLINKAT: case NR_MKDIRAT:
-    case NR_MKNODAT: case NR_UNLINKAT: case NR_UTIMENSAT: case NR_OPENAT2: case NR_NAME_TO_HANDLE_AT:
+    case NR_MKNODAT: case NR_UTIMENSAT: case NR_OPENAT2: case NR_NAME_TO_HANDLE_AT:
     case NR_INOTIFY_ADD_WATCH:
         return with_paths(h, held, nr, a, 1, -1);
+    case NR_UNLINKAT: {
+        const char *p = (const char *)a1;
+        u64 hash = 0;
+        if (p && p[0] == '/' && ctx_alias(p, &hash)) {
+            char *stable = take_slot(h, held) + SLOT_PATH_A;
+            stable_ctx_sock(h, stable, hash);
+            return sc(NR_UNLINKAT, AT_FDCWD, (i64)stable, a2, 0, 0, 0);
+        }
+        return with_paths(h, held, nr, a, 1, -1);
+    }
     case NR_CHDIR: case NR_CHROOT: case NR_STATFS: case NR_TRUNCATE: case NR_SETXATTR:
     case NR_LSETXATTR: case NR_GETXATTR: case NR_LGETXATTR: case NR_LISTXATTR: case NR_LLISTXATTR:
     case NR_REMOVEXATTR: case NR_LREMOVEXATTR:
@@ -499,6 +757,10 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
     }
     case NR_BIND: case NR_CONNECT:
         return with_sockaddr(h, held, nr, a0, a1, a2);
+    case NR_SENDTO:
+        return with_sendto(h, held, a0, a1, a2, a3, a4, a5);
+    case NR_SENDMSG:
+        return with_sendmsg(h, held, a0, a1, a2);
     case NR_EXECVE: {
         // Counted while it is on its way: when it works it does not return (see execs_on_their_way)
         u32 *count = execs_on_their_way(h);

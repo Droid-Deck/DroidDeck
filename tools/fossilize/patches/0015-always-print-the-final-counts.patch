@@ -1,0 +1,24 @@
+Print the final counts of every run. When the last poll saw the replay finish
+before its process had exited, the report was left out.
+
+diff --git a/cli/fossilize_replay.cpp b/cli/fossilize_replay.cpp
+index a062be5..62fcbef 100644
+--- a/cli/fossilize_replay.cpp
++++ b/cli/fossilize_replay.cpp
+@@ -4131,7 +4131,7 @@ static int run_progress_process(const VulkanDevice::Options &device_opts,
+ 		case ExternalReplayer::PollResult::Complete:
+ 		case ExternalReplayer::PollResult::Running:
+ 		{
+-			log_pipeline_count(progress, false);
++			log_pipeline_count(progress, result == ExternalReplayer::PollResult::Complete);
+ 
+ 			if (log_memory)
+ 			{
+@@ -4152,6 +4152,7 @@ static int run_progress_process(const VulkanDevice::Options &device_opts,
+ 
+ 			if (result == ExternalReplayer::PollResult::Complete)
+ 			{
++				log_progress(progress);
+ 				log_faulty_modules(replayer);
+ 				log_faulty_pipelines(replayer);
+ 				log_worker_failures(replayer);

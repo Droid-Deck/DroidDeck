@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.session.GpuClockPin
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.session.VramCap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -43,6 +44,7 @@ fun PerformancePage(
     clientCores: Set<Int>,
     gameCores: Set<Int>,
     paceCores: Boolean,
+    steamSleep: Boolean?,
     tuSysmem: Boolean,
     zinkLazy: Boolean,
     glThread: Boolean,
@@ -62,6 +64,7 @@ fun PerformancePage(
     phantomWarning: String?,
     onClientOverride: (Boolean) -> Unit,
     onPaceCores: (Boolean) -> Unit,
+    onSteamSleep: (Boolean) -> Unit,
     onTuSysmem: (Boolean) -> Unit,
     onZinkLazy: (Boolean) -> Unit,
     onGlThread: (Boolean) -> Unit,
@@ -122,10 +125,16 @@ fun PerformancePage(
                 stringResource(R.string.perf_pace_cores_hint),
                 paceCores, sideBySide = true, onChange = onPaceCores,
             )
+            if (steamSleep != null) ToggleRow(
+                host, "steamSleep", stringResource(R.string.perf_steam_sleep),
+                stringResource(R.string.perf_steam_sleep_hint),
+                steamSleep, sideBySide = true, onChange = onSteamSleep,
+            )
             if (GpuClockPin.supported) ToggleRow(
                 host, "gpuclock", stringResource(R.string.perf_gpuclock), null,
                 gpuClockPin, sideBySide = true, onChange = onGpuClockPin,
             )
+            GraphicsMemoryLimitRow(host)
             GameSpaceFanRow(host)
             ShaderPrecompRows(host, games)
         }
@@ -259,6 +268,29 @@ internal fun GpuClockGroup(host: MenuHost, on: Boolean, chipModifier: Modifier =
             null,
             on, chipModifier = chipModifier, onChange = onChange,
         )
+    }
+}
+
+@Composable
+private fun GraphicsMemoryLimitRow(host: MenuHost) {
+    val context = LocalContext.current
+    val totalRamMb = remember {
+        val info = android.app.ActivityManager.MemoryInfo()
+        context.getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(info)
+        info.totalMem shr 20
+    }
+    var limit by remember { mutableStateOf(SessionPrefs.graphicsMemoryLimitMb(context)) }
+    val choices = VramCap.choices(totalRamMb).let { if (limit in it) it else it + limit }
+    ChoiceRow(
+        host, "graphics-memory-limit", stringResource(R.string.perf_graphics_memory_limit),
+        stringResource(R.string.perf_graphics_memory_limit_hint),
+        choices.map { mb ->
+            mb to if (mb == VramCap.OFF) stringResource(R.string.game_env_off) else stringResource(R.string.perf_graphics_memory_gb, mb / 1024)
+        },
+        limit, sideBySide = true,
+    ) {
+        SessionPrefs.setGraphicsMemoryLimitMb(context, it)
+        limit = it
     }
 }
 

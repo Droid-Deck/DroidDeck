@@ -37,9 +37,9 @@ impl Demux {
             .map_err(|_| "Ubisoft's download service did not answer".to_string())?
             .map_err(|e| format!("Could not reach Ubisoft's download service: {e}"))?;
         let name = ServerName::try_from(HOST).map_err(|e| e.to_string())?.to_owned();
-        let tls = TlsConnector::from(Arc::new(config))
-            .connect(name, tcp)
+        let tls = tokio::time::timeout(READ_TIMEOUT, TlsConnector::from(Arc::new(config)).connect(name, tcp))
             .await
+            .map_err(|_| "Ubisoft's download service did not answer".to_string())?
             .map_err(|e| format!("TLS with Ubisoft's download service failed: {e}"))?;
         let mut d = Demux { tls, next_id: 1 };
         d.send(Msg::new().msg(2, Msg::new().msg(4, Msg::new().uint(1, CLIENT_VERSION as u64)))).await?;

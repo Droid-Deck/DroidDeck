@@ -20,7 +20,7 @@ set(ZEROFG_VULKAN_HEADERS_DIR "${CMAKE_SYSROOT}/usr/include" CACHE PATH "" FORCE
 set(ZEROFG_PREBUILT_SHADERS ON CACHE STRING "" FORCE)
 FetchContent_Declare(zerofg
     GIT_REPOSITORY https://github.com/hy300leosquizz-ctrl/ZeroFG.git
-    GIT_TAG 1e4b887c535d68d94051a9603026d04f60994e0b
+    GIT_TAG 2d15f6e935aae056fabb57a8fde196475fb92a77
     GIT_PROGRESS TRUE
 )
 FetchContent_MakeAvailable(zerofg)
@@ -62,6 +62,16 @@ add_library(ddexec SHARED ddexec/ddexec.c)
 target_compile_options(ddexec PRIVATE -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables)
 target_link_options(ddexec PRIVATE -nostdlib -Wl,-e,_start -Wl,-z,noexecstack -Wl,--no-undefined -Wl,-Bsymbolic
     -Wl,-z,max-page-size=16384)
+
+add_executable(ddwatchdog watchdog/ddwatchdog.c)
+set_target_properties(ddwatchdog PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}"
+    OUTPUT_NAME "ddwatchdog"
+    PREFIX "lib"
+    SUFFIX ".so"
+)
+target_compile_options(ddwatchdog PRIVATE -O2 -Wall -Wextra)
+target_link_options(ddwatchdog PRIVATE -Wl,-z,noexecstack -Wl,-z,max-page-size=16384)
 
 add_library(ddvenc SHARED venc/venc_server.cpp)
 target_compile_features(ddvenc PRIVATE cxx_std_17)

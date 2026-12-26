@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
@@ -14,6 +15,7 @@ object ProtonDefault {
     private const val TAG = "ProtonDefault"
     private const val DIR = "root/.local/share/droiddeck-compat"
     private const val GAMES = "games.json"
+    private const val BUILDS = "builds.json"
 
     data class Tool(val name: String, val display: String, val dir: String, val valve: Boolean)
     data class Request(val seq: Long, val valve: Boolean, val dir: String)
@@ -96,8 +98,22 @@ object ProtonDefault {
         return chosen(parseState(read(File(d, "state.json"))), parseRequest(read(File(d, "request.json"))))
     }
 
+    /** The default (a newer request first) and every game choice; null when a file that exists could not be read. */
+    fun choices(context: Context): List<GameChoice?>? {
+        val d = dir(context)
+        val texts = listOf("state.json", "request.json", GAMES).map { name ->
+            File(d, name).let { f -> if (Files.notExists(f.toPath())) null else read(f) ?: return null }
+        }
+        val default = chosen(parseState(texts[0]), parseRequest(texts[1]))?.let { GameChoice(it.first, it.second) }
+        return listOf(default) + parseGames(texts[2]).values
+    }
+
     fun gameChoice(context: Context, scope: String): GameChoice? =
         parseGames(read(File(dir(context), GAMES)))[scope]
+
+    /** Steam's name for the Proton saved for the game, or null when it follows the default or the guest lists no such tool. */
+    fun gameTool(context: Context, scope: String): String? =
+        gameChoice(context, scope)?.let { choice -> state(context).tools.firstOrNull { it.valve == choice.valve && it.dir == choice.dir }?.name }
 
     /** A request to follow the default (a null choice) counts too. */
     fun hasGameRequest(context: Context, scope: String): Boolean =
@@ -123,15 +139,26 @@ object ProtonDefault {
     }
 
     private fun writeRequest(d: File, request: Request) {
-        val body = JSONObject().put("seq", request.seq).put("valve", request.valve).put("dir", request.dir).toString(1) + "\n"
-        val staged = File(d, "request.json.staged")
+        replace(d, "request.json", JSONObject().put("seq", request.seq).put("valve", request.valve).put("dir", request.dir))
+    }
+
+    fun buildsPublished(context: Context): Boolean = File(dir(context), BUILDS).exists()
+
+    fun writeBuilds(context: Context, dirs: List<String>) {
+        val body = JSONObject().put("dirs", JSONArray(dirs))
+        val current = runCatching { JSONObject(File(dir(context), BUILDS).readText()).toString() }.getOrNull()
+        if (current != body.toString()) replace(dir(context), BUILDS, body)
+    }
+
+    private fun replace(d: File, name: String, body: JSONObject) {
+        val staged = File(d, "$name.staged")
         try {
             d.mkdirs()
-            staged.writeText(body)
-            Files.move(staged.toPath(), File(d, "request.json").toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            staged.writeText(body.toString(1) + "\n")
+            Files.move(staged.toPath(), File(d, name).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (e: Exception) {
             staged.delete()
-            Log.w(TAG, "could not write the Proton request", e)
+            Log.w(TAG, "could not write $name", e)
             throw e
         }
     }

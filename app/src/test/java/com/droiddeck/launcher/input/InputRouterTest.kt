@@ -4,11 +4,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class InputRouterTest {
-    private class Output : InputOutput {
+    private open class Output : InputOutput {
         val events = mutableListOf<String>()
         override fun key(code: Int, down: Boolean) { events += "key $code $down" }
         override fun button(code: Int, down: Boolean) { events += "button $code $down" }
-        override fun pointer(dx: Float, dy: Float) { events += "pointer $dx $dy" }
+        open override fun pointer(dx: Float, dy: Float) { events += "pointer $dx $dy" }
         override fun scroll(steps: Int) { events += "scroll $steps" }
         override fun scrollHorizontal(steps: Int) { events += "horizontal $steps" }
         override fun command(command: InputCommand) { events += command.name }
@@ -256,5 +256,144 @@ class InputRouterTest {
         held.set(1, 29, true); held.set(4, 29, true); held.release(4)
         assertEquals(listOf("key 29 true"), output.events)
         held.clear(); assertEquals("key 29 false", output.events.last())
+    }
+
+    @Test fun desktopTrackpadFlickCoastsWithInertiaAndDecaysToStop() {
+        var now = 1_000_000_000L
+        val out = Output()
+        val timed = InputRouter(out) { now }
+        timed.setProfile(InputProfile.defaults(InputProfile.DESKTOP))
+        val pad = timed.channel(InputRole.PHYSICAL, InputControl.RIGHT_PAD)
+
+        pad.update(0f, 0f, true)
+        now += 10_000_000L
+        pad.update(0.08f, 0.032f, true)
+        now += 10_000_000L
+        pad.update(0.16f, 0.064f, true)
+        now += 5_000_000L
+        out.events.clear()
+
+        pad.update(0f, 0f, false)
+        assertEquals(listOf("motion"), out.events)
+        // Repeated idle updates while coasting (e.g. other HID reports) must not stop the spin.
+        pad.update(0f, 0f, false)
+
+        val steps = mutableListOf<Pair<Float, Float>>()
+        var ticks = 0
+        while (ticks < 200 && timed.tick(0.016f)) {
+            val parts = out.events.last().split(' ')
+            assertEquals("pointer", parts[0])
+            steps += parts[1].toFloat() to parts[2].toFloat()
+            ticks++
+        }
+        assertTrue("expected trackball to coast for multiple frames", steps.size > 5)
+        assertTrue("expected trackball to decay and stop cleanly", ticks < 200)
+        assertTrue("expected positive X coast", steps.first().first > 10f)
+        assertTrue("expected negative Y coast (trackpad Y is inverted)", steps.first().second < -2f)
+        assertTrue("expected later coast step to decay", steps.last().first < steps.first().first * 0.25f)
+        assertFalse(timed.tick(0.016f))
+    }
+
+    @Test fun trackpadTouchDownAndReleaseAllCancelTrackballCoastImmediately() {
+        var now = 1_000_000_000L
+        val out = Output()
+        val timed = InputRouter(out) { now }
+        timed.setProfile(InputProfile.defaults(InputProfile.DESKTOP))
+        val pad = timed.channel(InputRole.SECONDARY, InputControl.RIGHT_PAD)
+
+        pad.update(0f, 0f, true)
+        now += 10_000_000L
+        pad.update(0.08f, 0f, true)
+        now += 10_000_000L
+        pad.update(0.16f, 0f, true)
+        now += 5_000_000L
+        pad.update(0f, 0f, false)
+        assertTrue(timed.tick(0.016f))
+
+        // Touching the trackpad again stops the virtual trackball immediately.
+        pad.update(0.2f, 0.2f, true)
+        out.events.clear()
+        assertFalse(timed.tick(0.016f))
+        assertTrue(out.events.isEmpty())
+
+        // Flick via gesture pointerDelta also coasts and is cleared by releaseAll().
+        now += 10_000_000L
+        pad.pointerDelta(0.08f, 0.04f)
+        now += 10_000_000L
+        pad.pointerDelta(0.08f, 0.04f)
+        now += 5_000_000L
+        pad.update(0f, 0f, false)
+        assertTrue(timed.tick(0.016f))
+        timed.releaseAll()
+        out.events.clear()
+        assertFalse(timed.tick(0.016f))
+        assertTrue(out.events.isEmpty())
+    }
+
+    /** Finger travel a lifted move coasts for, in mm (160 dp to the inch), on a pad [spanPx] wide. */
+    private fun coastMm(density: Float, spanPx: Float, mm: Float, millis: Int, easing: Boolean = false, momentum: Boolean = true, gain: Float = 1f): Float {
+        var now = 1_000_000_000L
+        var travelled = 0f
+        val out = object : Output() {
+            override fun pointer(dx: Float, dy: Float) { travelled += dx }
+        }
+        val timed = InputRouter(out, momentum = { momentum }) { now }
+        timed.setProfile(InputProfile.defaults(InputProfile.DESKTOP))
+        val pad = timed.channel(InputRole.SECONDARY, InputControl.RIGHT_PAD)
+        val spanDp = spanPx / density
+        val px = mm * 160f / 25.4f * density
+        val samples = millis / 8
+        // Easing slows evenly to a stop, as when aiming at a target.
+        val weights = (0 until samples).map { if (easing) (samples - it - .5f) else 1f }
+        pad.update(0f, 0f, true)
+        for (weight in weights) {
+            now += 8_000_000L
+            val step = px * weight / weights.sum()
+            pad.pointerDelta(2 * step * gain / spanPx, 0f, step / density, 0f)
+        }
+        now += 4_000_000L
+        travelled = 0f
+        pad.update(0f, 0f, false)
+        var ticks = 0
+        while (ticks++ < 500 && timed.tick(0.016f)) Unit
+        return travelled / 900f * spanDp / 2f * 25.4f / 160f
+    }
+
+    @Test fun onlyAFlickLaunchesTheTrackpadPointer() {
+        for ((density, spanPx) in listOf(1.5f to 420f, 2f to 540f, 2.625f to 600f, 3f to 900f)) {
+            val at = "density $density, pad $spanPx px"
+            assertEquals("3 mm nudge, $at", 0f, coastMm(density, spanPx, 3f, 120))
+            assertEquals("10 mm aimed move, $at", 0f, coastMm(density, spanPx, 10f, 200, easing = true))
+            assertEquals("12 mm swipe, $at", 0f, coastMm(density, spanPx, 12f, 152))
+            assertEquals("25 mm reposition, $at", 0f, coastMm(density, spanPx, 25f, 248))
+            val flick = coastMm(density, spanPx, 15f, 80)
+            val hard = coastMm(density, spanPx, 25f, 64)
+            println("$at: 15 mm flick coasts $flick mm, 25 mm flick coasts $hard mm")
+            assertTrue("flick, $at: $flick", flick in 25f..45f)
+            assertTrue("hard flick is faster and capped, $at: $hard", hard >= flick && hard < 80f)
+            assertEquals("momentum off, $at", 0f, coastMm(density, spanPx, 25f, 64, momentum = false))
+            // The largest acceleration of a mouse-gesture pad moves the pointer further, not the launch speed.
+            assertEquals("accelerated reposition, $at", 0f, coastMm(density, spanPx, 25f, 248, gain = 2.875f))
+        }
+    }
+
+    @Test fun pausedOrSlowTrackpadLiftDoesNotCoast() {
+        var now = 1_000_000_000L
+        val out = Output()
+        val timed = InputRouter(out) { now }
+        timed.setProfile(InputProfile.defaults(InputProfile.DESKTOP))
+        val pad = timed.channel(InputRole.PHYSICAL, InputControl.RIGHT_PAD)
+
+        // Fast swipe followed by a 100 ms pause before lifting must not coast.
+        pad.update(0f, 0f, true)
+        now += 10_000_000L
+        pad.update(0.08f, 0f, true)
+        now += 10_000_000L
+        pad.update(0.16f, 0f, true)
+        now += 100_000_000L
+        out.events.clear()
+        pad.update(0f, 0f, false)
+        assertTrue(out.events.isEmpty())
+        assertFalse(timed.tick(0.016f))
     }
 }

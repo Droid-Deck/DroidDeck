@@ -57,4 +57,18 @@ class GuestKeysTest {
         assertEquals(event.downTime, normalized.downTime)
         assertEquals(event.eventTime, normalized.eventTime)
     }
+
+    @Test fun inputMethodKeysReachTheGuestAtTheirScanCodes() {
+        val keys = mapOf(
+            KeyEvent.KEYCODE_ZENKAKU_HANKAKU to 85, KeyEvent.KEYCODE_RO to 89, KeyEvent.KEYCODE_HENKAN to 92,
+            KeyEvent.KEYCODE_KATAKANA_HIRAGANA to 93, KeyEvent.KEYCODE_MUHENKAN to 94, KeyEvent.KEYCODE_KANA to 122,
+            KeyEvent.KEYCODE_EISU to 123, KeyEvent.KEYCODE_YEN to 124, KeyEvent.KEYCODE_LANGUAGE_SWITCH to 368,
+        )
+        for ((keyCode, evdev) in keys) {
+            val guest = mutableListOf<Pair<Int, Boolean>>()
+            val event = KeyEvent(10, 20, KeyEvent.ACTION_DOWN, keyCode, 0, 0, 43, evdev, 0, InputDevice.SOURCE_KEYBOARD)
+            assertTrue(GuestKeys.send(event) { code, down -> guest += code to down })
+            assertEquals(listOf(evdev to true), guest)
+        }
+    }
 }

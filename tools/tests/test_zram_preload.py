@@ -5,6 +5,7 @@ import signal
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 PRELOAD = Path(__file__).resolve().parents[1] / "linuxfs/preload"
@@ -37,6 +38,7 @@ static const char *ctl;
 static size_t size, page;
 static volatile int stop;
 static unsigned char *shared;
+static unsigned char *probe_page;
 static volatile sig_atomic_t urg_tid;
 static volatile sig_atomic_t usr_tid;
 static int urg_count, usr_count;
@@ -83,7 +85,14 @@ static long resident(char *start, size_t size) {
   return kb;
 }
 
+static void clear_ack(void) {
+  char ack[256];
+  snprintf(ack, sizeof(ack), "%s.ack.%d", ctl, getpid());
+  unlink(ack);
+}
+
 static void send_request(char mode) {
+  if (mode == '1') clear_ack();
   int fd = open(ctl, O_WRONLY | O_TRUNC);
   if (fd < 0 || write(fd, &mode, 1) != 1) exit(3);
   close(fd);
@@ -106,12 +115,40 @@ static void wait_ack(void) {
   exit(5);
 }
 
+static int probe_swapped(void) {
+  if (!probe_page) return 0;
+  int fd = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return 0;
+  uint64_t entry = 0;
+  off_t offset = (off_t)((uintptr_t)probe_page / page * sizeof(uint64_t));
+  int swapped = pread(fd, &entry, sizeof(entry), offset) == (ssize_t)sizeof(entry) &&
+                (entry & (1ULL << 62)) != 0;
+  close(fd);
+  return swapped;
+}
+
+static void wait_read_back(long before_swap) {
+  long limit = before_swap / 4;
+  for (int i = 0; i < 1200; i++) {
+    long now = status("VmSwap:");
+    if (!probe_swapped() && (before_swap <= 0 || (now >= 0 && now < limit))) return;
+    usleep(10000);
+  }
+  exit(15);
+}
+
 static void request(char mode) {
+  long before_swap = 0;
+  if (mode == '0') {
+    if (probe_page) madvise(probe_page, page, 21);
+    before_swap = status("VmSwap:");
+  }
   send_request(mode);
   if (mode == '1') {
     wait_ack();
+  } else {
+    wait_read_back(before_swap);
   }
-  usleep(1000000);
 }
 
 static long trim(char mode, long kb) {
@@ -271,6 +308,8 @@ int main(int argc, char **argv) {
   uint64_t before = sum(data, size);
   shared = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   memset(shared, 0, size);
+  probe_page = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  memset(probe_page, 0x3c, page);
   pthread_t t[2];
   for (uintptr_t i = 0; i < 2; i++) pthread_create(&t[i], NULL, writer, (void *)i);
   parked();
@@ -317,6 +356,8 @@ int main(int argc, char **argv) {
       for (int i = 0; i < 2; i++) pthread_join(t[i], NULL);
       printf("idle %d\n", workers());
       request('1');
+      // The worker writes its acknowledgement before it exits.
+      for (int i = 0; i < 500 && workers() != 0; i++) usleep(10000);
       printf("after %d\n", workers());
       return 0;
     } else if (!strcmp(argv[4], "trim")) {
@@ -377,6 +418,45 @@ int main(int argc, char **argv) {
       wait_ack();
       printf("held %ld\n", status("VmSwap:"));
       unlink(hold);
+      return 0;
+    } else if (!strcmp(argv[4], "scoped")) {
+      stop = 1;
+      for (int i = 0; i < 2; i++) pthread_join(t[i], NULL);
+      request('1');
+      printf("out %ld\n", status("VmSwap:"));
+      char hold[256], own[256];
+      snprintf(hold, sizeof(hold), "%s.hold", ctl);
+      snprintf(own, sizeof(own), "%s.hold.%d", ctl, getpid());
+      FILE *f = fopen(ctl, "w");
+      if (!f) exit(3);
+      fputs("0", f);
+      fclose(f);
+      f = fopen(hold, "w");
+      if (!f) exit(3);
+      fputs("2 0", f);
+      fclose(f);
+      kill(getpid(), SIGURG);
+      usleep(1000000);
+      printf("shared %ld\n", status("VmSwap:"));
+      f = fopen(own, "w");
+      if (!f) exit(3);
+      fputs("0", f);
+      fclose(f);
+      kill(getpid(), SIGURG);
+      usleep(1000000);
+      printf("own %ld\n", status("VmSwap:"));
+      unlink(own);
+      unlink(hold);
+      request('1');
+      printf("again %ld\n", status("VmSwap:"));
+      f = fopen(ctl, "w");
+      if (!f) exit(3);
+      fputs("2 0", f);
+      fclose(f);
+      kill(getpid(), SIGURG);
+      usleep(1000000);
+      printf("late %ld\n", status("VmSwap:"));
+      printf("intact %d\n", sum(data, size) == before);
       return 0;
     } else if (!strcmp(argv[4], "trim-fork")) {
       stop = 1;
@@ -488,7 +568,7 @@ int main(int argc, char **argv) {
         if (fd < 0 || write(fd, "1", 1) != 1) _exit(9);
         close(fd);
         clock_gettime(CLOCK_MONOTONIC, &start);
-        int requests = !strcmp(argv[4], "timed-inline-single") ? 1 : 64;
+        int requests = !strcmp(argv[4], "timed-inline-single") ? 1 : 256;
         for (int i = 0; i < requests; i++) {
           send_request('1');
         }
@@ -505,6 +585,7 @@ int main(int argc, char **argv) {
     } else if (!strcmp(argv[4], "timed")) {
       struct timespec previous, current, deadline;
       long max_gap = 0;
+      clear_ack();
       int fd = open(ctl, O_WRONLY | O_TRUNC);
       if (fd < 0 || write(fd, "1", 1) != 1) exit(7);
       close(fd);
@@ -654,6 +735,8 @@ class ZramPreloadTest(unittest.TestCase):
         for ack in [*self.dir.glob("ctl.ack.*"), *self.dir.glob("ctl.trim.*")]:
             ack.unlink()
         (self.dir / "ctl.hold").unlink(missing_ok=True)
+        for hold in self.dir.glob("ctl.hold.*"):
+            hold.unlink()
 
     def run_program(self, program=None, mb=48, cycles=1, *extra):
         environment = dict(os.environ, LD_PRELOAD=str(self.lib))
@@ -802,6 +885,15 @@ class ZramPreloadTest(unittest.TestCase):
         out = self.run_program(None, 32, 0, "hold")
         self.assertTrue(0 < out["empty"][0] <= 512, out)
         self.assertGreater(out["held"][0], 40 * 1024, out)
+
+    @unittest.skipUnless(swap_total_kb() > 256 * 1024, "needs swap")
+    def test_a_read_back_reaches_only_the_process_it_names(self):
+        out = self.run_program(None, 48, 0, "scoped")
+        self.assertGreater(out["out"][0], 32 * 1024, out)
+        self.assertGreater(out["shared"][0], out["out"][0] * 3 // 4, out)
+        self.assertLess(out["own"][0], out["out"][0] // 4, out)
+        self.assertGreater(out["late"][0], out["again"][0] * 3 // 4, out)
+        self.assertEqual([1], out["intact"])
 
     @unittest.skipUnless(swap_total_kb() > 256 * 1024, "needs swap")
     def test_process_without_a_worker_trims_in_small_steps(self):

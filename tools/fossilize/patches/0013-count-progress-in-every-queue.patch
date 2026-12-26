@@ -1,0 +1,53 @@
+Count progress in every queue before a worker times out. The main thread waits
+for one memory context at a time while the workers can still be busy with
+another, so a long queue looked hung and its worker was killed.
+
+diff --git a/cli/fossilize_replay.cpp b/cli/fossilize_replay.cpp
+index e647f69..d4a3dc2 100644
+--- a/cli/fossilize_replay.cpp
++++ b/cli/fossilize_replay.cpp
+@@ -52,6 +52,7 @@
+ #include <fstream>
+ #include <atomic>
+ #include <algorithm>
++#include <numeric>
+ #include <utility>
+ #include <map>
+ #include <assert.h>
+@@ -928,6 +929,11 @@ struct ThreadedReplayer : StateCreatorInterface
+ 		}
+ 	}
+ 
++	unsigned total_completed_count() const
++	{
++		return accumulate(begin(completed_count), end(completed_count), 0u);
++	}
++
+ 	void sync_worker_memory_context(unsigned index)
+ 	{
+ 		assert(index < NUM_MEMORY_CONTEXTS);
+@@ -943,6 +949,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 		}
+ 
+ 		unsigned current_completed = completed_count[index];
++		unsigned total_completed = total_completed_count();
+ 		unsigned num_second_timeouts = 0;
+ 
+ 		do
+@@ -960,7 +967,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 				last_heartbeat = new_time;
+ 			}
+ 
+-			if (!signalled && completed_count[index] == current_completed)
++			if (!signalled && total_completed_count() == total_completed)
+ 				num_second_timeouts++;
+ 			else
+ 				num_second_timeouts = 0;
+@@ -973,6 +980,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 			}
+ 
+ 			current_completed = completed_count[index];
++			total_completed = total_completed_count();
+ 		} while (queued_count[index] != completed_count[index]);
+ 
+ 		heartbeat();

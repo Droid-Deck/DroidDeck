@@ -22,12 +22,15 @@ object SessionEvents {
             SessionState.failureCode = null
             SessionState.failureMessage = null
             SessionState.failureStatus = null
+            SessionState.endedByChildLimit = false
+            SessionState.limitedRetry = null
             SessionState.logDirectory = dir
             SessionState.logFile = File(dir, "session.log")
             SessionState.eventsFile = File(dir, "events.jsonl")
             SessionState.guestPid = -1
             SessionState.installing = null
             SessionState.stopRequested = false
+            SessionState.gameLaunchPending = false
             SessionState.program = null
             SessionState.programArgs = emptyList()
             SessionState.steamUi = null

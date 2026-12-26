@@ -1,0 +1,303 @@
+diff --git a/src/screen_fit.h b/src/screen_fit.h
+new file mode 100644
+index 0000000..d18615e
+--- /dev/null
++++ b/src/screen_fit.h
+@@ -0,0 +1,129 @@
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++
++struct screen_fit_t
++{
++	int width, height;
++	bool fits;
++};
++
++static inline bool screen_fit_single_axis( bool steam_session, bool has_app_id, bool override_redirect )
++{
++	return !( steam_session && has_app_id ) && !override_redirect;
++}
++
++static inline screen_fit_t screen_fit( int x, int y, int w, int h, int base_w, int base_h, bool single_axis )
++{
++	const bool plausible = w <= 8192 && h <= 8192;
++	const bool larger = w > base_w || h > base_h;
++	const bool covers = x == 0 && y == 0 && w >= base_w && h >= base_h;
++	if ( !larger )
++		return { base_w, base_h, true };
++	if ( !plausible || !( covers || single_axis ) )
++		return { 0, 0, false };
++	return { std::max( w, base_w ), std::max( h, base_h ), false };
++}
++
++enum class screen_fit_step
++{
++	keep,
++	grow,
++	restore,
++};
++
++static inline screen_fit_step screen_fit_next( const screen_fit_t &fit, bool grown, bool grown_for_window )
++{
++	if ( !fit.fits && fit.width )
++		return screen_fit_step::grow;
++	if ( grown && ( fit.fits || !grown_for_window ) )
++		return screen_fit_step::restore;
++	return screen_fit_step::keep;
++}
++
++struct screen_size_t
++{
++	int width = 0, height = 0;
++
++	bool operator==( const screen_size_t &other ) const { return width == other.width && height == other.height; }
++	explicit operator bool() const { return width != 0; }
++};
++
++struct screen_fit_state_t
++{
++	static constexpr uint64_t k_ulTimeout = 1'000'000'000ul;
++
++	screen_size_t base;
++	screen_size_t wanted;
++	screen_size_t refused;
++	unsigned long window = 0;
++	uint64_t deadline = 0;
++
++	bool pending() const { return deadline != 0; }
++
++	screen_size_t base_size( screen_size_t root ) const
++	{
++		return base ? base : root;
++	}
++
++	screen_size_t request( const screen_fit_t &fit, unsigned long new_window, screen_size_t root, uint64_t now )
++	{
++		screen_size_t target;
++		switch ( screen_fit_next( fit, bool( base ), new_window == window ) )
++		{
++		case screen_fit_step::keep:
++			return {};
++		case screen_fit_step::grow:
++			base = base_size( root );
++			window = new_window;
++			target = { fit.width, fit.height };
++			break;
++		case screen_fit_step::restore:
++			window = 0;
++			target = base;
++			break;
++		}
++		if ( target == ( pending() ? wanted : root ) )
++		{
++			refused = {};
++			settle( root );
++			return {};
++		}
++		if ( target == refused )
++			return {};
++		refused = {};
++		wanted = target;
++		deadline = now + k_ulTimeout;
++		return target;
++	}
++
++	void configured( screen_size_t size )
++	{
++		refused = {};
++		if ( size == wanted )
++			deadline = 0;
++		else if ( !pending() )
++			base = {};
++		settle( size );
++	}
++
++	bool expired( uint64_t now ) const
++	{
++		return pending() && now >= deadline;
++	}
++
++	void give_up( screen_size_t size )
++	{
++		deadline = 0;
++		if ( !( size == wanted ) )
++			refused = wanted;
++		settle( size );
++	}
++
++	void settle( screen_size_t size )
++	{
++		if ( !pending() && size == base )
++			base = {};
++	}
++};
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 0bbe9aa..ab88138 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -87,6 +87,7 @@
+ #include "rendervulkan.hpp"
+ #include "steamcompmgr.hpp"
+ #include "focus_placement.h"
++#include "screen_fit.h"
+ #include "mangoapp_config.h"
+ #include "vblankmanager.hpp"
+ #include "log.hpp"
+@@ -5092,40 +5093,37 @@ fit_root_to_focus_window( xwayland_ctx_t *ctx )
+ 	const int nWindowY = bGame ? w->xwayland().a.y : 0;
+ 	const int nWindowWidth = bGame ? w->xwayland().a.width : 0;
+ 	const int nWindowHeight = bGame ? w->xwayland().a.height : 0;
+-	const int nBaseWidth = ctx->nFitRestoreWidth ? ctx->nFitRestoreWidth : ctx->root_width;
+-	const int nBaseHeight = ctx->nFitRestoreWidth ? ctx->nFitRestoreHeight : ctx->root_height;
+-	const bool bCoversBase = nWindowX == 0 && nWindowY == 0 && nWindowWidth >= nBaseWidth && nWindowHeight >= nBaseHeight;
+-	const bool bPlausible = nWindowWidth <= 8192 && nWindowHeight <= 8192;
++	const screen_size_t root = { ctx->root_width, ctx->root_height };
++	const screen_size_t base = ctx->fit.base_size( root );
++	const bool bDesktopApp = bGame && screen_fit_single_axis( steamMode, win_has_game_id( w ), win_is_override_redirect( w ) );
++	const screen_fit_t fit = screen_fit( nWindowX, nWindowY, nWindowWidth, nWindowHeight, base.width, base.height, bDesktopApp );
+ 
+-	int nWidth = 0;
+-	int nHeight = 0;
+-	if ( bGame && bCoversBase && bPlausible && ( nWindowWidth > nBaseWidth || nWindowHeight > nBaseHeight ) )
+-	{
+-		if ( !ctx->nFitRestoreWidth )
+-		{
+-			ctx->nFitRestoreWidth = ctx->root_width;
+-			ctx->nFitRestoreHeight = ctx->root_height;
+-		}
+-		nWidth = nWindowWidth;
+-		nHeight = nWindowHeight;
+-	}
+-	else if ( ctx->nFitRestoreWidth && nWindowWidth <= ctx->nFitRestoreWidth && nWindowHeight <= ctx->nFitRestoreHeight )
+-	{
+-		nWidth = ctx->nFitRestoreWidth;
+-		nHeight = ctx->nFitRestoreHeight;
+-		ctx->nFitRestoreWidth = 0;
+-		ctx->nFitRestoreHeight = 0;
+-	}
+-
+-	if ( !nWidth || ( nWidth == ctx->root_width && nHeight == ctx->root_height ) )
++	const screen_size_t size = ctx->fit.request( fit, bGame ? w->xwayland().id : None, root, get_time_in_nanos() );
++	if ( !size )
+ 		return;
+ 
+-	ctx->bFitPending = true;
+ 	wlserver_lock();
+-	wlserver_set_xwayland_server_mode( ctx->xwayland_server->get_index(), nWidth, nHeight, g_nOutputRefresh );
++	wlserver_set_xwayland_server_mode( ctx->xwayland_server->get_index(), size.width, size.height, g_nOutputRefresh );
+ 	wlserver_unlock();
+ }
+ 
++static void
++expire_root_fit( xwayland_ctx_t *ctx )
++{
++	if ( !ctx->fit.expired( get_time_in_nanos() ) )
++		return;
++
++	XWindowAttributes rootAttr;
++	if ( XGetWindowAttributes( ctx->dpy, ctx->root, &rootAttr ) )
++	{
++		ctx->root_width = rootAttr.width;
++		ctx->root_height = rootAttr.height;
++	}
++	xwm_log.warnf( "The X screen did not follow a request for %dx%d and is %dx%d", ctx->fit.wanted.width, ctx->fit.wanted.height, ctx->root_width, ctx->root_height );
++	ctx->fit.give_up( { ctx->root_width, ctx->root_height } );
++	MakeFocusDirty();
++}
++
+ void xwayland_ctx_t::DetermineAndApplyFocus( const std::vector< steamcompmgr_win_t* > &vecPossibleFocusWindows )
+ {
+ 	xwayland_ctx_t *ctx = this;
+@@ -5438,7 +5436,7 @@ void xwayland_ctx_t::DetermineAndApplyFocus( const std::vector< steamcompmgr_win
+ 	// middle reachable. Override redirect windows sit where the client wants
+ 	// them, and the cached geometry can trail a granted move, so read live.
+ 	XWindowAttributes placeAttr;
+-	if ( !w->placed && !bDragging && !win_is_override_redirect( w ) &&
++	if ( !ctx->fit.pending() && !w->placed && !bDragging && !win_is_override_redirect( w ) &&
+ 	     XGetWindowAttributes( ctx->dpy, w->xwayland().id, &placeAttr ) )
+ 	{
+ 		const focus_placement_t place = focus_placement( placeAttr.x, placeAttr.y, placeAttr.width, placeAttr.height, ctx->root_width, ctx->root_height );
+@@ -5467,7 +5465,7 @@ void xwayland_ctx_t::DetermineAndApplyFocus( const std::vector< steamcompmgr_win
+ 				fs_width  = ctx->root_width * steam_height_scale;
+ 			}
+ 
+-			if ( !ctx->bFitPending && ( w->GetGeometry().nWidth != fs_width || w->GetGeometry().nHeight != fs_height || globalScaleRatio != 1.0f ) )
++			if ( !ctx->fit.pending() && ( w->GetGeometry().nWidth != fs_width || w->GetGeometry().nHeight != fs_height || globalScaleRatio != 1.0f ) )
+ 				XResizeWindow(ctx->dpy, ctx->focus.focusWindow->xwayland().id, fs_width, fs_height);
+ 		}
+ 		else
+@@ -5480,7 +5478,7 @@ void xwayland_ctx_t::DetermineAndApplyFocus( const std::vector< steamcompmgr_win
+ 			}
+ 		}
+ 	}
+-	else
++	else if ( !ctx->fit.pending() )
+ 	{
+ 		handle_desktop_window( w );
+ 	}
+@@ -6711,7 +6709,7 @@ configure_win(xwayland_ctx_t *ctx, XConfigureEvent *ce)
+ 	{
+ 		if (ce->window == ctx->root)
+ 		{
+-			ctx->bFitPending = false;
++			ctx->fit.configured( { ce->width, ce->height } );
+ 			ctx->root_width = ce->width;
+ 			ctx->root_height = ce->height;
+ 			MakeFocusDirty();
+@@ -7863,6 +7861,7 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
+ 				wlserver_lock();
+ 				wlserver_set_xwayland_server_mode( server_idx, width, height, g_nOutputRefresh );
+ 				wlserver_unlock();
++				server->ctx->fit = {};
+ 
+ 				if ( root_size_identical )
+ 				{
+@@ -10869,6 +10868,15 @@ steamcompmgr_main(int argc, char **argv)
+ 
+ 		g_SteamCompMgrWaiter.PollEvents();
+ 
++		{
++			gamescope_xwayland_server_t *server = NULL;
++			for (size_t i = 0; (server = wlserver_get_xwayland_server(i)); i++)
++			{
++				if (server->ctx)
++					expire_root_fit(server->ctx.get());
++			}
++		}
++
+ 		bool vblank = false;
+ 		if ( std::optional<gamescope::VBlankTime> pendingVBlank = GetVBlankTimer().ProcessVBlank() )
+ 		{
+@@ -11121,6 +11129,7 @@ steamcompmgr_main(int argc, char **argv)
+ 				// Update only Steam, the root ctx, with the new output size for now
+ 				wlserver_set_xwayland_server_mode( 0, g_nOutputWidth, g_nOutputHeight, g_nOutputRefresh );
+ 				wlserver_unlock();
++				root_ctx->fit = {};
+ 			}
+ 
+ 			// XXX(JoshA): Remake this. It sucks.
+diff --git a/src/xwayland_ctx.hpp b/src/xwayland_ctx.hpp
+index 525b155..c7b38b7 100644
+--- a/src/xwayland_ctx.hpp
++++ b/src/xwayland_ctx.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "backend.h"
++#include "screen_fit.h"
+ #include "waitable.h"
+ 
+ #include <mutex>
+@@ -87,9 +88,7 @@ struct xwayland_ctx_t final : public gamescope::IWaitable
+ 	Window			ourWindow;
+ 
+ 	focus_t 		focus;
+-	int nFitRestoreWidth = 0;
+-	int nFitRestoreHeight = 0;
+-	bool bFitPending = false;
++	screen_fit_state_t fit;
+ 	Window 			currentKeyboardFocusWindow;
+ 	Window			focusControlWindow;
+ 

@@ -158,17 +158,12 @@ class LinuxNetworkLinkComponentTest {
     }
 
     @Test fun parallelPublishersFromSeparateComponentsAllLandAndLeaveNoStagedCopy() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val link = properties("10.0.0.1/24").route("1.0.0.0", 8).route("128.0.0.0", 1)
         val failures = java.util.concurrent.atomic.AtomicInteger()
         val threads = (0 until 8).map {
             Thread {
-                val component = LinuxNetworkLinkComponent(context, temporary.root)
                 repeat(25) {
                     runCatching {
-                        ReflectionHelpers.callInstanceMethod<Unit>(component, "replace",
-                            from(java.io.File::class.java, temporary.root.resolve("etc/droiddeck-net").apply { parentFile!!.mkdirs() }),
-                            from(String::class.java, "if tun0 $it\n"))
+                        LinuxNetworkLinkComponent.replace(temporary.root.resolve("etc/droiddeck-net").apply { parentFile!!.mkdirs() }, "if tun0 $it\n")
                     }.onFailure { failures.incrementAndGet() }
                 }
             }.apply { start() }
@@ -189,7 +184,7 @@ class LinuxNetworkLinkComponentTest {
             parentFile!!.mkdirs()
             writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
         }
-        ReflectionHelpers.callInstanceMethod<Unit>(component, "writeResolver")
+        component.writeResolver(properties("192.168.1.10/24"))
         assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, rootResolver.readText())
         assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, flatpakResolver.readText())
     }
@@ -202,20 +197,32 @@ class LinuxNetworkLinkComponentTest {
             writeText("nameserver 8.8.8.8\n")
         }
         assertTrue(java.io.File(flatpakResolver.path + ".staged").mkdir())
-        ReflectionHelpers.callInstanceMethod<Unit>(component, "writeResolver")
+        component.writeResolver(properties("192.168.1.10/24"))
         assertEquals(LinuxNetworkLinkComponent.GUEST_RESOLVER, temporary.root.resolve("etc/resolv.conf").readText())
         assertTrue(temporary.root.resolve("etc/hosts").readText().contains(telemetryLine))
+        assertTrue(temporary.root.resolve("etc/hosts").readText().contains("192.168.1.10 DroidDeck $note"))
     }
 
     @Test fun anUnchangedFileIsNotRewritten() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val component = LinuxNetworkLinkComponent(context, temporary.root)
         val file = temporary.root.resolve("etc/resolv.conf").apply { parentFile!!.mkdirs(); writeText("nameserver 1.1.1.1\n") }
         assertTrue(file.setLastModified(1_000_000L))
-        ReflectionHelpers.callInstanceMethod<Unit>(component, "replace", from(java.io.File::class.java, file), from(String::class.java, "nameserver 1.1.1.1\n"))
+        LinuxNetworkLinkComponent.replace(file, "nameserver 1.1.1.1\n")
         assertEquals(1_000_000L, file.lastModified())
-        ReflectionHelpers.callInstanceMethod<Unit>(component, "replace", from(java.io.File::class.java, file), from(String::class.java, "nameserver 8.8.8.8\n"))
+        LinuxNetworkLinkComponent.replace(file, "nameserver 8.8.8.8\n")
         assertEquals("nameserver 8.8.8.8\n", file.readText())
+    }
+
+    @Test(timeout = 20_000) fun aPipeOrALinkInPlaceOfTheStagedFileIsReplaced() {
+        val file = temporary.root.resolve("etc/droiddeck-net").apply { parentFile!!.mkdirs() }
+        val staged = java.io.File(file.path + ".staged")
+        assertEquals(0, ProcessBuilder("mkfifo", staged.path).start().waitFor())
+        LinuxNetworkLinkComponent.replace(file, "first\n")
+        assertEquals("first\n", file.readText())
+        val outside = temporary.newFile("outside").apply { writeText("keep") }
+        java.nio.file.Files.createSymbolicLink(staged.toPath(), outside.toPath())
+        LinuxNetworkLinkComponent.replace(file, "second\n")
+        assertEquals("second\n", file.readText())
+        assertEquals("keep", outside.readText())
     }
 
     private val telemetryLine = "0.0.0.0 " + LinuxNetworkLinkComponent.UNITY_TELEMETRY_HOSTS.joinToString(" ")
@@ -269,5 +276,45 @@ class LinuxNetworkLinkComponentTest {
     fun hostsAddsLocalhostOnlyWhenItIsMissing() {
         assertTrue(LinuxNetworkLinkComponent.hostsText("10.0.0.5 nas.lan\n").startsWith("127.0.0.1 localhost\n::1 localhost\n10.0.0.5 nas.lan\n"))
         assertEquals(1, LinuxNetworkLinkComponent.hostsText("127.0.0.1 localhost\n").lines().count { "localhost" in it })
+    }
+
+    private val note = "# DroidDeck: this device"
+
+    @Test
+    fun hostsGivesTheSessionsNameTheDevicesAddresses() {
+        val own = LinuxNetworkLinkComponent.ownAddresses(
+            properties("fe80::1/64", "2001:db8::5/64", "192.168.1.10/24"))
+        assertEquals(listOf("192.168.1.10", "2001:db8::5").map(InetAddress::getByName), own.map(InetAddress::getByName))
+        val text = LinuxNetworkLinkComponent.hostsText("127.0.0.1 localhost\n10.0.0.5 nas.lan\n", "DroidDeck", own)
+        assertTrue(text.startsWith("127.0.0.1 localhost\n10.0.0.5 nas.lan\n192.168.1.10 DroidDeck $note\n"))
+        assertEquals(text, LinuxNetworkLinkComponent.hostsText(text, "DroidDeck", own))
+    }
+
+    @Test
+    fun hostsFollowsTheNetworkAndANewName() {
+        val wifi = LinuxNetworkLinkComponent.hostsText(null, "DroidDeck", listOf("192.168.1.10"))
+        val mobile = LinuxNetworkLinkComponent.hostsText(wifi, "Deck", listOf("10.20.30.40"))
+        assertEquals(listOf("10.20.30.40 Deck $note"), mobile.lines().filter { it.endsWith(note) })
+        val offline = LinuxNetworkLinkComponent.hostsText(mobile, "Deck", LinuxNetworkLinkComponent.ownAddresses(null))
+        assertEquals(listOf("127.0.0.1 Deck $note"), offline.lines().filter { it.endsWith(note) })
+    }
+
+    @Test
+    fun hostsLeavesANameAloneThatTheUserSet() {
+        for (line in listOf("10.0.0.7 droiddeck", "10.0.0.7\tnas DroidDeck # mine")) {
+            val text = LinuxNetworkLinkComponent.hostsText("127.0.0.1 localhost\n$line\n", "DroidDeck", listOf("192.168.1.10"))
+            assertTrue(text.contains("$line\n"))
+            assertFalse(text.contains(note))
+        }
+        assertFalse(LinuxNetworkLinkComponent.hostsText(null, "localhost", listOf("192.168.1.10")).contains(note))
+    }
+
+    @Test
+    fun theNameServiceAnswersTheSessionsNameFromHosts() {
+        val hosts = temporary.newFile("hosts")
+        hosts.writeText(LinuxNetworkLinkComponent.hostsText(null, "DroidDeck", listOf("192.168.1.10")))
+        val found = GuestNameService.localAddresses(hosts, "DroidDeck", 0, System.currentTimeMillis(),
+            { InetAddress.getByName(it).address })
+        assertEquals(listOf("192.168.1.10"), found?.map { InetAddress.getByAddress(it).hostAddress })
     }
 }

@@ -113,6 +113,7 @@ mode, path, appinfo, auto_file, sniper_file, steamapps, proton, pending = sys.ar
 extra = sys.argv[9:]
 WINDOWS_DEPOTS = {}
 KNOWN = set()
+unlisted_file = os.path.join(os.path.dirname(auto_file), "direct-unlisted")
 
 
 def read_kv(buf, pos, strings):
@@ -301,8 +302,12 @@ if mode == "live":
     inner = s[open_:close]
     spans = entries(inner)
     new = []
+    try:
+        unlisted = set(open(unlisted_file).read().split())
+    except OSError:
+        unlisted = set()
     for app in sorted(installed_apps(), key=int):
-        if app not in games and (app in KNOWN or not new_linux_build(app)):
+        if app not in games and (app in KNOWN or app in unlisted or not new_linux_build(app)):
             continue
         tool, _, name = decide(app, inner, spans.get(app))
         if tool == "droiddeck-direct" and name != tool:
@@ -329,6 +334,8 @@ for old in sorted(dropped, reverse=True):
 s = s[:open_] + "".join(reversed(added)) + inner + s[close:]
 open(path, "w", encoding="utf-8", errors="surrogateescape").write(s)
 json.dump(mapped, open(auto_file, "w"))
+# The client started with these and did not list them: another restart would not change that.
+open(unlisted_file, "w").write("".join("%s\n" % a for a in sorted(installed_apps() - KNOWN, key=int)))
 open(sniper_file, "w").write("".join("%s\n" % a for a in mapped if games[a] != "scout"))
 print("droiddeck-steam-x64: %d Linux title(s) on DroidDeck direct (%d on the newer runtime)%s"
       % (len(mapped), sum(games[a] != "scout" for a in mapped),

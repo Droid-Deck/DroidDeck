@@ -9,6 +9,8 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import android.util.Log
 import com.droiddeck.launcher.runtime.FlatpakManager
 import com.droiddeck.launcher.session.ComponentsManager
+import com.droiddeck.launcher.session.ProtonDefault
+import com.droiddeck.launcher.session.ProtonExtras
 import com.droiddeck.launcher.session.SecondaryLibrary
 import com.droiddeck.launcher.session.SessionPaths
 import com.droiddeck.launcher.session.SessionPrefs
@@ -26,6 +28,7 @@ class GameUsage(
     val sized: Boolean get() = game >= 0
     val data: Long get() = prefix + shaders + workshop.coerceAtLeast(0)
     val total: Long get() = game.coerceAtLeast(0) + data
+    val packed: Boolean = gameDir != null && GamePack.packed(gameDir)
 
     fun withSizes(game: Long, workshop: Long) = GameUsage(
         appId, name, art, library, internal, lastPlayed, game, prefix, shaders, workshop, shaderDirs, x64, prefixDir, gameDir, workshopDir, sizeKey,
@@ -33,7 +36,7 @@ class GameUsage(
 }
 
 enum class ToolState { IN_USE, REQUIRED, UNUSED }
-enum class ToolReason { DEFAULT_PROTON, PROTON, FEX_RUNTIME, ARM_RUNTIME, REDISTRIBUTABLES, FEX, ANTICHEAT_RUNTIME, STEAM_TOOL, OLD_RUNTIME, X86_PROTON, CUSTOM, CUSTOM_UNKNOWN, X64_CLIENT }
+enum class ToolReason { DEFAULT_PROTON, PROTON, VALVE_PROTON_IDLE, FEX_RUNTIME, ARM_RUNTIME, REDISTRIBUTABLES, FEX, ANTICHEAT_RUNTIME, STEAM_TOOL, OLD_RUNTIME, X86_PROTON, CUSTOM, CUSTOM_UNKNOWN, X64_CLIENT, STEAMVR }
 
 class ToolUsage(
     val key: String, val name: String, val bytes: Long, val state: ToolState, val reason: ToolReason,
@@ -97,6 +100,12 @@ class StorageReport(
 }
 
 object StorageScan {
+    /** Where droiddeck-steamvr installs SteamVR; its launch downloads it again when missing. */
+    const val STEAMVR_DIR = "opt/steamvr"
+    /** Bytes a file takes on disk. Tests swap it: Robolectric reports no blocks. */
+    @androidx.annotation.VisibleForTesting
+    internal var diskBytes: (android.system.StructStat) -> Long = { it.st_blocks * 512 }
+
     private class Walker(
         private val list: (File) -> Array<String>? = { it.list() },
         private val vanished: (File) -> Boolean = ::vanished,
@@ -118,7 +127,7 @@ object StorageScan {
             if (st.st_nlink > 1 && !OsConstants.S_ISDIR(st.st_mode)) {
                 if (!seen.add(st.st_ino xor (st.st_dev shl 40))) return 0
             }
-            var total = st.st_blocks * 512
+            var total = diskBytes(st)
             if (OsConstants.S_ISDIR(st.st_mode)) {
                 val names = list(file)
                 if (names == null && !vanished(file)) failed = true
@@ -150,6 +159,41 @@ object StorageScan {
         val walker = Walker(list, vanished)
         val total = walker.measure(dir)
         return if (walker.failed || list(dir) == null) null else total
+    }
+
+    /**
+     * Whether nothing can run Valve's Proton Experimental (ARM64) in folder [dir]: no Steam mapping, launcher default or game
+     * choice. Null [mappings] or [choices] could not be read.
+     */
+    internal fun experimentalIdle(
+        appId: Int, dir: String?, mappings: Collection<String>?, choices: Collection<ProtonDefault.GameChoice?>?,
+        ownProtonFirst: Boolean, x64Client: Boolean, heldBySave: Boolean,
+    ): Boolean {
+        // The Experimental wrapper falls back to Proton 11 when Experimental is missing, so Proton 11 is never judged idle;
+        // the x64 client's unmapped games run on the ARM wrapper; a saved session maps its Proton's files by path.
+        if (appId != SteamStorage.PROTON_ARM || dir != SteamStorage.EXPERIMENTAL_DIR || mappings == null || choices == null ||
+            x64Client || heldBySave) return false
+        if (mappings.any { it in SteamStorage.EXPERIMENTAL_NAMES }) return false
+        if (choices.any { it?.valve == true && it.dir == dir }) return false
+        // steam-compatibility fetches Experimental again at every start unless DroidDeck's own Proton comes first.
+        return ownProtonFirst
+    }
+
+    /**
+     * How many games and whether the default fall to the newest DroidDeck-Proton build [dir]: at the next start
+     * steam-compatibility moves what names a removed ARM64 DroidDeck-Proton build to it, and makes it the default while
+     * DroidDeck's own Proton comes first. [installed] holds the compat tool names and [folders] the folder names present.
+     */
+    internal fun ownProtonShare(
+        dir: String, newestOwn: String?, use: SteamStorage.ToolUse?, choices: Collection<ProtonDefault.GameChoice?>?,
+        installed: Set<String>, folders: Set<String>, ownProtonFirst: Boolean,
+    ): Pair<Int, Boolean> {
+        if (dir != newestOwn) return 0 to false
+        fun removed(name: String, prefix: String, names: Set<String>) =
+            name.startsWith(prefix) && !name.contains("x86") && name !in names
+        val gone = use?.mappings?.values.orEmpty().filter { removed(it, "DroidDeck-Proton-", installed) }.toSet()
+        val goneChoice = choices.orEmpty().any { it != null && !it.valve && removed(it.dir, "DroidDeck-Proton ", folders) }
+        return gone.sumOf { use?.games(it) ?: 0 } to (ownProtonFirst || goneChoice || gone.any { use?.isDefault(it) == true })
     }
 
     fun sizeKey(manifest: SteamStorage.Manifest) = "${manifest.file.path}|${manifest.file.lastModified()}"
@@ -208,6 +252,9 @@ object StorageScan {
         val mappingsRead = armUse != null && x64Use != null
         val uses = listOfNotNull(armUse, x64Use)
         fun gamesOn(tool: String) = uses.sumOf { it.games(tool) }
+        val protonChoices = ProtonDefault.choices(context)
+        val protonHeld = ProtonExtras.heldBySave(context)
+        val ownProtonFirst = SessionPrefs.ownProtonFirst(context) && ProtonExtras.ownProtonInstalled(context)
 
         val libraryDataRoots = File(files, "steam-libraries").listFiles().orEmpty().filter { it.isDirectory }
         val tools = LinkedHashMap<String, ToolUsage>()
@@ -226,7 +273,12 @@ object StorageScan {
                     val (state, reason) = if (lib.x64) ToolState.REQUIRED to ToolReason.X64_CLIENT else when (kind) {
                         SteamStorage.Kind.OLD_RUNTIME -> ToolState.UNUSED to ToolReason.OLD_RUNTIME
                         SteamStorage.Kind.X86_PROTON -> ToolState.UNUSED to ToolReason.X86_PROTON
-                        SteamStorage.Kind.ARM_PROTON -> ToolState.IN_USE to (if (m.appId == SteamStorage.PROTON_ARM) ToolReason.DEFAULT_PROTON else ToolReason.PROTON)
+                        SteamStorage.Kind.ARM_PROTON -> when {
+                            experimentalIdle(m.appId, dir, armUse?.mappings?.values, protonChoices, ownProtonFirst, x64Root != null, protonHeld) ->
+                                ToolState.UNUSED to ToolReason.VALVE_PROTON_IDLE
+                            m.appId == SteamStorage.PROTON_ARM -> ToolState.IN_USE to ToolReason.DEFAULT_PROTON
+                            else -> ToolState.IN_USE to ToolReason.PROTON
+                        }
                         SteamStorage.Kind.REQUIRED -> ToolState.REQUIRED to when (m.appId) {
                             SteamStorage.SNIPER -> ToolReason.FEX_RUNTIME
                             SteamStorage.ARM_RUNTIME -> ToolReason.ARM_RUNTIME
@@ -253,7 +305,9 @@ object StorageScan {
                 if (!m.installed) continue
                 val gameDir = dir?.let { File(lib.root, "steamapps/common/$it") }?.takeIf { it.isDirectory }
                 val workshopDir = File(lib.root, "steamapps/workshop/content/${m.appId}").takeIf { it.isDirectory }
-                val sizeKey = if (lib.slow) sizeKey(m) else null
+                // Compressing changes the folder but not the manifest.
+                val packed = gameDir != null && GamePack.packed(gameDir)
+                val sizeKey = if (lib.slow) sizeKey(m) + (if (packed) "|packed" else "") else null
                 val measured = sizeKey?.let { known[it] }
                 val gameBytes = if (sizeKey == null) gameDir?.let { walker.measure(it) } ?: 0 else measured?.get(0) ?: -1
                 val workshop = if (sizeKey == null) workshopDir?.let { walker.measure(it) } ?: 0 else measured?.get(1) ?: -1
@@ -272,14 +326,21 @@ object StorageScan {
         }
 
         phase("manifests and games")
-        File(steamRoot, "compatibilitytools.d").listFiles()?.sortedBy { it.name }?.forEach { dir ->
-            if (!dir.isDirectory) return@forEach
+        val compatDirs = File(steamRoot, "compatibilitytools.d").listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }.orEmpty()
+        val toolNames = compatDirs.associateWith { dir ->
+            runCatching { SteamStorage.compatToolName(File(dir, "compatibilitytool.vdf").readText()) }.getOrNull() ?: dir.name
+        }
+        val newestOwn = runCatching { ProtonExtras.newestOwn(context) }.getOrNull()
+        compatDirs.forEach { dir ->
             val bytes = walker.measure(dir)
             if (dir.name.startsWith(".") || dir.name.startsWith("droiddeck-") || dir.name.startsWith("bannerlator-") ||
                 !File(dir, "toolmanifest.vdf").isFile) return@forEach
-            val name = runCatching { SteamStorage.compatToolName(File(dir, "compatibilitytool.vdf").readText()) }.getOrNull() ?: dir.name
-            val count = gamesOn(name)
-            val isDefault = uses.any { it.isDefault(name) }
+            val name = toolNames.getValue(dir)
+            val (moved, ownDefault) = ownProtonShare(
+                dir.name, newestOwn, armUse, protonChoices, toolNames.values.toSet(), compatDirs.map { it.name }.toSet(), ownProtonFirst,
+            )
+            val count = gamesOn(name) + moved
+            val isDefault = uses.any { it.isDefault(name) } || ownDefault
             tools["dir:${dir.name}"] = ToolUsage(
                 "dir:${dir.name}", dir.name, bytes,
                 when {
@@ -290,6 +351,11 @@ object StorageScan {
                 if (!mappingsRead) ToolReason.CUSTOM_UNKNOWN else ToolReason.CUSTOM, count, isDefault, emptyList(), listOf(dir),
             )
         }
+        val steamVr = File(rootfs, STEAMVR_DIR)
+        val steamVrBytes = if (steamVr.isDirectory) walker.measure(steamVr) else 0
+        if (steamVr.isDirectory) tools["steamvr"] = ToolUsage(
+            "steamvr", "SteamVR", steamVrBytes, ToolState.UNUSED, ToolReason.STEAMVR, 0, false, emptyList(), listOf(steamVr),
+        )
 
         phase("compat tools")
         val leftovers = ArrayList<Leftover>()
@@ -435,7 +501,7 @@ object StorageScan {
         val checkouts = SystemCaches.checkouts(rootfs).map { CheckoutUsage(it, walker.measure(it)) }.sortedByDescending { it.bytes }
         val privateBytes = privateRoots.sumOf { m(it) }
         val system = rootfsBytes - installs - inApps("compatdata") - inApps("shadercache") - workshop -
-            compatTools - stores - flatpak
+            compatTools - stores - flatpak - steamVrBytes
         val componentBytes = m(componentsDir)
         val droiddeck = m(files) + m(context.cacheDir) - rootfsBytes - privateBytes - componentBytes +
             (privateBytes - toolsPrivate - privatePrefixes - privateShaders)
@@ -447,7 +513,7 @@ object StorageScan {
             mapOf(
                 Bucket.GAMES to (installs - toolsInApps).coerceAtLeast(0),
                 Bucket.GAME_DATA to (prefixes + shaders + workshop),
-                Bucket.TOOLS to toolsInApps + toolsPrivate + compatTools,
+                Bucket.TOOLS to toolsInApps + toolsPrivate + compatTools + steamVrBytes,
                 Bucket.COMPONENTS to componentBytes,
                 Bucket.STORES to stores,
                 Bucket.DESKTOP to flatpak,

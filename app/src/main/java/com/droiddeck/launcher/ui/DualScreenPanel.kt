@@ -308,6 +308,7 @@ class DualScreenActivity : ComponentActivity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        window.decorView.defaultFocusHighlightEnabled = false
         applyImmersiveMode()
         setContent {
             val model = DualScreenPanel.model
@@ -402,6 +403,8 @@ class DualScreenActivity : ComponentActivity() {
 
 @Composable
 internal fun DualPanelContent(model: DualPanelModel) {
+    var tiles by remember(model.title) { mutableStateOf(false) }
+    if (model.title == "files" && !tiles && com.droiddeck.launcher.files.FilesPanel { tiles = true }) return
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -422,7 +425,7 @@ internal fun DualPanelContent(model: DualPanelModel) {
                 for (row in model.keys.chunked(columns)) {
                     Row(Modifier.fillMaxWidth().height(tileHeight), horizontalArrangement = Arrangement.spacedBy(gap)) {
                         for (key in row) PanelTile(key, key == model.selected, key in model.badges,
-                            if (key == "stores") model.storeDownloads else if (key == NavTabs.MORE) model.moreDownloads else 0, Modifier.weight(1f)) { model.onSelect(key) }
+                            if (key == "stores") model.storeDownloads else if (key == NavTabs.MORE) model.moreDownloads else 0, Modifier.weight(1f)) { if (key == "files") tiles = false; model.onSelect(key) }
                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }

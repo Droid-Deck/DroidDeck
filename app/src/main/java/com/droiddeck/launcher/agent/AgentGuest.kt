@@ -21,6 +21,8 @@ object AgentGuest {
 
     var focusRevision by mutableIntStateOf(0)
         @androidx.annotation.VisibleForTesting internal set
+    @Volatile var focusedApp: Long? = null
+        @androidx.annotation.VisibleForTesting internal set
 
     /** Called on the observer's thread whenever the window in front of the session changes. */
     @Volatile var focusChanged: (() -> Unit)? = null
@@ -57,6 +59,7 @@ object AgentGuest {
             observer?.stopWatching()
             observer = null
             lastFocusKey = null
+            focusedApp = null
             main.post { steamKeyboard = false; desktopTextField = false; gameTextField = false; gameProgram = null }
             val dir = dir(context)
             dir.deleteRecursively()
@@ -87,6 +90,7 @@ object AgentGuest {
         synchronized(lock) {
             observer?.stopWatching()
             observer = null
+            focusedApp = null
             main.post { steamKeyboard = false; desktopTextField = false; gameTextField = false; gameProgram = null }
         }
     }
@@ -155,6 +159,9 @@ object AgentGuest {
         SessionEvents.record("game.ime.changed", mapOf("textField" to focused, "program" to program, "seq" to snapshot.optInt("seq")))
     }
 
+    internal fun nextFocusedApp(current: Long?, hasFocused: Boolean, focused: Long?): Long? =
+        if (hasFocused) focused else current
+
     private fun recordFocus(source: FileObserver, snapshot: JSONObject, onGameFocus: ((Long) -> Unit)?) {
         val fields = linkedMapOf<String, Any?>(
             "focusedApp" to snapshot.opt("focusedApp"),
@@ -162,11 +169,14 @@ object AgentGuest {
             "baselayerAppIds" to snapshot.optJSONArray("baselayerAppIds")?.toString(),
         )
         val key = fields.values.joinToString("|")
+        val hasFocused = snapshot.has("focusedApp")
+        val focused = snapshot.optLong("focusedApp").takeIf { hasFocused && !snapshot.isNull("focusedApp") }
         synchronized(lock) {
             // a read that finished after the next session's agent was started is that session's no longer
             if (source !== observer) return
             if (key == lastFocusKey) return
             lastFocusKey = key
+            focusedApp = nextFocusedApp(focusedApp, hasFocused, focused)
         }
         main.post { focusRevision++ }
         focusChanged?.invoke()
@@ -239,6 +249,19 @@ object AgentGuest {
         return null
     }
 
+    fun launch(context: Context, command: String, appId: Long?, dir: String?): JSONObject {
+        val request = JSONObject().put("kind", "launch").put("command", command)
+        if (appId != null) request.put("appId", appId.toString())
+        if (dir != null) request.put("dir", dir)
+        return call(context, request, 15_000)
+    }
+
+    fun switchWindow(context: Context, window: Int, display: String?): JSONObject {
+        val request = JSONObject().put("kind", "switch-window").put("window", window)
+        if (display != null) request.put("display", display)
+        return call(context, request, 15_000)
+    }
+
     fun steamEval(context: Context, expression: String, timeoutMs: Long): JSONObject =
         call(context, JSONObject().put("kind", "cdp").put("expression", expression).put("timeout", timeoutMs / 1000.0),
             timeoutMs + 2_000, trusted = true)
@@ -260,6 +283,8 @@ object AgentGuest {
     fun call(context: Context, request: JSONObject, timeoutMs: Long, trusted: Boolean = false): JSONObject {
         if (!trusted && request.optString("kind") in setOf("exec", "cdp")) AgentAccess.requireCommands(context)
         if (!SessionState.running) throw AgentException("NO_ACTIVE_SESSION", "There is no running session")
+        // These are answered by Steam's web helpers, which may be held while a game is in front.
+        if (request.optString("kind") in setOf("cdp", "launch", "quit", "steam-selection")) com.droiddeck.launcher.core.SteamSleep.wake(3_000)
         hello(context) ?: throw AgentException("AGENT_UNAVAILABLE", "The guest agent is not running in this session (yet)")
         val dir = dir(context)
         val requests = File(dir, "req").apply { mkdirs() }

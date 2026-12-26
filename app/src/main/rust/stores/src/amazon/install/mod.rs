@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::check_progress::CheckProgress;
 use super::distribution::{self, Download};
 use super::manifest::{self, GameFile};
 use super::{cdn, net};
@@ -22,8 +23,6 @@ pub const NO_DOWNLOAD: &str = "Amazon gave no download for this game";
 pub const NO_MANIFEST: &str = "The manifest could not be downloaded";
 pub const FILE_FAILED: &str = "A file failed to download";
 pub const REPLACE_REFUSED: &str = "The install record could not be switched to updating; nothing was replaced";
-
-const CHECK_REPORT_EVERY: Duration = Duration::from_millis(200);
 
 pub trait Events: Sync {
     fn log(&self, line: &str);
@@ -117,7 +116,20 @@ impl Finished {
     }
 }
 
-fn cancelled(cancel: &AtomicBool) -> Result<(), Stop> {
+pub async fn cancel_requested(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+pub async fn until_cancelled<T>(cancel: &AtomicBool, work: impl std::future::Future<Output = Result<T, Stop>>) -> Result<T, Stop> {
+    match futures_util::future::select(Box::pin(work), Box::pin(cancel_requested(cancel))).await {
+        futures_util::future::Either::Left((done, _)) => done,
+        futures_util::future::Either::Right(_) => Err(Stop::Cancelled),
+    }
+}
+
+pub(crate) fn cancelled(cancel: &AtomicBool) -> Result<(), Stop> {
     if cancel.load(Ordering::SeqCst) {
         Err(Stop::Cancelled)
     } else {
@@ -185,19 +197,15 @@ pub fn run_download(req: &Request, download: &Download, cancel: &AtomicBool, ev:
 
     ev.status("Checking files…");
     let mut pending: Vec<&GameFile> = Vec::new();
-    let mut checked = 0u64;
-    let mut last_report = Instant::now();
-    for (n, f) in manifest.files.iter().enumerate() {
-        match check::state(&req.game_dir.join(&f.path), f, cancel) {
+    let report = |done, total, files, files_total| ev.checking(done, total, files, files_total);
+    let mut progress = CheckProgress::start(total, files_total, &report);
+    for f in &manifest.files {
+        match check::state(&req.game_dir.join(&f.path), f, cancel, &mut |n| progress.read(n)) {
             check::State::Cancelled => return Err(Stop::Cancelled),
             check::State::Complete => {}
             check::State::Pending => pending.push(f),
         }
-        checked += f.size;
-        if last_report.elapsed() >= CHECK_REPORT_EVERY || n + 1 == manifest.files.len() {
-            ev.checking(checked, total, (n + 1) as u32, files_total);
-            last_report = Instant::now();
-        }
+        progress.file_done(f.size);
         cancelled(cancel)?;
     }
     let pending_bytes: u64 = pending.iter().map(|f| f.size).sum();

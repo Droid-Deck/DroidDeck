@@ -162,12 +162,30 @@ object StoreInstallRoot {
         }
     }
 
-    fun externalRootsForXodus(context: Context): List<Pair<File, String>> {
-        val roots = externalRoots(context)
+    fun externalRootsForXodus(context: Context): List<Pair<File, String>> =
+        withSelectedLibrary(context, externalRoots(context))
+
+    private fun withSelectedLibrary(context: Context, roots: List<Pair<File, String>>): List<Pair<File, String>> {
         val selectedLibrary = GameStorage.effective(context)?.let { File(it.path, ON_VOLUME) }
             ?.takeUnless { isInternal(context, it) } ?: return roots
         return withSelectedLibrary(roots, selectedLibrary, guestFor(context, selectedLibrary))
     }
+
+    /**
+     * The selected library is already mounted as /mnt/droiddeck-sd, and the native hook names a file after the deepest
+     * mount that holds it, so a second mount of the whole Games folder renames every game in it (Easy Anti-Cheat then
+     * does not find its executable). Only Xbox games run from the second path.
+     */
+    fun externalRootsForSession(context: Context): List<Pair<File, String>> {
+        val own = externalRoots(context)
+        return sessionRoots(own, withSelectedLibrary(context, own))
+    }
+
+    internal fun sessionRoots(own: List<Pair<File, String>>, withLibrary: List<Pair<File, String>>): List<Pair<File, String>> =
+        own + withLibrary.drop(own.size).mapNotNull { (library, guest) ->
+            val xbox = storeDir(library, Store.XBOX)
+            if (library.isDirectory && (xbox.isDirectory || xbox.mkdirs())) xbox to "$guest/${xbox.name}" else null
+        }
 
     internal fun withSelectedLibrary(roots: List<Pair<File, String>>, library: File, base: String): List<Pair<File, String>> {
         if (roots.any { it.first.absolutePath == library.absolutePath }) return roots

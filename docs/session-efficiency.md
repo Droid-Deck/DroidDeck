@@ -21,7 +21,7 @@ no extra permissions. Replay needs only Python 3.10 or newer and a saved capture
 
 ```sh
 "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" \
-    -O2 -Wall -Wextra -Werror -Wl,-z,max-page-size=16384 tools/session_meter.c -o /tmp/session-meter
+    -O2 -Wall -Wextra -Werror -Wl,-z,max-page-size=16384 tools/session_meter.c -ldl -o /tmp/session-meter
 python3 tools/session_efficiency.py capture /tmp/title-1.json.gz \
     --meter /tmp/session-meter --appid 413150 --game StardewModdingA \
     --scene title --hud off --seconds 30
@@ -86,8 +86,11 @@ another fifty seconds for startup and transport.
 ## Read the measurements
 
 - **Displayed FPS** uses unique actual presentation times from the middle column of
-  `dumpsys SurfaceFlinger --latency`. The probe samples all initial game surfaces about twice per
-  second. Exactly one may advance inside the power interval. The history must overlap and bracket
+  `dumpsys SurfaceFlinger --latency`. The probe sends the same dump requests over one Binder
+  connection twice per second. If the initial read fails it uses the shell command for the whole
+  capture. A failure during capture stops the run. Check the `READER` line in the raw trace and
+  use the same method for both runs. Exactly one surface may advance inside the power interval.
+  The history must overlap and bracket
   both endpoints. A gap over 500 ms, no advancing surface or a switch between surfaces invalidates
   the frame count. A switch can be normal compositor behavior. Inspect the session log before
   treating a rejected capture as a stall. Very short transient layers can evade endpoint checks.
