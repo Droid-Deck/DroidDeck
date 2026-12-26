@@ -16,7 +16,6 @@ import kotlin.math.abs
 
 object GameThreadHints {
     private const val TAG = "GameThreadHints"
-    private const val TARGET_NS = 10_000_000L
     private const val REPORT_MS = 50L
     private const val SCAN_EVERY = 20
     private const val ENTER = 0.6
@@ -30,8 +29,14 @@ object GameThreadHints {
 
     private val NOT_GAMES = setOf("steam", "steamwebhelper")
     private const val MIN_PACED_FPS = 59.0
+    private const val MIN_MEASURED_FPS = 10.0
 
     private val SOCS = setOf("CQ8725S", "SM8750", "SM8750P", "SM8550", "QCS8550")
+
+    internal data class Timing(val targetNs: Long, val actualNs: Long)
+
+    /** Programs that draw nothing, such as a headless benchmark, still need the boost. */
+    private val UNMEASURED = Timing(targetNs = 10_000_000L, actualNs = 15_000_000L)
 
     private var worker: Thread? = null
 
@@ -57,14 +62,18 @@ object GameThreadHints {
         val scanner = Scanner()
         var session: PerformanceHintManager.Session? = null
         var boosted = emptySet<Int>()
-        val frames = ArrayDeque<Long>()
+        var targetNs = 0L
+        val frames = ArrayDeque<Pair<Long, Long>>()
         var pacedFor = 0
         try {
             while (!Thread.currentThread().isInterrupted) {
-                frames.addLast(WaylandCompositor.gameFrameCount())
+                frames.addLast(WaylandCompositor.gameFrameCount() to System.nanoTime())
                 if (frames.size > PACE_WINDOW_S + 1) frames.removeFirst()
-                val fps = (frames.last() - frames.first()).toDouble() / (frames.size - 1).coerceAtLeast(1)
-                val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, SessionState.refreshHz.toDouble(), frameLimit())
+                val fps = measuredFps(frames.first().first, frames.first().second, frames.last().first, frames.last().second)
+                val refreshHz = SessionState.refreshHz.toDouble()
+                val limit = frameLimit()
+                val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, refreshHz, limit)
+                val timing = timing(fps, refreshHz, limit)
                 pacedFor = if (paced) pacedFor + 1 else 0
                 val busy = if (scanDue(pacedFor, boosted)) scanner.sample() else emptyMap()
                 val spare = pm.isPowerSaveMode || pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL
@@ -74,7 +83,8 @@ object GameThreadHints {
                     else -> pick(boosted, busy)
                 }
                 if (next != boosted) {
-                    session = update(hm, session, next)
+                    session = update(hm, session, next, timing.targetNs)
+                    targetNs = timing.targetNs
                     boosted = if (session == null) emptySet() else next
                     Log.i(TAG, (if (session == null && next.isNotEmpty()) "no session for " else "boosting ") +
                         next.joinToString { "${readName("/proc/$it/comm")}/$it ${((busy[it] ?: 0.0) * 100).toInt()}%" }.ifEmpty { "nothing" } +
@@ -85,9 +95,13 @@ object GameThreadHints {
                 if (active == null) {
                     Thread.sleep(REPORT_MS * SCAN_EVERY)
                 } else {
+                    if (timing.targetNs != targetNs) {
+                        active.updateTargetWorkDuration(timing.targetNs)
+                        targetNs = timing.targetNs
+                    }
                     repeat(SCAN_EVERY) {
                         if (Thread.currentThread().isInterrupted) return
-                        active.reportActualWorkDuration(TARGET_NS * 3 / 2)
+                        active.reportActualWorkDuration(timing.actualNs)
                         Thread.sleep(REPORT_MS)
                     }
                 }
@@ -101,11 +115,11 @@ object GameThreadHints {
         }
     }
 
-    private fun update(hm: PerformanceHintManager, session: PerformanceHintManager.Session?, tids: Set<Int>): PerformanceHintManager.Session? {
+    private fun update(hm: PerformanceHintManager, session: PerformanceHintManager.Session?, tids: Set<Int>, targetNs: Long): PerformanceHintManager.Session? {
         session?.close()
         if (tids.isEmpty()) return null
         return try {
-            hm.createHintSession(tids.toIntArray(), TARGET_NS)
+            hm.createHintSession(tids.toIntArray(), targetNs)
         } catch (t: RuntimeException) {
             Log.w(TAG, "createHintSession", t)
             null
@@ -115,11 +129,30 @@ object GameThreadHints {
     internal fun supported(soc: String): Boolean = SocNames.normalizedModel(soc) in SOCS
 
     internal fun holdsPace(fps: Double, refreshHz: Double, limit: Int = 0): Boolean {
-        if (fps < 10 || refreshHz <= 0) return false
-        if (limit > 0 && limit <= refreshHz + 0.5) return near(fps, limit.toDouble())
+        if (fps < MIN_MEASURED_FPS || refreshHz <= 0) return false
+        if (limitApplies(limit, refreshHz)) return near(fps, limit.toDouble())
         if (fps < MIN_PACED_FPS) return false
         return (1..4).any { k -> refreshHz / k >= MIN_PACED_FPS && near(fps, refreshHz / k) }
     }
+
+    internal fun timing(fps: Double, refreshHz: Double, limit: Int = 0): Timing {
+        if (!(fps >= MIN_MEASURED_FPS) || refreshHz <= 0) return UNMEASURED
+        val targetNs = frameNs(targetFps(fps, refreshHz, limit))
+        val actualNs = frameNs(fps)
+        return Timing(targetNs, if (holdsPace(fps, refreshHz, limit)) minOf(actualNs, targetNs) else actualNs)
+    }
+
+    internal fun measuredFps(firstCount: Long, firstNs: Long, lastCount: Long, lastNs: Long): Double =
+        if (lastNs <= firstNs || lastCount <= firstCount) 0.0 else (lastCount - firstCount) * 1e9 / (lastNs - firstNs)
+
+    private fun targetFps(fps: Double, refreshHz: Double, limit: Int): Double =
+        if (limitApplies(limit, refreshHz)) limit.toDouble()
+        else (4 downTo 1).map { refreshHz / it }
+            .firstOrNull { it >= MIN_PACED_FPS && fps < it * (1 + PACE_TOLERANCE) } ?: refreshHz
+
+    private fun limitApplies(limit: Int, refreshHz: Double) = limit > 0 && limit <= refreshHz + 0.5
+
+    private fun frameNs(fps: Double) = (1e9 / fps).toLong()
 
     /** While the game holds its pace nothing gets boosted; a rare scan keeps the share each thread is compared with. */
     internal fun scanDue(pacedFor: Int, boosted: Set<Int>): Boolean =
