@@ -442,7 +442,11 @@ alone would then read as an installed client.
   again before it publishes the root. While the layout, base and graphics
   provider match, a refresh must keep the previous library names for each
   architecture, including names from a partial build. The client copy can
-  replace a removed installation if it supplies those names. If a stable
+  replace a removed installation if it supplies those names. Removing
+  the source alone does not remove the copied libraries. The launch log
+  reports a retained, partial or refreshed Scout overlay. To verify a
+  replacement, check the source paths on the `scout` lines in
+  `~/.local/share/droiddeck-fex/rootfs/.droiddeck-fex`. If a stable
   fallback lacks names, the launcher waits for an input change before it
   rebuilds again. If a swap stops between the two renames,
   the next launch restores the compatible saved root before it removes staging files.

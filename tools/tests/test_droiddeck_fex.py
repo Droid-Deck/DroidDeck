@@ -1305,9 +1305,9 @@ class PrepareTest(FexTestCase):
       original = marker.read_text()
       offline = installed.rename(installed.with_name("offline"))
       self.write(client / "version.txt", "updated")
-      self.quiet(FEX["prepare"])
+      self.assertIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
       with mock.patch.dict(G, overlay_scout=mock.Mock(side_effect=AssertionError("unexpected rebuild"))):
-        self.quiet(FEX["prepare"])
+        self.assertIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
       self.assertEqual(original, marker.read_text())
       self.assertTrue((root / png).is_file() and (root / gtk).is_file())
       offline.rename(installed)
@@ -1353,7 +1353,7 @@ class PrepareTest(FexTestCase):
       root = Path(fex["rootfs"])
       self.assertEqual(library, (root / png).read_bytes())
       installed.rename(installed.with_name("removed"))
-      self.quiet(FEX["prepare"])
+      self.assertIn("refreshed the Scout", self.quiet(FEX["prepare"])[1])
       self.assertEqual(library + b"fallback", (root / png).read_bytes())
       self.assertNotIn(str(installed), (root / ".droiddeck-fex").read_text())
       with mock.patch.dict(G, overlay_scout=mock.Mock(side_effect=AssertionError("unexpected rebuild"))):
@@ -1370,7 +1370,8 @@ class PrepareTest(FexTestCase):
       library = elf_with_soname(3, "libpng12.so.0")
       self.write(installed / png, library)
       archive = self.write(client.with_suffix(".tar.xz"), b"not a runtime")
-      fex, _ = self.quiet(FEX["prepare"])
+      fex, status = self.quiet(FEX["prepare"])
+      self.assertIn("partial Scout", status)
       root = Path(fex["rootfs"])
       self.assertIn("scout incomplete", (root / ".droiddeck-fex").read_text())
       archive.unlink()
@@ -1406,7 +1407,7 @@ class PrepareTest(FexTestCase):
         return FEX["overlay_scout"](*args)
 
       with mock.patch.dict(G, overlay_scout=disconnect):
-        self.quiet(FEX["prepare"])
+        self.assertIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
       self.assertEqual(previous, marker.read_bytes())
       self.assertEqual(png, (root / library).read_bytes())
       self.assertFalse(list(root.parent.glob("rootfs.*")))

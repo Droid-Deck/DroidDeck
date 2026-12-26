@@ -661,6 +661,7 @@ def build_rootfs(base, provider):
                 break
     previous = read_text(os.path.join(rootfs, MARKER)) or ""
     keep_scout = compatible_scout_root(previous, stamp)
+    retained = "retained the previous Scout overlay" + (" (partial)" if previous.endswith("\nscout incomplete") else "")
     scouts = tuple(scout_sources())
     try:
         sources = scout_stamps(scouts)
@@ -668,12 +669,14 @@ def build_rootfs(base, provider):
     except OSError as error:
         say("could not inspect Scout libraries (%s)" % error)
         if keep_scout:
+            say(retained)
             return False
         sources, complete = "\nscout unavailable", False
     if previous == stamp + sources:
         return False
     deferred = os.path.join(rootfs, MARKER + ".deferred")
     if keep_scout and (not scouts or read_text(deferred) == sources):
+        say(retained + ": no complete replacement")
         return False
     stamp += sources
     for entry in os.listdir(STATE):
@@ -712,6 +715,7 @@ def build_rootfs(base, provider):
     if not complete:
         if keep_scout:
             remove_tree(tmp)
+            say(retained + ": refresh failed or inputs changed")
             return False
         stamp += "\nscout incomplete"
     elif not covered:
@@ -721,6 +725,7 @@ def build_rootfs(base, provider):
             write_if_changed(deferred, sources)
         except OSError as error:
             say("could not record deferred Scout refresh (%s)" % error)
+        say(retained + ": replacement is missing libraries")
         return False
     write_if_changed(os.path.join(tmp, MARKER), stamp)
     old = "%s.%d.old" % (rootfs, os.getpid())
@@ -728,6 +733,8 @@ def build_rootfs(base, provider):
         os.rename(rootfs, old)
     os.rename(tmp, rootfs)
     remove_tree(old)
+    if scouts:
+        say("refreshed the Scout overlay" if complete else "built a partial Scout overlay; will retry")
     return True
 
 
