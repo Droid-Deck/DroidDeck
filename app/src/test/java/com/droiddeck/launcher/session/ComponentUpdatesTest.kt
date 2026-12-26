@@ -1428,12 +1428,20 @@ class ComponentUpdatesTest {
       val graphics = "files/lib/wine/vkd3d-proton"
       val x64 = "$graphics/x86_64-windows/d3d12.dll"
       val arm = "$graphics/aarch64-windows/d3d12.dll"
+      val unrelated = listOf("files/lib/wine/x86_64-windows/kernel32.dll",
+        "files/lib/wine/dxvk/i386-windows/dxgi.dll", "files/bin/wine", "$graphics/x86_64-windows/row\textra.dll")
       File(tool, arm).apply { parentFile!!.mkdirs(); writeText("untouched") }
       wcp(context, "mixed.wcp", mapOf(
         "profile.json" to JSONObject().put("type", "VKD3D-Linux").toString().toByteArray(),
         x64 to "x64".toByteArray(), arm to "ARM".toByteArray(),
-      ))
+      ) + unrelated.associateWith { "unrelated".toByteArray() })
+      ComponentsManager.setGameComponent(context, "101", "vkd3d", "mixed.wcp") { false }
+      val table = File(tool.parentFile!!.parentFile!!.parentFile!!, "droiddeck-components/desired.tsv")
+      val rows = table.readText()
+      assertTrue(x64 in rows)
+      unrelated.forEach { assertFalse(it in rows) }
       ComponentsManager.swap(context, tool.name, "mixed.wcp")
+      unrelated.forEach { assertFalse(File(tool, it).exists()) }
       assertEquals("x64", File(tool, x64).readText())
       assertEquals("untouched", File(tool, arm).readText())
     }

@@ -165,6 +165,9 @@ for x86-64 Proton and `aarch64-windows` for ARM64 Proton. Both use
 `i386-windows` for 32-bit DLLs. A game package that omits an architecture
 uses the Default DLLs for that architecture. If Default also omits it,
 the wrapper restores the saved Proton build's files, not the previous game's.
+Each graphics package can supply files only in its own architecture
+directories. The direct FEX wrapper also checks the destination of each
+row, including rows from an older version of DroidDeck.
 
 Both `run` and `waitforexitandrun` select components for x86-64 Proton.
 For an unnumbered prefix, the wrapper uses the Steam app or shortcut ID

@@ -209,7 +209,7 @@ dd_component_rows() {
   cm_app=${STEAM_COMPAT_DATA_PATH}
   while [[ "$cm_app" == */ ]]; do cm_app=${cm_app%/}; done
   cm_app=${cm_app##*/}
-  local unnumbered=
+  local unnumbered= directory
   if [[ "$cm_app" =~ ^(-?)([0-9]+)$ ]]; then
     cm_sign=${BASH_REMATCH[1]}
     cm_digits=${BASH_REMATCH[2]}
@@ -266,6 +266,22 @@ dd_component_rows() {
   ' "$cm_list") || return 1
   while IFS=$'\\t' read -r scope t want comp rel sum src; do
     [ -n "$scope" ] || continue
+    if [ "${1:-}" = x86_64 ]; then
+      # A table from an older publisher can contain paths outside the selected component.
+      case "$comp" in
+        dxvk) directory=dxvk ;;
+        vkd3d) directory=vkd3d-proton ;;
+        fex) directory= ;;
+        *) return 1 ;;
+      esac
+      if [ "$comp" = fex ]; then
+        [[ "$rel" =~ ^files/lib/wine/aarch64-(windows/lib(arm64ec|wow64)fex[.]dll|unix/lib(arm64ec|wow64)fex[.]so)$ ]] || return 1
+      elif ! [[ "$rel" =~ ^files/lib/wine/$directory/(x86_64|i386)-windows/[^/[:cntrl:]]+$ ]] ||
+           [[ "${rel##*/}" == . || "${rel##*/}" == .. ]]; then
+        echo "droiddeck-proton: components: invalid $comp target" >&2
+        return 1
+      fi
+    fi
     # The direct FEX route does not run the system graphics launcher.
     [ "$comp" = dxvk ] && [ "${1:-}" != x86_64 ] && [ -n "${DROIDDECK_POWERVR_RUNTIME:-}" ] && continue
     # DroidDeck-Bionic loads only Android-built FEX unix libraries: -bionic packages or its own saved copy.

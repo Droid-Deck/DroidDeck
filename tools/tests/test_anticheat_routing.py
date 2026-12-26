@@ -721,7 +721,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
       wrapper.write_text(COMPAT["extra_wrapper_sh"]("proton").replace("/usr/local/bin/droiddeck-fex", str(self.fex)))
       wrapper.chmod(0o755)
       self.fex.write_text("#!/bin/bash\necho ready\nread -r release\n")
-      component = "files/lib/wine/x86_64-windows/dxgi.dll"
+      component = "files/lib/wine/dxvk/x86_64-windows/dxgi.dll"
       state = self.root / ".local/share/droiddeck-components"
       state.mkdir(parents=True)
       with (state / "desired.tsv").open("w") as selections:
@@ -825,11 +825,12 @@ class AntiCheatRoutingTest(unittest.TestCase):
       state.mkdir(parents=True)
       digest = hashlib.sha256(b"new").hexdigest()
       (state / "source").write_bytes(b"new")
+      graphics = "files/lib/wine/dxvk/x86_64-windows"
       (state / "desired.tsv").write_text("".join(
-        f"101\t{tool.name}\tbuild\tdxvk\tfiles/{name}\t{digest}\t{state}/source\n"
+        f"101\t{tool.name}\tbuild\tdxvk\t{graphics}/{name}\t{digest}\t{state}/source\n"
         for name in ("first.dll", "second.dll")))
-      second = tool / "files/second.dll"
-      second.mkdir()
+      second = tool / graphics / "second.dll"
+      second.mkdir(parents=True)
 
       def launch(verb):
         env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record),
@@ -847,8 +848,15 @@ class AntiCheatRoutingTest(unittest.TestCase):
       (state / "source").write_bytes(b"new")
       self.assertEqual(0, launch("waitforexitandrun").returncode)
       self.assertEqual(b"new", second.read_bytes())
-      self.assertEqual(b"new", (tool / "files/first.dll").read_bytes())
+      self.assertEqual(b"new", (tool / graphics / "first.dll").read_bytes())
       self.assertEqual(0, launch("run").returncode)
+
+      for unrelated in ("files/lib/wine/x86_64-windows/kernel32.dll",
+                        "files/lib/wine/vkd3d-proton/i386-windows/d3d12.dll", f"{graphics}/../other.dll"):
+        with self.subTest(unrelated=unrelated):
+          (state / "desired.tsv").write_text(f"101\t{tool.name}\tbuild\tdxvk\t{unrelated}\t{digest}\t{state}/source\n")
+          self.assertNotEqual(0, launch("run").returncode)
+          self.assertFalse((tool / unrelated).exists())
 
     def test_a_powervr_setting_cannot_clear_or_skip_a_pending_dxvk_repair_under_fex(self):
       tool = self.tool("Proton x86_64")
@@ -901,7 +909,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
     def test_x86_64_wrapper_applies_components_cleans_libpath_and_disables_pipewire(self):
         tool = self.tool("DroidDeck-Proton-11.0-1-x86_64", x86_64=True)
         (tool / "version").write_text("1700000000 build-1\n")
-        target = tool / "files/lib/wine/x86_64-windows/dxgi.dll"
+        target = tool / "files/lib/wine/dxvk/x86_64-windows/dxgi.dll"
         target.parent.mkdir(parents=True)
         target.write_bytes(b"old")
         src = self.root / "dxgi-replacement.dll"
@@ -910,7 +918,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         cm_dir = self.root / ".local/share/droiddeck-components"
         cm_dir.mkdir(parents=True)
         (cm_dir / "desired.tsv").write_text(
-            "581320\tDroidDeck-Proton-11.0-1-x86_64\tbuild-1\tdxvk\tfiles/lib/wine/x86_64-windows/dxgi.dll\t%s\t%s\n"
+            "581320\tDroidDeck-Proton-11.0-1-x86_64\tbuild-1\tdxvk\tfiles/lib/wine/dxvk/x86_64-windows/dxgi.dll\t%s\t%s\n"
             % (digest, src)
         )
         wrapper = tool / "droiddeck-proton-wrap"

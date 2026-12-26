@@ -452,8 +452,12 @@ object ComponentsManager {
 
     private fun peArches(dir: File) = if (ProtonExtras.x86_64Build(dir)) X86_ARCHES else ARM_ARCHES
 
-    private fun owned(comp: String, rel: String, arches: Collection<String> = PE_ARCHES) =
-      comp == "fex" || arches.any { "/$it/" in rel }
+    private fun owned(comp: String, rel: String, arches: Collection<String> = PE_ARCHES): Boolean {
+      if (comp == "fex") return rel in FEX_FILES
+      val directory = rel.substringBeforeLast('/')
+      return arches.any { directory == "${COMP_DIR.getValue(comp)}/$it" } &&
+        rel.substringAfterLast('/') !in listOf("", ".", "..") && rel.none(Char::isISOControl)
+    }
 
     private fun fingerprint(dir: File, comp: String): Map<String, String> =
         compFiles(dir, comp).filter { owned(comp, it) }.associateWith { Hashes.sha256(File(dir, it)) }
@@ -487,6 +491,7 @@ object ComponentsManager {
 
     private fun installFiles(context: Context, dir: File, comp: String, wcp: File, original: Boolean = false): Map<String, String> {
         val staged = File(dataDir(context), "staging-${System.nanoTime()}")
+        val arches = peArches(dir)
         try {
             readWcp(wcp) { tar ->
                 while (true) {
@@ -494,6 +499,7 @@ object ComponentsManager {
                     val rel = normalize(e.name)
                     if (e.isDirectory || !rel.startsWith("files/")) continue
                     require(rel.split('/').none { it == ".." }) { "unsafe path $rel" }
+                    if (!owned(comp, rel, arches) && COMP_DIR[comp]?.let { "$it/version" } != rel) continue
                     val out = File(staged, rel)
                     out.parentFile?.mkdirs()
                     FileOutputStream(out).use { tar.copyTo(it) }
@@ -501,7 +507,6 @@ object ComponentsManager {
             }
             require(File(staged, "files").isDirectory) { "${wcp.name} has no files/" }
             if (comp == "fex" && !bionicTool(dir.name)) FEX_FILES.filter { it.endsWith(".so") && !File(staged, it).isFile }.forEach { File(dir, it).delete() }
-            val arches = peArches(dir)
             COMP_DIR[comp]?.let { compDir ->
                 for (arch in arches) {
                     val target = File(dir, "$compDir/$arch")
@@ -513,7 +518,6 @@ object ComponentsManager {
             val hashes = LinkedHashMap<String, String>()
             File(staged, "files").walkTopDown().filter { it.isFile }.forEach { src ->
                 val rel = src.relativeTo(staged).path
-                if (owned(comp, rel) && !owned(comp, rel, arches)) return@forEach
                 val dst = File(dir, rel)
                 dst.parentFile?.mkdirs()
                 val tmp = File(dst.parentFile, dst.name + ".dcm-new")
@@ -815,7 +819,7 @@ object ComponentsManager {
             val files = bundle.files
             // The wrapper inherits whole architectures from Default. Default itself inherits from the saved build.
             val arches = if (comp == "fex" || wcp == originalFile(context, p, comp)) targets else {
-              val supplied = targets.filterTo(mutableSetOf()) { arch -> files.keys.any { "/$arch/" in it } }
+              val supplied = targets.filterTo(mutableSetOf()) { arch -> files.keys.any { it.startsWith("${COMP_DIR.getValue(comp)}/$arch/") } }
               if (scope == "*" && supplied != targets) {
                 val original = originalFile(context, p, comp)
                 check(original.isFile && append(scope, p, comp, "original-${p.id}-${safeName(p.version)}-$comp", original, targets - supplied)) {
@@ -842,8 +846,7 @@ object ComponentsManager {
             (removed - kept).forEach(::remove)
             if (comp in COMP_DIR && ProtonExtras.x86_64Build(p.dir)) {
               val extras = state.sub("x86PackageTargets").sub(p.id).sub(comp)
-              fun inScope(rel: String) = arches.any { rel.startsWith("${COMP_DIR.getValue(comp)}/$it/") } &&
-                rel.split('/').none { it == ".." || it == "." || it.isEmpty() } && rel.none(Char::isISOControl)
+              fun inScope(rel: String) = owned(comp, rel, arches)
               if (wcp != originalFile(context, p, comp)) {
                 for (rel in files.keys) if (inScope(rel) && rel !in standard) extras.put(rel, p.version)
               }
