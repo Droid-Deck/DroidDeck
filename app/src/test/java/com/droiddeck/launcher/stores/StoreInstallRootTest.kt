@@ -234,6 +234,31 @@ class StoreInstallRootTest {
         }
     }
 
+    @Test fun aFolderNamedAfterAnotherGameIsNeverReused() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val root = StoreInstallRoot.internalRoot(app)
+        val dir = StoreInstallRoot.storeDir(root, Store.ROCKSTAR)
+        StoreGameSidecar(Store.ROCKSTAR, "1", "Pair", "pair.exe").write(File(dir, "Pair"))
+        StoreInstalls.begin(File(dir, "Pair 2"), Store.ROCKSTAR, "3", "Pair 2", null, null)
+        assertEquals(File(dir, "Pair 2 (2)").absolutePath, StoreInstallRoot.folderFor(app, Store.ROCKSTAR, "2", "Pair", root).absolutePath)
+        assertEquals(File(dir, "Pair 2").absolutePath, StoreInstallRoot.folderFor(app, Store.ROCKSTAR, "3", "Pair 2", root).absolutePath)
+    }
+
+    @Test fun aJobNeverTakesOverTheRecordOfAnotherGame() {
+        val folder = File(app.filesDir, "taken").apply { mkdirs() }
+        for (state in listOf(StoreGameSidecar.STATE_INSTALLED, StoreGameSidecar.STATE_UPDATING, StoreGameSidecar.STATE_INSTALLING)) {
+            StoreGameSidecar(Store.UBISOFT, "1", "Twin", "twin.exe", state = state).write(folder)
+            org.junit.Assert.assertThrows(java.io.IOException::class.java) { StoreInstalls.beginOwn(folder, Store.UBISOFT, "2", "Twin", null, null) }
+            org.junit.Assert.assertThrows(java.io.IOException::class.java) { StoreInstalls.markOwnUpdating(folder, Store.UBISOFT, "2") }
+            assertFalse(StoreInstalls.isOwn(folder, Store.UBISOFT, "2"))
+            assertEquals("1", StoreGameSidecar.read(folder)!!.id)
+            assertEquals(state, StoreGameSidecar.read(folder)!!.state)
+        }
+        StoreInstalls.beginOwn(folder, Store.UBISOFT, "1", "Twin", null, null)
+        StoreInstalls.markOwnUpdating(folder, Store.UBISOFT, "1")
+        assertTrue(StoreInstalls.isOwn(folder, Store.UBISOFT, "1"))
+    }
+
     @Test fun anUpdateStopsWhenTheInstallRecordCannotBeRead() {
         val folder = File(app.filesDir, "unreadable").apply { mkdirs() }
         StoreInstalls.markUpdating(folder)

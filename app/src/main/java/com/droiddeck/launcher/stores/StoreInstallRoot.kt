@@ -272,11 +272,12 @@ object StoreInstallRoot {
 
     fun folderFor(context: Context, store: Store, id: String, title: String, root: File = installRoot(context)): File =
         existingFolder(context, store, id, title) ?: File(storeDir(root, store), folderName(title, id)).let { folder ->
-            if (heldByAnother(folder, store, id)) File(folder.path + " " + folderName("", id)) else folder
+            val own = folder.path + " " + folderName("", id)
+            (sequenceOf(folder, File(own)) + generateSequence(2) { it + 1 }.map { File("$own ($it)") }).first { !heldByAnother(it, store, id) }
         }
 
     private fun heldByAnother(folder: File, store: Store, id: String): Boolean =
-        StoreGameSidecar.read(folder)?.let { (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING) && (it.store != store || it.id != id) } == true
+        store != Store.BATTLENET && StoreGameSidecar.read(folder)?.belongsTo(store, id) == false
 
     fun existingFolder(context: Context, store: Store, id: String, title: String): File? {
         val all = roots(context).flatMap { r -> storeDir(r, store).listFiles { f -> f.isDirectory }?.toList().orEmpty() }

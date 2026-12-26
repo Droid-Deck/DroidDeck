@@ -106,8 +106,11 @@ internal object RockstarManifest {
     fun bytesToAdd(folder: File, files: List<RockstarFile>): Long =
         files.sumOf { (it.size - inside(folder, it.path).length()).coerceAtLeast(0L) }
 
-    fun prepare(folder: File, files: List<RockstarFile>, cancelled: () -> Boolean): Map<String, RockstarGrowth>? {
-        val change = RockstarChange(folder)
+    fun bytesToCut(folder: File, files: List<RockstarFile>): Long =
+        files.sumOf { (inside(folder, it.path).length() - it.size).coerceAtLeast(0L) }
+
+    fun prepare(folder: File, id: String, files: List<RockstarFile>, cancelled: () -> Boolean): Map<String, RockstarGrowth>? {
+        val change = RockstarChange(folder, id)
         val growths = HashMap<String, RockstarGrowth>()
         for (f in files) {
             if (cancelled()) return null
@@ -129,12 +132,12 @@ internal object RockstarManifest {
     fun key(file: RockstarFile, chunk: RockstarChunk) = "${file.versionId}:${chunk.chunkId}"
 }
 
-internal class RockstarChange(private val folder: File) {
+internal class RockstarChange(private val folder: File, private val id: String) {
     private var begun = false
 
     @Synchronized fun begin() {
         if (begun) return
-        StoreInstalls.markUpdating(folder)
+        StoreInstalls.markOwnUpdating(folder, Store.ROCKSTAR, id)
         begun = true
     }
 }
@@ -202,7 +205,7 @@ internal class RockstarInstaller(
         handle.diskSize(build.bytes)
         val cover = item.tallImageUrl ?: item.imageUrl
         if (cancelled.get() || handle.isCancelled) return null
-        StoreInstalls.begin(folder, Store.ROCKSTAR, item.id, item.title, cover, item.imageUrl)
+        StoreInstalls.beginOwn(folder, Store.ROCKSTAR, item.id, item.title, cover, item.imageUrl)
         if (cancelled.get()) return null
 
         val ledger = RockstarManifest.inside(folder, LEDGER)
@@ -219,12 +222,9 @@ internal class RockstarInstaller(
             }
         }
         if (cancelled.get()) return null
-        val needed = RockstarManifest.bytesToAdd(folder, build.files)
-        val free = StoreInstallRoot.availableBytes(folder)
-        if (StoreInstallRoot.insufficientSpace(needed, free)) {
-            throw IllegalStateException(app.getString(R.string.stores_storage_insufficient, formatBytes(needed), formatBytes(free)))
-        }
-        val growths = RockstarManifest.prepare(folder, build.files, cancelled::get) ?: return null
+        requireSpace(build, RockstarManifest.bytesToCut(folder, build.files))
+        val growths = RockstarManifest.prepare(folder, item.id, build.files, cancelled::get) ?: return null
+        requireSpace(build, 0L)
         val fileOf = pending.associate { (f, c) -> "${c.fileEntryId}:${c.chunkId}" to f }
         val total = build.bytes
         val progress = AtomicLong(have)
@@ -277,6 +277,14 @@ internal class RockstarInstaller(
         StoreInstalls.complete(app, folder, sidecar, onStep = { d, steps -> handle.stageProgress(d.toLong(), steps.toLong()) })
         ledger.delete()
         return folder.path
+    }
+
+    private fun requireSpace(build: RockstarBuild, released: Long) {
+        val needed = RockstarManifest.bytesToAdd(folder, build.files)
+        val free = StoreInstallRoot.availableBytes(folder)
+        if (StoreInstallRoot.insufficientSpace(needed - released, free)) {
+            throw IllegalStateException(app.getString(R.string.stores_storage_insufficient, formatBytes(needed), formatBytes(free)))
+        }
     }
 
     private fun chunkUrls(ticket: String, branchToken: String, batch: List<RockstarChunk>): Map<String, String> {
@@ -332,7 +340,7 @@ internal class RockstarInstaller(
 
     override fun cancel(deleteFiles: Boolean) {
         cancelled.set(true)
-        if (deleteFiles) StoreInstalls.discard(app, folder, emptyList())
+        if (deleteFiles) StoreInstalls.discard(app, folder, emptyList()) { StoreInstalls.isOwn(folder, Store.ROCKSTAR, item.id) }
     }
 
     internal companion object {

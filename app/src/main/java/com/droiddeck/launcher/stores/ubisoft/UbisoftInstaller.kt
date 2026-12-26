@@ -30,7 +30,7 @@ internal class UbisoftInstaller(
         val product = item.extra["productId"]?.toLongOrNull() ?: throw IllegalStateException("Ubisoft lists no download for ${item.title} on this account")
         val cover = item.tallImageUrl ?: item.imageUrl
         if (cancelled.get() || handle.isCancelled) return null
-        StoreInstalls.begin(folder, Store.UBISOFT, item.id, item.title, cover, item.imageUrl)
+        StoreInstalls.beginOwn(folder, Store.UBISOFT, item.id, item.title, cover, item.imageUrl)
         if (cancelled.get()) return null
         val request = JSONObject()
             .put("ticket", s.ticket)
@@ -58,7 +58,7 @@ internal class UbisoftInstaller(
             }
             override fun onLog(line: String) { handle.log(line) }
             override fun beforeReplace(): Boolean = try {
-                StoreInstalls.markUpdating(folder)
+                StoreInstalls.markOwnUpdating(folder, Store.UBISOFT, item.id)
                 true
             } catch (e: Exception) {
                 handle.log("ubisoft: the install record could not be switched to updating (${e.javaClass.simpleName})")
@@ -90,7 +90,7 @@ internal class UbisoftInstaller(
 
     override fun cancel(deleteFiles: Boolean) {
         cancelled.set(true)
-        if (deleteFiles) StoreInstalls.discard(app, folder, emptyList())
+        if (deleteFiles) StoreInstalls.discard(app, folder, emptyList()) { StoreInstalls.isOwn(folder, Store.UBISOFT, item.id) }
     }
 
     internal companion object {

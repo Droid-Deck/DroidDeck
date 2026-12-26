@@ -19,6 +19,22 @@ object StoreInstalls {
         StoreGameSidecar(store, id, title, exe = "", cover = cover, hero = hero, state = StoreGameSidecar.STATE_INSTALLING).write(folder)
     }
 
+    fun beginOwn(folder: File, store: Store, id: String, title: String, cover: String?, hero: String?) = StoreGameSidecar.withoutUpdates {
+        requireOwn(folder, StoreGameSidecar.read(folder), store, id)
+        begin(folder, store, id, title, cover, hero)
+    }
+
+    fun markOwnUpdating(folder: File, store: Store, id: String) = StoreGameSidecar.withoutUpdates {
+        requireOwn(folder, StoreGameSidecar.read(folder), store, id)
+        markUpdating(folder)
+    }
+
+    fun isOwn(folder: File, store: Store, id: String): Boolean = StoreGameSidecar.read(folder)?.belongsTo(store, id) != false
+
+    private fun requireOwn(folder: File, record: StoreGameSidecar?, store: Store, id: String) {
+        if (record?.belongsTo(store, id) == false) throw java.io.IOException("${folder.name} belongs to ${record.title}")
+    }
+
     @JvmStatic
     fun markUpdating(folder: File) = StoreGameSidecar.withoutUpdates {
         val before = StoreGameSidecar.read(folder)

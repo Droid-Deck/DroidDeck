@@ -334,15 +334,15 @@ class RockstarTest {
         try {
             val target = java.io.File(folder, "x64a.rpf")
             val file = RockstarFile("1", "9", "x64a.rpf", 12, "", emptyList())
-            RockstarManifest.open(target, file, RockstarChange(folder))
+            RockstarManifest.open(target, file, RockstarChange(folder, "gta5"))
             assertEquals(0L, target.length())
             target.writeBytes("partial".toByteArray())
-            RockstarManifest.open(target, file, RockstarChange(folder))
+            RockstarManifest.open(target, file, RockstarChange(folder, "gta5"))
             assertEquals("partial", target.readText())
-            assertTrue(java.io.RandomAccessFile(target, "rw").use { RockstarGrowth(target, RockstarChange(folder)) { false }.grow(it, file.size) })
+            assertTrue(java.io.RandomAccessFile(target, "rw").use { RockstarGrowth(target, RockstarChange(folder, "gta5")) { false }.grow(it, file.size) })
             assertEquals("partial" + "\u0000".repeat(5), target.readText())
             target.writeBytes(ByteArray(40))
-            RockstarManifest.open(target, file, RockstarChange(folder))
+            RockstarManifest.open(target, file, RockstarChange(folder, "gta5"))
             assertEquals(12L, target.length())
         } finally {
             folder.deleteRecursively()
@@ -356,7 +356,7 @@ class RockstarTest {
             val before = StoreGameSidecar(Store.ROCKSTAR, "gta5", "Game", exe = "game.exe", installVersion = "1")
             before.write(folder)
             val read = StoreGameSidecar.read(folder)!!
-            RockstarChange(folder).begin()
+            RockstarChange(folder, "gta5").begin()
             val now = com.droiddeck.launcher.stores.StoreLaunch.adopt(folder, read)
             assertEquals(StoreGameSidecar.STATE_UPDATING, now.state)
             assertEquals(StoreGameSidecar.STATE_UPDATING, StoreGameSidecar.read(folder)!!.state)
@@ -375,15 +375,15 @@ class RockstarTest {
             val file = RockstarFile("1", "9", "x64a.rpf", 4, "", emptyList())
             java.io.File(folder, "x64a.rpf").writeText("older")
             StoreGameSidecar(Store.ROCKSTAR, "gta5", "Game", exe = "game.exe", installVersion = "1").write(folder)
-            assertNull(RockstarManifest.prepare(folder, listOf(file)) { true })
+            assertNull(RockstarManifest.prepare(folder, "gta5", listOf(file)) { true })
             val next = file.copy(size = 9)
-            val growth = RockstarManifest.prepare(folder, listOf(next)) { false }!!.getValue("1")
+            val growth = RockstarManifest.prepare(folder, "gta5", listOf(next)) { false }!!.getValue("1")
             assertTrue(StoreGameSidecar.read(folder)!!.isInstalled)
             assertEquals("older", java.io.File(folder, "x64a.rpf").readText())
             java.io.RandomAccessFile(java.io.File(folder, "x64a.rpf"), "rw").use { growth.write(it, 0, "older".toByteArray(), 5) }
             assertEquals(StoreGameSidecar.STATE_UPDATING, StoreGameSidecar.read(folder)!!.state)
             StoreGameSidecar(Store.ROCKSTAR, "gta5", "Game", exe = "game.exe", installVersion = "1").write(folder)
-            RockstarManifest.prepare(folder, listOf(file)) { false }
+            RockstarManifest.prepare(folder, "gta5", listOf(file)) { false }
             val now = StoreGameSidecar.read(folder)!!
             assertEquals(StoreGameSidecar.STATE_UPDATING, now.state)
             assertEquals("", now.installVersion)
@@ -401,6 +401,11 @@ class RockstarTest {
             java.io.File(folder, "longer").writeBytes(ByteArray(40))
             val files = listOf("part", "longer", "new").map { RockstarFile(it, "9", it, 10, "", emptyList()) }
             assertEquals(16L, RockstarManifest.bytesToAdd(folder, files))
+            assertEquals(30L, RockstarManifest.bytesToCut(folder, files))
+            RockstarManifest.prepare(folder, "gta5", files) { false }
+            assertEquals(10L, java.io.File(folder, "longer").length())
+            assertEquals(16L, RockstarManifest.bytesToAdd(folder, files))
+            assertEquals(0L, RockstarManifest.bytesToCut(folder, files))
         } finally {
             folder.deleteRecursively()
         }
@@ -412,7 +417,7 @@ class RockstarTest {
             val target = java.io.File(folder, "x64a.rpf").apply { createNewFile() }
             val sizes = ArrayList<Long>()
             var stopAt = Long.MAX_VALUE
-            val growth = RockstarGrowth(target, RockstarChange(folder)) { sizes += target.length(); target.length() >= stopAt }
+            val growth = RockstarGrowth(target, RockstarChange(folder, "gta5")) { sizes += target.length(); target.length() >= stopAt }
             val step = RockstarGrowth.STEP
             java.io.RandomAccessFile(target, "rw").use { out ->
                 assertTrue(growth.write(out, 2 * step + 1, "late".toByteArray(), 4))
@@ -436,7 +441,7 @@ class RockstarTest {
         val folder = java.nio.file.Files.createTempDirectory("rockstar-race").toFile()
         try {
             val target = java.io.File(folder, "x64a.rpf").apply { createNewFile() }
-            val growth = RockstarGrowth(target, RockstarChange(folder)) { false }
+            val growth = RockstarGrowth(target, RockstarChange(folder, "gta5")) { false }
             val block = 64 * 1024
             val order = (0 until 256).shuffled(java.util.Random(7))
             val next = java.util.concurrent.atomic.AtomicInteger()
