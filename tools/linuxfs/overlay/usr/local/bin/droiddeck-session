@@ -1912,8 +1912,8 @@ case $mode in
           [ -z "$_dd_store_pid" ] || ! kill -0 "$_dd_store_pid" 2>/dev/null || return 0
           for _p in $(pgrep -x steamwebhelper); do
             _type=$(tr '\0' '\n' 2>/dev/null < "/proc/$_p/cmdline" | sed -n 's/^--type=//p')
-            # The small ones are not worth a process each, and zygotes do not answer.
-            case $_type in ''|renderer|gpu-process) _ask+=("$_p") ;; esac
+            # The small ones are not worth a process each, zygotes do not answer, and the GPU process can hang once it goes on.
+            case $_type in ''|renderer) _ask+=("$_p") ;; esac
           done
           [ "${#_ask[@]}" -gt 0 ] || return 0
           # What they write is a few hundred MB, and must not be the last of the storage a game saves to.
