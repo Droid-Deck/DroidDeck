@@ -40,6 +40,50 @@ struct vd_dma_heap_alloc {
 };
 #define VD_DMA_HEAP_IOCTL_ALLOC _IOWR('H', 0x0, struct vd_dma_heap_alloc)
 
+struct vd_ion_alloc {
+    uint64_t len;
+    uint32_t heap_id_mask;
+    uint32_t flags;
+    uint32_t fd;
+    uint32_t unused;
+};
+struct vd_ion_legacy_alloc {
+    size_t len;
+    size_t align;
+    uint32_t heap_id_mask;
+    uint32_t flags;
+    int32_t handle;
+};
+struct vd_ion_fd {
+    int32_t handle;
+    int32_t fd;
+};
+struct vd_ion_handle {
+    int32_t handle;
+};
+struct vd_ion_heap_data {
+    char name[32];
+    uint32_t type;
+    uint32_t heap_id;
+    uint32_t reserved[3];
+};
+struct vd_ion_heap_query {
+    uint32_t cnt;
+    uint32_t reserved0;
+    uint64_t heaps;
+    uint32_t reserved1;
+    uint32_t reserved2;
+};
+#define VD_ION_IOC_ALLOC _IOWR('I', 0, struct vd_ion_alloc)
+#define VD_ION_IOC_LEGACY_ALLOC _IOWR('I', 0, struct vd_ion_legacy_alloc)
+#define VD_ION_IOC_FREE _IOWR('I', 1, struct vd_ion_handle)
+#define VD_ION_IOC_SHARE _IOWR('I', 4, struct vd_ion_fd)
+#define VD_ION_IOC_HEAP_QUERY _IOWR('I', 8, struct vd_ion_heap_query)
+#define VD_ION_HEAP_TYPE_SYSTEM 0u
+#define VD_ION_SYSTEM_HEAP_ID 25
+
+enum { VD_HEAP_DMA, VD_HEAP_ION, VD_HEAP_ION_LEGACY };
+
 struct vd_dma_buf_sync {
     uint64_t flags;
 };
@@ -180,6 +224,8 @@ static void vd_after_fork(void) {
 __attribute__((constructor)) static void vd_init(void) { pthread_atfork(NULL, NULL, vd_after_fork); }
 static int vd_ffmpeg;
 static int vd_heap = -1;
+static int vd_heap_kind;
+static int vd_ion_heap_id = VD_ION_SYSTEM_HEAP_ID;
 static int vd_dumb_fd[VDEC_DUMB];
 static char vd_drm_handle;
 
@@ -234,15 +280,94 @@ static int vd_have_ffmpeg(void) {
 
 __attribute__((visibility("hidden"))) int dd_venc_connect(void);
 
+static const char *vd_heap_name(void) {
+    return vd_heap_kind == VD_HEAP_DMA ? "dma-heap" : vd_heap_kind == VD_HEAP_ION ? "ION" : "legacy ION";
+}
+
+static int vd_ion_system_heap(void) {
+    struct vd_ion_heap_query q = { 0 };
+    if (ioctl(vd_heap, VD_ION_IOC_HEAP_QUERY, &q) != 0) return VD_ION_SYSTEM_HEAP_ID;
+    if (q.cnt == 0) return -1;
+    struct vd_ion_heap_data *heaps = calloc(q.cnt, sizeof *heaps);
+    if (!heaps) return VD_ION_SYSTEM_HEAP_ID;
+    q.heaps = (uint64_t)(uintptr_t)heaps;
+    int id = VD_ION_SYSTEM_HEAP_ID;
+    if (ioctl(vd_heap, VD_ION_IOC_HEAP_QUERY, &q) == 0) {
+        id = -1;
+        for (uint32_t i = 0; i < q.cnt && id < 0; i++)
+            if (heaps[i].type == VD_ION_HEAP_TYPE_SYSTEM && heaps[i].heap_id < 32) id = (int)heaps[i].heap_id;
+    }
+    free(heaps);
+    return id;
+}
+
+static int vd_heap_alloc(uint64_t size) {
+    if (vd_heap_kind == VD_HEAP_DMA) {
+        struct vd_dma_heap_alloc a = { .len = size, .fd_flags = O_RDWR | O_CLOEXEC };
+        return ioctl(vd_heap, VD_DMA_HEAP_IOCTL_ALLOC, &a) == 0 ? (int)a.fd : -1;
+    }
+    if (vd_heap_kind == VD_HEAP_ION) {
+        struct vd_ion_alloc a = { .len = size, .heap_id_mask = 1u << vd_ion_heap_id };
+        return ioctl(vd_heap, VD_ION_IOC_ALLOC, &a) == 0 ? (int)a.fd : -1;
+    }
+    struct vd_ion_legacy_alloc a = { .len = (size_t)size, .align = 4096, .heap_id_mask = 1u << vd_ion_heap_id };
+    if (ioctl(vd_heap, VD_ION_IOC_LEGACY_ALLOC, &a) != 0) return -1;
+    struct vd_ion_fd share = { .handle = a.handle, .fd = -1 };
+    int shared = ioctl(vd_heap, VD_ION_IOC_SHARE, &share) == 0;
+    int share_errno = errno;
+    struct vd_ion_handle handle = { .handle = a.handle };
+    ioctl(vd_heap, VD_ION_IOC_FREE, &handle);
+    errno = share_errno;
+    return shared ? share.fd : -1;
+}
+
+static void vd_close_heap(void) {
+    close(vd_heap);
+    vd_heap = -1;
+}
+
+static int vd_open_heap(void) {
+    vd_heap = open("/dev/dma_heap/system", O_RDONLY | O_CLOEXEC);
+    int heap_errno = errno;
+    if (vd_heap >= 0) {
+        vd_heap_kind = VD_HEAP_DMA;
+    } else {
+        vd_heap = open("/dev/ion", O_RDONLY | O_CLOEXEC);
+        if (vd_heap < 0) {
+            int ion_errno = errno;
+            vd_log("no /dev/dma_heap/system (%s) or /dev/ion (%s), Remote Play decoding stays off",
+                   strerror(heap_errno), strerror(ion_errno));
+            return 0;
+        }
+        struct vd_ion_handle probe = { 0 };
+        vd_heap_kind = ioctl(vd_heap, VD_ION_IOC_FREE, &probe) >= 0 || errno != ENOTTY ? VD_HEAP_ION_LEGACY : VD_HEAP_ION;
+        vd_ion_heap_id = vd_ion_system_heap();
+        if (vd_ion_heap_id < 0) {
+            vd_log("/dev/ion has no system heap, Remote Play decoding stays off");
+            vd_close_heap();
+            return 0;
+        }
+    }
+    int page = vd_heap_alloc(4096);
+    if (page < 0) {
+        vd_log("%s cannot allocate buffers (%s), Remote Play decoding stays off", vd_heap_name(), strerror(errno));
+        vd_close_heap();
+        return 0;
+    }
+    close(page);
+    if (vd_heap_kind != VD_HEAP_DMA)
+        vd_log("no /dev/dma_heap/system (%s), Remote Play buffers come from %s heap %d", strerror(heap_errno),
+               vd_heap_name(), vd_ion_heap_id);
+    return 1;
+}
+
 static int vd_enabled(void) {
     pthread_mutex_lock(&vd_lock);
     if (vd_state == 0) {
         const char *flag = getenv("DD_REMOTE_PLAY_DECODE"), *socket = getenv("DD_VENC_SOCKET");
         vd_state = -1;
         if (strcmp(program_invocation_short_name, "streaming_client") == 0 && (flag == NULL || strcmp(flag, "0") != 0)) {
-            vd_heap = open("/dev/dma_heap/system", O_RDONLY | O_CLOEXEC);
-            if (vd_heap < 0) vd_log("no /dev/dma_heap/system (%s), Remote Play decoding stays off", strerror(errno));
-            else if ((socket && *socket) || vd_have_ffmpeg()) vd_state = 1;
+            if (vd_open_heap() && ((socket && *socket) || vd_have_ffmpeg())) vd_state = 1;
             for (int i = 0; i < VDEC_DUMB; i++) vd_dumb_fd[i] = -1;
         }
     }
@@ -1042,14 +1167,14 @@ static int drm_ioctl(int fd, unsigned long request, void *arg) {
         uint64_t size = (pitch * c->height + 4095) & ~4095ull;
         int slot = -1;
         for (int i = 0; i < VDEC_DUMB && slot < 0; i++) if (vd_dumb_fd[i] < 0) slot = i;
-        struct vd_dma_heap_alloc a = { .len = size, .fd_flags = O_RDWR | O_CLOEXEC };
+        int buf = -1;
         if (slot < 0 || size == 0 || size > (512ull << 20)) {
             r = -ENOMEM;
-        } else if (ioctl(vd_heap, VD_DMA_HEAP_IOCTL_ALLOC, &a) != 0) {
+        } else if ((buf = vd_heap_alloc(size)) < 0) {
             r = -errno;
-            vd_log("dma-heap allocation of %llu bytes failed: %s", (unsigned long long)size, strerror(errno));
+            vd_log("%s allocation of %llu bytes failed: %s", vd_heap_name(), (unsigned long long)size, strerror(errno));
         } else {
-            vd_dumb_fd[slot] = (int)a.fd;
+            vd_dumb_fd[slot] = buf;
             c->handle = (uint32_t)slot + 1;
             c->pitch = (uint32_t)pitch;
             c->size = size;
