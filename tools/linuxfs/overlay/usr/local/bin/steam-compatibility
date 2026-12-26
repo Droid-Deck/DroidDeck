@@ -952,8 +952,9 @@ reap() {
   child=
 }
 play() {
-  rm -f "$data/logs/last-run.txt"
-  exec 8>> "$data/logs/last-run.txt"
+  log=$(mktemp "$data/logs/.last-run.XXXXXX")
+  exec 8>> "$log"
+  mv -f "$log" "$data/logs/last-run.txt"
   "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" >&8 2>&1 8>&- 9>&- &
   started $!
   # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a

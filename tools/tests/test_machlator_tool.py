@@ -278,6 +278,7 @@ class MachlatorToolTest(unittest.TestCase):
             (self.tmp / "end-two").touch()
             self.assertEqual(0, runs[1].wait(timeout=30))
             self.assertEqual("playing two\n\nmachlator: the game ended with exit code 0\n", log.read_text())
+            self.assertEqual([log], list(log.parent.iterdir()))
         finally:
             for name in ("one", "two"):
                 (self.tmp / ("end-" + name)).touch()
