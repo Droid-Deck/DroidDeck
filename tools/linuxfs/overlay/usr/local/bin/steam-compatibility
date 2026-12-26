@@ -930,33 +930,95 @@ if [ -z "$account" ]; then
     "$store" "$@"
     case $? in 10) synced=1 ;; 11) exit 0 ;; 12) exit 1 ;; esac
   fi
-  [ -z "$app" ] ||
-    echo "$app $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
-  if [ -n "$synced" ]; then
-    trap : TERM INT HUP
-    "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
-    rc=$?
-    "$store" --exited --code "$rc" "$@" || true
-    exit "$rc"
+  if [ -n "$synced" ] || [ "${SteamAppId:-0}" = 0 ]; then
+    [ -z "$app" ] ||
+      echo "$app $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+    if [ -n "$synced" ]; then
+      trap : TERM INT HUP
+      "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
+      rc=$?
+      "$store" --exited --code "$rc" "$@" || true
+      exit "$rc"
+    fi
+    exec "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
   fi
-  exec "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
 fi
 # A stop reaches whichever of the sync, the game or the sync after it is running.
 child=
 stopped=
-trap 'stopped=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
+asked=
+trap 'stopped=1; woken=1; [ -z "$child" ] || ! kill -0 "$child" 2>/dev/null || { asked=1; kill -TERM %% 2>/dev/null; }' TERM INT HUP
 started() {
   child=$1
-  [ -z "$stopped" ] || kill -TERM "$child" 2>/dev/null
+  asked=$stopped
+  [ -z "$stopped" ] || kill -TERM %% 2>/dev/null
 }
 reap() {
   while :; do
+    woken=
     wait "$child"
     rc=$?
-    kill -0 "$child" 2>/dev/null || break
+    [ -n "$woken" ] || break
   done
   child=
 }
+launching() { :; }
+play() {
+  last="$data/logs/last-run.txt"
+  for log in "$data"/logs/.last-run.*; do
+    left=${log##*/.last-run.}
+    [ -d "/proc/${left%%.*}" ] || rm -f "$log"
+  done 2>/dev/null
+  log="$data/logs/.last-run.$$.$RANDOM"
+  shared=
+  unlogged=
+  if { rm -f "$log" && exec 8>> "$log"; } 2>/dev/null; then
+    flock -n 8 2>/dev/null
+  elif { exec 8>> "$last"; } 2>/dev/null && flock -n 8 2>/dev/null; then
+    shared=1
+  else
+    { exec 8>&1; } 2>/dev/null || exec 8> /dev/null
+    unlogged=1
+  fi
+  notified=
+  { exec 7<> <(:); } 2>/dev/null && notified=1
+  # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
+  # finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given
+  # the same pid.
+  (
+    trap 'stopped=1' TERM INT HUP
+    game=$BASHPID
+    wanted() { [ -z "$stopped" ] && grep -q "^PPid:[[:space:]]*$$\\$" "/proc/$game/status" 2>/dev/null; }
+    read -r -a stat <<< "$(sed 's/.*) //' "/proc/$game/stat" 2>/dev/null)"
+    start=${stat[19]}
+    wanted || exit 143
+    [ -z "$notified" ] || echo started >&7
+    launching
+    mv -fT "$log" "$last" 2>/dev/null
+    [ -z "$shared" ] || : > "/proc/$game/fd/8"
+    [ -z "$app" ] || [ -z "$start" ] ||
+      echo "$app $game $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+    trap - TERM INT HUP
+    wanted || kill -TERM "$game"
+    exec "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" >&8 2>&1 7>&- 8>&- 9>&-
+  ) &
+  started $!
+  reap
+  if [ -n "$notified" ]; then
+    read -r -t 0 <&7 || { rm -f "$log"; exit "$rc"; }
+    exec 7>&-
+  fi
+  ended="exit code $rc"
+  [ "$rc" -le 128 ] || ended="$ended (signal $((rc - 128)) if it was killed)"
+  [ -n "$unlogged" ] || printf '\\nmachlator: the game ended with %s%s\\n' "$ended" "${asked:+ after a stop request}" >&8
+  [ ! -s "$log" ] || timeout 5 cat "$log" 2>/dev/null
+  rm -f "$log"
+  exec 8>&-
+}
+if [ -z "$account" ]; then
+  play "$@"
+  exit "$rc"
+fi
 windows_cloud() {
   [ -n "${SteamAppId:-}" ] && [ -x "$cloud" ] || return 0
   env LD_PRELOAD= "$cloud" sync "$@" "$data" "$SteamAppId" >> "$data/logs/windows-cloud.txt" 2>&1 9>&- &
@@ -984,30 +1046,25 @@ fi
 [ -z "$stopped" ] || exit 143
 # This launcher's pid and start time (/proc/<pid>/stat field 22): while that process lives, the game is being played.
 playing=$(sed 's/.*) //' "/proc/$$/stat" 2>/dev/null | cut -d' ' -f20)
-[ -z "$playing" ] || [ -z "${SteamAppId:-}" ] || : > "$data/logs/windows-cloud.playing.$$.$playing"
-if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -s "$data/windows-cloud/account" ]; then
-  printf %s "$data" > "$DD_LAUNCH_DIR/machlator-cloud-pending"
-fi
-"${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 9>&- &
-started $!
-# droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
-# finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given
-# the same pid.
-start=$(sed 's/.*) //' "/proc/$child/stat" 2>/dev/null | cut -d' ' -f20)
-[ -z "${SteamAppId:-}" ] || [ -z "$start" ] ||
-  echo "$SteamAppId $child $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
-reap
+marker="$data/logs/windows-cloud.playing.$$.$playing"
+launching() {
+  { [ -z "$playing" ] || [ -z "${SteamAppId:-}" ] || : > "$marker"; } 2>/dev/null
+  if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -s "$data/windows-cloud/account" ]; then
+    printf %s "$data" > "$DD_LAUNCH_DIR/machlator-cloud-pending"
+  fi
+}
+play "$@"
 game_rc=$rc
 # Steam stops this launcher together with the game, so the saves are not sent from here: the session's Steam helper
 # sees that the launcher a windows-cloud.playing file names is gone, however it ended, and runs the sync. That helper
 # follows only folders whose account a sync has written down; without it, or for another folder, the sync runs here,
 # and a stop can end it.
 stopped=
-if [ -s "$data/windows-cloud/account" ] && pgrep -f droiddeck-steam-compat > /dev/null 2>&1; then
+if [ -f "$marker" ] && [ -s "$data/windows-cloud/account" ] && pgrep -f droiddeck-steam-compat > /dev/null 2>&1; then
   exit "$game_rc"
 fi
 windows_cloud
-[ "$rc" != 0 ] || rm -f "$data/logs/windows-cloud.playing.$$.$playing"
+[ "$rc" != 0 ] || rm -f "$marker"
 exit "$game_rc"
 """.replace("@RUNTIME@", MAC_RUNTIME)
 

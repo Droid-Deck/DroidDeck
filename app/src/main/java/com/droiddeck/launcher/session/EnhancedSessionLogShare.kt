@@ -496,10 +496,8 @@ internal object EnhancedSessionLogShare {
             for (part in parts.dropLast(1)) {
                 opened += openDirectoryDescriptor(procChild(opened.last(), part)) ?: return null
             }
-            val leafFd = openDescriptor(procChild(opened.last(), parts.last())) ?: return null
+            val leafFd = openLinkedFile(procChild(opened.last(), parts.last())) ?: return null
             try {
-                val stat = Os.fstat(leafFd)
-                if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 1L) return null
                 // Android's FileInputStream(FileDescriptor) is deliberately not the descriptor owner.
                 FileInputStream(leafFd).use { stream ->
                     invokingBlock = true
@@ -523,6 +521,17 @@ internal object EnhancedSessionLogShare {
             0,
         )
     }.getOrNull()
+
+    private fun openLinkedFile(path: String): java.io.FileDescriptor? {
+        repeat(3) {
+            val fd = openDescriptor(path) ?: return null
+            val stat = runCatching { Os.fstat(fd) }.getOrNull()
+            if (stat != null && OsConstants.S_ISREG(stat.st_mode) && stat.st_nlink == 1L) return fd
+            runCatching { Os.close(fd) }
+            if (stat?.st_nlink != 0L) return null
+        }
+        return null
+    }
 
     private fun openDirectoryDescriptor(path: String): ParcelFileDescriptor? {
         val fd = openDescriptor(path) ?: return null

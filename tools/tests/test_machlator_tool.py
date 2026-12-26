@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest import mock
 
@@ -225,6 +226,296 @@ class MachlatorToolTest(unittest.TestCase):
         # gamescope reports a shortcut by its compatdata folder's name, since Steam passes no app id.
         self.assertTrue((self.tmp / "apps").read_text().startswith("2968465441 "))
 
+    def how_it_ended(self, script, stop=False, marker="echo playing\n"):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        self.make_runtime("#!/bin/sh\n" + marker + script)
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        log = self.tmp / "compatdata/1562430/machlator/logs/last-run.txt"
+        log.unlink(missing_ok=True)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent",
+                   DD_STORE_LAUNCH="/nonexistent")
+        run = subprocess.Popen([str(launcher), "waitforexitandrun", "Game.app"], env=env)
+        if stop:
+            for _ in range(200):
+                if log.is_file() and "playing" in log.read_text():
+                    break
+                time.sleep(0.05)
+            run.terminate()
+        code = run.wait(timeout=30)
+        return code, log.read_text().split("\n", 1)
+
+    def test_the_run_log_says_how_the_game_ended(self):
+        for script, code, line in (("exit 0\n", 0, "exit code 0"), ("exit 3\n", 3, "exit code 3"),
+                                   ("kill -KILL $$\n", 137, "exit code 137 (signal 9 if it was killed)")):
+            with self.subTest(line):
+                self.assertEqual((code, ["playing", "\nmachlator: the game ended with %s\n" % line]), self.how_it_ended(script))
+
+    def test_an_earlier_run_never_writes_into_the_log_of_a_later_one(self):
+        self.overlapping_runs()
+
+    def test_an_earlier_run_without_a_log_of_its_own_leaves_a_later_one_alone(self):
+        self.overlapping_runs(staged=False)
+
+    def test_a_later_run_without_a_log_of_its_own_leaves_the_running_one_alone(self):
+        self.overlapping_runs(later_staged=False)
+
+    def overlapping_runs(self, staged=True, later_staged=True):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        self.make_runtime('#!/bin/sh\nfor last; do :; done\necho "playing $last"\ntouch "$HOME/began-$last"\nwhile [ ! -e "$HOME/end-$last" ]; do sleep 0.05; done\n[ "$last" = one ] && exit 5\nexit 0\n')
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        first = self.tmp / "first-machlator-tool"
+        text = launcher.read_text()
+        self.assertIn("exec 8>> \"$log\"", text)
+        first.write_text(text if staged else text.replace("exec 8>> \"$log\"", "exec 8>> /nonexistent/log"))
+        first.chmod(0o755)
+        if not later_staged:
+            launcher.write_text(text.replace("exec 8>> \"$log\"", "exec 8>> /nonexistent/log"))
+        log = self.tmp / "compatdata/1562430/machlator/logs/last-run.txt"
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent",
+                   DD_STORE_LAUNCH="/nonexistent")
+        runs = []
+        try:
+            for name, tool in (("one", first), ("two", launcher)):
+                runs.append(subprocess.Popen([str(tool), "waitforexitandrun", name], env=env))
+                for _ in range(200):
+                    if (self.tmp / ("began-" + name)).exists():
+                        break
+                    time.sleep(0.05)
+            (self.tmp / "end-one").touch()
+            self.assertEqual(5, runs[0].wait(timeout=30))
+            ended = "\nmachlator: the game ended with exit code %d\n"
+            self.assertEqual("playing two\n" if later_staged else "playing one\n" + ended % 5, log.read_text())
+            (self.tmp / "end-two").touch()
+            self.assertEqual(0, runs[1].wait(timeout=30))
+            self.assertEqual("playing two\n" + ended % 0 if later_staged else "playing one\n" + ended % 5, log.read_text())
+            self.assertEqual([log], list(log.parent.iterdir()))
+        finally:
+            for name in ("one", "two"):
+                (self.tmp / ("end-" + name)).touch()
+            for run in runs:
+                run.wait(timeout=30)
+
+    def test_a_log_that_cannot_be_made_does_not_stop_the_game(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        self.make_runtime('#!/bin/sh\necho playing\ntouch "$HOME/played"\nexit 3\n')
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        log = self.tmp / "compatdata/1562430/machlator/logs/last-run.txt"
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_MACHLATOR_CLOUD="/nonexistent",
+                   DD_STORE_LAUNCH="/nonexistent")
+        log.parent.mkdir(parents=True)
+        log.write_text("an earlier run\n")
+        def play():
+            run = subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30, capture_output=True, text=True)
+            self.assertEqual(3, run.returncode)
+            self.assertTrue((self.tmp / "played").is_file())
+            (self.tmp / "played").unlink()
+            return run.stdout
+
+        with self.subTest("left behind"):
+            gone = subprocess.Popen(["true"])
+            gone.wait()
+            left = log.parent / (".last-run.%d.7" % gone.pid)
+            running = log.parent / (".last-run.%d.7" % os.getpid())
+            left.write_text("a run that was killed\n")
+            running.write_text("a run that still plays\n")
+            play()
+            self.assertFalse(left.exists())
+            self.assertTrue(running.exists())
+            running.unlink()
+            log.write_text("an earlier run\n")
+        with self.subTest("replaced"), log.open() as earlier:
+            self.assertEqual("", play())
+            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
+            self.assertEqual("an earlier run\n", earlier.read())
+        with self.subTest("a folder in the log's place"):
+            log.unlink()
+            log.mkdir()
+            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", play())
+            self.assertEqual([log], list(log.parent.iterdir()))
+            self.assertEqual([], list(log.iterdir()))
+            log.rmdir()
+        with self.subTest("no log can be opened"):
+            text = launcher.read_text()
+            self.assertIn("exec 8>> \"$log\"", text)
+            launcher.write_text(text.replace("exec 8>> \"$log\"", "exec 8>> /nonexistent/log"))
+            log.write_text("an earlier run\n")
+            self.assertEqual("", play())
+            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
+            log.unlink()
+            log.mkdir()
+            self.assertEqual("playing\n", play())
+            log.rmdir()
+        with self.subTest("a later run puts its log in place first"):
+            tools = self.tmp / "tools"
+            tools.mkdir()
+            shim = tools / "mv"
+            shim.write_text('#!/bin/sh\nfor last; do :; done\necho "a later run" > "$last.new"\n/bin/mv -fT "$last.new" "$last"\nexit 1\n')
+            shim.chmod(0o755)
+            launcher.write_text(text.replace("exec 8>> \"$log\"", "exec 8>> /nonexistent/log"))
+            log.write_text("an earlier run\n")
+            env["PATH"] = str(tools) + ":" + os.environ["PATH"]
+            with log.open() as earlier:
+                self.assertEqual("", play())
+                self.assertEqual("a later run\n", log.read_text())
+                self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", earlier.read())
+            env["PATH"] = os.environ["PATH"]
+        with self.subTest("the log cannot be put in place"):
+            self.assertIn("mv -fT", text)
+            launcher.write_text(text.replace("mv -fT", "false"))
+            log.write_text("an earlier run\n")
+            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", play())
+            self.assertEqual("an earlier run\n", log.read_text())
+            self.assertEqual([log], list(log.parent.iterdir()))
+        with self.subTest("the start cannot be reported"):
+            self.assertIn("exec 7<> <(:)", text)
+            launcher.write_text(text.replace("exec 7<> <(:)", "exec 7<> /nonexistent/pipe"))
+            self.assertEqual("", play())
+            self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", log.read_text())
+
+    STOP_THE_LAUNCHER = 'launcher=$(/bin/sed "s/.*) //" "/proc/$game/stat" | cut -d" " -f2)\n' \
+                        'if grep -q machlator-tool "/proc/$launcher/cmdline"; then kill -TERM "$launcher"; sleep 0.3; fi\n'
+    STOPPED_WHILE = {
+        "the log is made": ("rm", '#!/bin/sh\ncase "$*" in *last-run*) kill -TERM $PPID ;; esac\nexec /bin/rm "$@"\n'),
+        "the game is prepared": ("sed", '#!/bin/sh\ngame=${2#/proc/}\ngame=${game%/stat}\n' + STOP_THE_LAUNCHER + 'exec /bin/sed "$@"\n'),
+    }
+
+    def stopped_before_the_game(self, logs, app, listed=False, kept=None, **extra):
+        tools = self.tmp / "tools"
+        tools.mkdir(exist_ok=True)
+        self.make_runtime('#!/bin/sh\ntouch "$HOME/played"\n')
+        logs.mkdir(parents=True, exist_ok=True)
+        launcher = self.tmp / "machlator-tool"
+        text = COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime))
+        launcher.write_text(text)
+        launcher.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata" / app), SteamAppId=app,
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_STORE_LAUNCH="/nonexistent",
+                   PATH=str(tools) + ":" + os.environ["PATH"], **extra)
+        for when, (tool, body) in self.STOPPED_WHILE.items():
+            for before, staged in (("the run before\n", True), ("the run before\n", False), (None, True)):
+                if kept and not staged:
+                    continue
+                with self.subTest(when=when, before=before, staged=staged):
+                    launcher.write_text(text if staged else text.replace('exec 8>> "$log"', "exec 8>> /nonexistent/log"))
+                    log = logs / "last-run.txt"
+                    log.unlink(missing_ok=True)
+                    if before:
+                        log.write_text(before)
+                    shim = tools / tool
+                    shim.write_text(body)
+                    shim.chmod(0o755)
+                    result = subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30)
+                    shim.unlink()
+                    self.assertEqual(143, result.returncode)
+                    self.assertFalse((self.tmp / "played").exists())
+                    self.assertEqual(listed, (self.tmp / "apps").exists())
+                    self.assertEqual(kept or before, log.read_text() if log.exists() else None)
+                    self.assertEqual([], [entry.name for entry in logs.iterdir() if "last-run" in entry.name and entry != log])
+
+    def test_a_stop_while_the_log_is_put_in_place_ends_a_started_launch(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        body = '#!/bin/sh\n/bin/mv "$@" || exit\ngame=$PPID\n' + self.STOP_THE_LAUNCHER
+        with unittest.mock.patch.object(type(self), "STOPPED_WHILE", {"the log is put in place": ("mv", body)}):
+            self.stopped_before_the_game(self.tmp / "compatdata/1562430/machlator/logs", "1562430", listed=True,
+                                         kept="\nmachlator: the game ended with exit code 143 (signal 15 if it was killed) after a stop request\n",
+                                         DD_MACHLATOR_CLOUD="/nonexistent")
+
+    def test_a_stop_before_the_game_starts_keeps_it_from_starting(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        self.stopped_before_the_game(self.tmp / "compatdata/1562430/machlator/logs", "1562430", DD_MACHLATOR_CLOUD="/nonexistent")
+
+    def test_a_launcher_killed_before_the_game_starts_starts_no_game(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        self.make_runtime('#!/bin/sh\ntouch "$HOME/played"\n')
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        for step in ("sed", "mv"):
+            with self.subTest(step):
+                self.launcher_killed_at(launcher, step)
+                self.assertFalse((self.tmp / "played").exists())
+                self.assertEqual(step == "mv", (self.tmp / "apps").exists())
+
+    def launcher_killed_at(self, launcher, step):
+        tools = self.tmp / ("tools-" + step)
+        tools.mkdir()
+        killed = self.tmp / ("killed-" + step)
+        real = shutil.which(step)
+        shim = tools / step
+        if step == "sed":
+            shim.write_text('#!/bin/sh\ngame=${2#/proc/}\ngame=${game%%/stat}\n'
+                            'launcher=$("%s" "s/.*) //" "/proc/$game/stat" | cut -d" " -f2)\n'
+                            'if [ "$game" = "$PPID" ] || grep -q machlator-tool "/proc/$launcher/cmdline"; then\n'
+                            '  kill -KILL "$launcher"; sleep 0.3; touch "%s"\nfi\nexec "%s" "$@"\n' % (real, killed, real))
+        else:
+            shim.write_text('#!/bin/sh\n"%s" "$@"\nrc=$?\n'
+                            'launcher=$(awk \'/^PPid:/ { print $2 }\' "/proc/$PPID/status")\n'
+                            'if grep -q machlator-tool "/proc/$launcher/cmdline"; then\n'
+                            '  kill -KILL "$launcher"; sleep 0.3; touch "%s"\nfi\nexit $rc\n' % (real, killed))
+        shim.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_STORE_LAUNCH="/nonexistent",
+                   DD_MACHLATOR_CLOUD="/nonexistent", PATH=str(tools) + ":" + os.environ["PATH"])
+        result = subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30)
+        self.assertEqual(-9, result.returncode)
+        for _ in range(100):
+            if killed.exists():
+                break
+            time.sleep(0.05)
+        time.sleep(0.7)
+        self.assertTrue(killed.exists())
+
+    def test_a_stop_before_the_game_starts_leaves_no_saves_to_send(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        data = self.tmp / "compatdata/1091500/machlator-76561198000000001"
+        (data / "windows-cloud").mkdir(parents=True)
+        (data / "windows-cloud/account").write_text("76561198000000001")
+        cloud = self.tmp / "cloud"
+        cloud.write_text('#!/bin/sh\n[ "$1" != account ] || echo 76561198000000001\n[ "$1" != sync ] || echo sync >> "$HOME/syncs"\n')
+        cloud.chmod(0o755)
+        self.stopped_before_the_game(data / "logs", "1091500", DD_MACHLATOR_CLOUD=str(cloud), DD_LAUNCH_DIR=str(self.tmp))
+        self.assertEqual([], list((data / "logs").glob("windows-cloud.playing.*")))
+        self.assertFalse((self.tmp / "machlator-cloud-pending").exists())
+        self.assertEqual(["sync"] * 6, (self.tmp / "syncs").read_text().split())
+
+    def test_a_stop_after_the_game_ended_is_not_noted(self):
+        text = COMPAT["MAC_LAUNCHER_SH"]
+        ended = "    [ -n \"$woken\" ] || break\n"
+        self.assertIn(ended, text)
+        late = "    [ -z \"$woken\" ] || continue\n    kill -TERM $$\n    break\n"
+        with unittest.mock.patch.dict(COMPAT, MAC_LAUNCHER_SH=text.replace(ended, late)):
+            self.assertEqual((3, ["playing", "\nmachlator: the game ended with exit code 3\n"]), self.how_it_ended("exit 3\n"))
+
+    def test_the_game_is_listed_for_touches_before_it_starts(self):
+        self.assertEqual(0, self.how_it_ended('cat "$HOME/apps" > "$HOME/seen"\necho $$ > "$HOME/pid"\nsed "s/.*) //" /proc/$$/stat | cut -d" " -f20 > "$HOME/start"\n')[0])
+        app, pid, start = (self.tmp / "seen").read_text().split()
+        self.assertEqual(("1562430", (self.tmp / "pid").read_text().strip()), (app, pid))
+        self.assertEqual((self.tmp / "start").read_text().strip(), start)
+
+    def test_a_stop_reaches_the_game_and_is_noted(self):
+        self.assertEqual((143, ["playing", "\nmachlator: the game ended with exit code 143 (signal 15 if it was killed) after a stop request\n"]),
+                         self.how_it_ended("exec sleep 30\n", stop=True))
+
+    def test_a_game_that_ends_itself_on_a_stop_keeps_its_exit_code(self):
+        self.assertEqual((3, ["playing", "\nmachlator: the game ended with exit code 3 after a stop request\n"]),
+                         self.how_it_ended("trap 'exit 3' TERM\necho playing\nwhile :; do sleep 0.02; done\n", stop=True, marker=""))
+
     def test_a_game_without_saves_to_sync_just_runs(self):
         self.assertEqual(self.store_launch(0), (3, ["Game.app", "game Game.app"]))
         self.assertEqual(self.store_launch(10, verb="run"), (3, ["game Game.app"]))
@@ -304,6 +595,33 @@ class MachlatorToolTest(unittest.TestCase):
         (data / "windows-cloud" / "account").write_text("76561198000000001")
         self.assertEqual(play(True), (True, 5), "only the sync before the game; the file is the helper's to act on")
         self.assertEqual((self.tmp / "machlator-cloud-pending").read_text(), str(data))
+        with self.subTest("the file cannot be made"):
+            (self.tmp / "machlator-cloud-pending").unlink()
+            text = launcher.read_text()
+            self.assertIn('marker="$data/logs/', text)
+            launcher.write_text(text.replace('marker="$data/logs/', 'marker="/nonexistent/'))
+            self.make_runtime('#!/bin/sh\ntouch %s/played\n' % self.tmp)
+            before = len((self.tmp / "cloud.log").read_text().splitlines())
+            subprocess.run([str(launcher), "run", "/games/x.app"], env=dict(env, PATH=self.steam_helper(True)), check=True)
+            self.assertTrue((self.tmp / "played").is_file())
+            self.assertEqual(before + 2, len((self.tmp / "cloud.log").read_text().splitlines()))
+            self.assertEqual(str(data), (self.tmp / "machlator-cloud-pending").read_text())
+        with self.subTest("a stopped game whose files cannot be made"):
+            text = launcher.read_text()
+            for target in ('exec 8>> "$log"', 'exec 8>> "$last"'):
+                self.assertEqual(1, text.count(target))
+                text = text.replace(target, 'exec 8>> /nonexistent/log')
+            launcher.write_text(text)
+            self.make_runtime('#!/bin/sh\ntouch %s/played-again\nexec sleep 30\n' % self.tmp)
+            before = len((self.tmp / "cloud.log").read_text().splitlines())
+            run = subprocess.Popen([str(launcher), "run", "/games/x.app"], env=dict(env, PATH=self.steam_helper(True)))
+            for _ in range(200):
+                if (self.tmp / "played-again").exists():
+                    break
+                time.sleep(0.05)
+            run.terminate()
+            self.assertEqual(143, run.wait(timeout=30))
+            self.assertEqual(before + 2, len((self.tmp / "cloud.log").read_text().splitlines()))
 
     def test_launcher_ends_with_the_games_exit_code(self):
         if shutil.which("bash") is None or os.name == "nt":
