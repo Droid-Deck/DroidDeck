@@ -1053,11 +1053,14 @@ def win_components(compat, app_id, proton=None, env=None, program=None):
         module = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wincomponents"))
         waited = module["wait_for_pending"](app_id)
         lock = prefix_lock(compat)
+        note_components(compat, False)
         names, notes = module["apply"](compat.rstrip("/"), app_id, wait=lambda *_: waited, proton=proton, env=env or os.environ,
                                          program=store_game_exe(program) if program else None)
         for note in notes:
             print("droiddeck-game-env: " + note, file=sys.stderr)
-        return module["overrides_value"](names)
+        overrides = module["overrides_value"](names)
+        note_components(compat, True)
+        return overrides
     except Exception as error:
         print("droiddeck-game-env: Windows components not applied (%s)" % error, file=sys.stderr)
         return None
@@ -2905,6 +2908,7 @@ HIVE_RECORDS = {
 }
 COMPONENT_HIVES = {"system.reg": "HKLM", "user.reg": "HKCU"}
 SIGN_IN_KEYS = rb"[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\"
+SIGN_IN_TRACES = (b"Blizzard Entertainment", b"WEB_TOKEN")
 MACHINE_GUID = re.compile(rb'("MachineGuid"=)"[^"\r\n]*"')
 
 
@@ -2920,11 +2924,13 @@ def whole_hive(data):
 
 
 def without_sign_in(data):
-    if SIGN_IN_KEYS not in data:
+    if not any(trace in data for trace in SIGN_IN_TRACES):
         return data
     rows, skipping = [], False
     for row in data.splitlines(keepends=True):
-        if row.startswith(b"["):
+        if b"\0" in row:
+            skipping = True
+        elif row.startswith(b"["):
             skipping = row.startswith(SIGN_IN_KEYS)
         if not skipping:
             rows.append(row)
@@ -3781,8 +3787,6 @@ def main():
         guard_registry(prefix_path, command[0], effective_env)
     if waiting:
         components = win_components(prefix_path, app_id, command[0], effective_env, command[2] if len(command) > 2 else None)
-        if prefix_path:
-            note_components(prefix_path, components is not None)
     prepared = components is not None
     if prefix_path and command:
         heal_prefix(prefix_path, command[0], effective_env)

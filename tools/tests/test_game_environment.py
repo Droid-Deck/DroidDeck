@@ -7082,6 +7082,46 @@ class UnreadableRegistryTest(unittest.TestCase):
         self.assertNotIn(b"secret", aside)
         self.assertIn(b"[Rest]", aside)
 
+    def test_the_set_aside_file_holds_no_sign_in_when_zeros_cover_part_of_its_section(self):
+        head = b"[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\"
+        section = head + b'Launch Options\\\\Game] 1\n"LOCALE"="deDE"\n"WEB_TOKEN"=hex:73,65,63,72,\\\n  65,74\n'
+        whole = self.GOOD + head + b'Other] 1\n"Kept"="1"\n' + section + b'[Rest]\n"B"="2"\n'
+        self.hives(self.GOOD)
+        self.guard()
+        start = whole.index(section)
+        for first, last in ((0, 1), (1, 4), (len(head), len(head) + 3), (-3, 6), (len(section) - 34, len(section) - 24), (3, len(section) - 24)):
+            with self.subTest(first=first, last=last):
+                (self.pfx / "user.reg").write_bytes(whole[:start + first] + b"\0" * (last - first) + whole[start + last:])
+                self.guard()
+                aside = (self.pfx / "user.reg.damaged").read_bytes()
+                self.assertNotIn(b"73,65", aside)
+                self.assertNotIn(b"65,74", aside)
+                self.assertIn(b'[Rest]\n"B"="2"\n', aside)
+
+    def test_components_are_marked_unfinished_before_they_change_and_cleared_after_under_the_lock(self):
+        note = self.pfx / ".droiddeck-components-unfinished"
+        self.hives(self.GOOD)
+
+        def apply(*_, **__):
+            self.assertTrue(note.exists())
+            if fails:
+                raise OSError("stopped")
+            return [], []
+
+        cleared = []
+
+        def overrides(_):
+            cleared.append(note.exists())
+            return ""
+
+        module = {"wait_for_pending": lambda _: True, "apply": apply, "overrides_value": overrides}
+        for fails, value in ((True, None), (False, "")):
+            with self.subTest(fails=fails), \
+                    mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module):
+                self.assertEqual(value, MODULE["win_components"](str(self.compat), "1"))
+                self.assertEqual(fails, note.exists())
+        self.assertEqual([True], cleared)
+
     def test_unfinished_components_hold_the_copy_back_until_they_are_done(self):
         self.hives(self.GOOD)
         self.guard()
