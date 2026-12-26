@@ -3024,6 +3024,10 @@ static int is_raw_hdr_surface(struct surface *s) {
     return c && c->dataspace;
 }
 
+static void hide_unless_layered(void) {
+    if (!vkp_render_keeps_layers()) sc_layer_hide();
+}
+
 static int framegen_fits_layer(void) {
     const int64_t rate = (int64_t)g_content_fps * (1 + vkp_framegen_extra_images()) * 1000;
     return g_content_fps > 0 &&
@@ -3230,7 +3234,7 @@ static void stream_take(void) {
 static int render_without_layers(int w, int h, const struct vkp_draw *draws, int n,
                                  const struct vkp_hdr_frame *hf, int *how) {
     const int headset = vkp_quest_layer_presentation();
-    if (headset) sc_layer_hide();
+    if (headset) hide_unless_layered();
     const int r = hf ? vkp_render_hdr(w, h, draws, n, hf, how) : vkp_render(w, h, draws, n);
     if (r == 0 && !headset) sc_layer_hide();
     return r;
@@ -3350,6 +3354,7 @@ static void render_scene(int64_t scene_clock_ns) {
         g_zero_copy_shown = NULL;
         settle_unwaited();
         render_stream();
+        watch_queued_frames();
         return;
     }
     struct draw_list dl = {0};
@@ -3466,9 +3471,10 @@ static void render_scene(int64_t scene_clock_ns) {
         else if (rendered && how == 2) droiddeck_color_frame_shown(hs.color, DROIDDECK_HDR_TONEMAPPED, 0);
         else if (rendered) hdr_copy = "the HDR composition pass is unavailable on this driver";
     }
-    if (hdr_route == 0 && !g_mirror_capture && vkp_quest_layer_presentation() && !framegen && !cardboard && !cursor_on &&
+    if (hdr_route == 0 && !g_mirror_capture && vkp_quest_layer_presentation() && !cardboard && !cursor_on &&
         !ahb_only) {
         settle_unwaited();
+        g_framegen_layer = framegen;
         rendered = vkp_render(w, h, dl.d, dl.n) == 0;
     } else if (hdr_route == 0 || hdr_route == 3) {
     const int pass_on = fx_on || framegen;
@@ -5249,6 +5255,7 @@ void droiddeck_request_redraw(void) { schedule_render(); }
 void droiddeck_set_mirror_capture(int on) {
     if (g_mirror_capture == on) return;
     g_mirror_capture = on;
+    vkp_set_capture_hold(on);
     schedule_render();
 }
 
