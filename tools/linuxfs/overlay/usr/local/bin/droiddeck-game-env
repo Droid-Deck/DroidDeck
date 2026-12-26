@@ -3359,7 +3359,7 @@ def steam_loader_slot_free(target):
 
 
 @contextmanager
-def legacy_steam_dll(launch, env):
+def legacy_steam_dll(launch, env, *, allow_staging=True):
   # COD4 SP searches the executable's ancestors, never Proton's Program Files (x86)/Steam.
   if len(launch) < 3 or launch[1] not in ("waitforexitandrun", "run"):
     yield ()
@@ -3372,7 +3372,7 @@ def legacy_steam_dll(launch, env):
     return
   target = program.parent / "Steam.dll"
   # A different prefix or client can still see the same executable-side DLL.
-  reader = (desktop or launch[1] == "run" or bool(os.environ.get("DD_COD4_SKIP_STAGING"))
+  reader = (not allow_staging or desktop or launch[1] == "run" or bool(os.environ.get("DD_COD4_SKIP_STAGING"))
             or not registered_loader_client(program, env, client))
   lock = None
   try:

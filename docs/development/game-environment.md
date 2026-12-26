@@ -172,7 +172,8 @@ Proton inherits the lock so that it can keep it if the launcher stops first.
 If a second launch cannot get the lock, it stops. Try again after the
 first launch exits. The `run` verb and launches with staging disabled take
 a shared lock on the same verified installation. This includes virtual
-desktops and a different prefix or client. They cannot borrow a temporary DLL
+desktops, a different prefix or client, and x86-64 Proton through FEX.
+The FEX route never stages the loader. Readers cannot borrow a temporary DLL
 from another launch or skip the check for a file left during cleanup.
 
 For direct launches, the client that selected Proton supplies the loader.

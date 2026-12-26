@@ -814,7 +814,19 @@ def launch(command, env, mode, decide=None, keep_compat=False, ready=None):
         guest["LD_LIBRARY_PATH"] = ":".join(["/usr/" + VULKAN_PIN_DIR] + split_paths(guest.get("LD_LIBRARY_PATH")))
         thunks = "on, its own Vulkan loader too"
     say("running %s with %s (runtime %s, thunks %s)" % (program, fex["bin"], guest.get("FEX_ROOTFS", "none"), thunks))
-    return os.execve(fex["bin"], [fex["bin"], program] + command[1:], guest)
+    argv = [fex["bin"], program] + command[1:]
+    if keep_compat and len(command) > 2 and (os.path.basename(command[2]).lower() == "iw3sp.exe"
+                                            or os.environ.get("DD_COD4_DESKTOP_PROGRAM")):
+      game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
+      try:
+        with game_env["legacy_steam_dll"](command, env, allow_staging=False) as locks:
+          if locks:
+            child = subprocess.Popen(argv, env=guest, pass_fds=locks)
+            return game_env["wait_forwarding_signals"](child)
+      except game_env["SteamLoaderError"] as error:
+        say(str(error))
+        return 1
+    return os.execve(fex["bin"], argv, guest)
 
 
 def game_environment(env, command, proton=None):

@@ -1383,6 +1383,29 @@ class LegacySteamLoaderTest(unittest.TestCase):
     with MODULE["legacy_steam_dll"](self.command, self.env):
       self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
 
+  def test_fex_proton_reads_the_install_without_borrowing_or_staging_a_loader(self):
+    launch = runpy.run_path(str(BIN / "droiddeck-fex"))["launch"]
+    direct = ["/tools/proton", *self.command[1:]]
+    desktop = [*direct[:2], "explorer.exe", "/desktop=droiddeck,1280x720", "Z:\\iw3sp.exe"]
+    for command in (direct, desktop):
+      program = str(self.program) if command == desktop else ""
+      with self.subTest(command=command), patch.dict(os.environ, DD_COD4_DESKTOP_PROGRAM=program), \
+          patch.dict(launch.__globals__, prepare=lambda runtime: {"bin": "/fex"},
+                     guest_environment=lambda *args: {"guest": "1"}), \
+          patch("os.execve", side_effect=AssertionError("must wait for FEX")), patch("subprocess.Popen") as spawn:
+        with MODULE["legacy_steam_dll"](self.command, self.env):
+          self.assertEqual(1, launch(command, self.env, "on", keep_compat=True))
+          spawn.assert_not_called()
+        def while_running():
+          self.assertFalse(self.target.exists())
+          self.assert_launch_refused("already running")
+          return 19
+        spawn.return_value.wait.side_effect = while_running
+        self.assertEqual(19, launch(command, self.env, "on", keep_compat=True))
+        self.assertEqual(["/fex", *command], spawn.call_args.args[0])
+        self.assertTrue(spawn.call_args.kwargs["pass_fds"])
+        self.assertEqual({"guest": "1"}, spawn.call_args.kwargs["env"])
+
   def test_failed_spawn_removes_our_copy_but_a_game_replacement_is_kept(self):
     with patch("subprocess.Popen", side_effect=FileNotFoundError), self.assertRaises(FileNotFoundError):
       MODULE["start"](self.command, self.env, None)
