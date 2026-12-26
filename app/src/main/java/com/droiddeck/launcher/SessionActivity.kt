@@ -757,8 +757,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         // A page opened there since (the terminal) answers its own focus, typing included.
         if (secondScreenPresentation?.isShowing == true) return@Runnable
         if (otherAppBackedOff) {
-            if (com.droiddeck.launcher.core.MemoryStall.now()) takeTopBack()
-            else uiHandler.postDelayed(otherAppReclaim, OTHER_APP_STALL_CHECK_MS)
+            if (com.droiddeck.launcher.input.DualScreen.sessionDisplay(this, displayManager, shownOnDisplayId) == null) return@Runnable
+            takeTopBack()
+            uiHandler.postDelayed(otherAppReclaim, OTHER_APP_STALL_CHECK_MS)
             return@Runnable
         }
         Log.i(TAG, "an app on the other display has held the focus for ${OTHER_APP_RECLAIM_MS / 1000} s; taking it back")
