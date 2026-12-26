@@ -1007,7 +1007,8 @@ class SessionService : Service() {
         if (sharedStorage == null) guest.indexOf(LinuxRuntime.SESSION_SCRIPT).takeIf { it >= 0 }?.let { guest.add(it, "DD_SHARED_STORAGE=0") }
         val nativeUserland = NativeGuest.enabled(this)
         val fastPath = ProotFastPath.enabled(this, nativeUserland)
-        val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir, sharedStorage, fastPath)
+        val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir, sharedStorage, fastPath,
+            if (activeNpu != null) 1 else 0)
         activeNpu?.let { binds.add(it.layerBind) }
         synchronized(stopLock) {
             if (gen == sessionGen && SessionState.running) com.droiddeck.launcher.runtime.NativeGuest.sessionMode = nativeUserland
@@ -1745,8 +1746,12 @@ class SessionService : Service() {
         runtimeDir: File,
         sharedStorage: File?,
         fastPath: Boolean,
+        reservedBinds: Int,
     ): ArrayList<String> {
         val binds = ArrayList<String>()
+        fun bindRoom() = if (fastPath) {
+            ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
+        } else Int.MAX_VALUE
         if (controllersOn) binds.add(fakeInputDir.path + ":/dev/input")
         if (controllersOn) binds.addAll(deckBinds)
         if (controllersOn) inputSysfs?.let {
@@ -1810,6 +1815,7 @@ class SessionService : Service() {
             }
         }
         val library = GameStorage.effective(this)
+        val staged = ArrayList<Pair<File, List<String>>>()
         steamLibraryMounts = emptyMap()
         var storageDiagnosticLibrary: File? = null
         if (library != null) {
@@ -1820,7 +1826,8 @@ class SessionService : Service() {
                 try {
                     val configured = File(library.path)
                     val content = SecondaryLibrary.contentPath(configured) { Log.i(TAG, "game storage: native card path not used: $it") }
-                    binds.addAll(SecondaryLibrary.binds(filesDir, configured, content = content))
+                    binds.addAll(SecondaryLibrary.binds(filesDir, configured, content = content, problem = stagingProblem(configured)))
+                    staged.add(configured to SecondaryLibrary.CARD_GUESTS)
                     storageDiagnosticLibrary = content
                     steamLibraryMounts = SecondaryLibrary.CARD_GUESTS.associateWith { content }
                     val route = if (content === configured) "configured" else "verified-native"
@@ -1881,9 +1888,7 @@ class SessionService : Service() {
         if (storageDiagnosticLibrary != null && library != null) libraries.add(SecondaryLibrary.CARD_GUESTS[0] to library.label)
         val gamesLibraries = GameStorage.gamesFolderLibraries(this)
         if (gamesLibraries.isNotEmpty()) {
-            var room = if (fastPath) {
-                ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
-            } else Int.MAX_VALUE
+            var room = bindRoom()
             for (games in gamesLibraries) {
                 if (games.host.path + ":" + games.guest !in binds) continue
                 val problem = GameStorage.prepare(this, games.host.path)
@@ -1892,13 +1897,14 @@ class SessionService : Service() {
                     continue
                 }
                 try {
-                    val extra = SecondaryLibrary.binds(filesDir, games.host, listOf(games.guest)).drop(1)
+                    val extra = SecondaryLibrary.binds(filesDir, games.host, listOf(games.guest), problem = stagingProblem(games.host)).drop(1)
                     if (extra.size > room) {
                         Log.w(TAG, "steam library: ${games.host} needs ${extra.size} binds, $room left for the fast path; not a library this session")
                         continue
                     }
                     binds.addAll(extra)
                     room -= extra.size
+                    staged.add(games.host to listOf(games.guest))
                     libraries.add(games.guest to games.label)
                     Log.i(TAG, "steam library: ${games.host} -> ${games.guest} (\"${games.label}\")")
                 } catch (e: Exception) {
@@ -1923,17 +1929,16 @@ class SessionService : Service() {
                 continue
             }
             try {
-                val room = if (fastPath) {
-                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
-                } else Int.MAX_VALUE
+                val room = bindRoom()
                 val content = SecondaryLibrary.contentPath(entry.host) { Log.i(TAG, "added steam library: native card path not used: $it") }
-                val extra = SecondaryLibrary.binds(filesDir, entry.host, listOf(entry.guest), content = content)
+                val extra = SecondaryLibrary.binds(filesDir, entry.host, listOf(entry.guest), content, stagingProblem(entry.host))
                 if (extra.size > room) {
                     Log.w(TAG, "added steam library: ${entry.path} needs ${extra.size} binds, $room left for the fast path; not a library this session")
                     continue
                 }
                 File(LinuxRuntime.rootDir(this), entry.guest.removePrefix("/")).mkdirs()
                 binds.addAll(extra)
+                staged.add(entry.host to listOf(entry.guest))
                 libraries.add(entry.guest to entry.label)
                 steamLibraryMounts = steamLibraryMounts + (entry.guest to content)
                 addedLibraries.add(entry)
@@ -1952,14 +1957,13 @@ class SessionService : Service() {
             if (problem != null) {
                 Log.w(TAG, "x86-64 steam library: $problem")
             } else try {
-                val room = if (fastPath) {
-                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
-                } else Int.MAX_VALUE
-                val extra = SecondaryLibrary.binds(filesDir, x64, listOf(GameStorage.X64_CARD_GUEST)).drop(1)
+                val room = bindRoom()
+                val extra = SecondaryLibrary.binds(filesDir, x64, listOf(GameStorage.X64_CARD_GUEST), problem = stagingProblem(x64)).drop(1)
                 if (extra.size > room) {
                     Log.w(TAG, "x86-64 steam library: $x64 needs ${extra.size} binds, $room left for the fast path; not a library this session")
                 } else {
                     binds.addAll(extra)
+                    staged.add(x64 to listOf(GameStorage.X64_CARD_GUEST))
                     x64Libraries.put(org.json.JSONObject().put("path", GameStorage.X64_CARD_GUEST).put("label", library.label.replace('"', ' ').replace('\\', ' ')))
                     Log.i(TAG, "x86-64 steam library: $x64 -> ${GameStorage.X64_CARD_GUEST} (\"${library.label}\")")
                 }
@@ -1974,15 +1978,14 @@ class SessionService : Service() {
                 continue
             }
             try {
-                val room = if (fastPath) {
-                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
-                } else Int.MAX_VALUE
-                val extra = SecondaryLibrary.binds(filesDir, entry.x64Host, listOf(entry.x64Guest)).drop(1)
+                val room = bindRoom()
+                val extra = SecondaryLibrary.binds(filesDir, entry.x64Host, listOf(entry.x64Guest), problem = stagingProblem(entry.x64Host)).drop(1)
                 if (extra.size > room) {
                     Log.w(TAG, "x86-64 steam library: ${entry.x64Host} needs ${extra.size} binds, $room left for the fast path; not a library this session")
                     continue
                 }
                 binds.addAll(extra)
+                staged.add(entry.x64Host to listOf(entry.x64Guest))
                 x64Libraries.put(org.json.JSONObject().put("path", entry.x64Guest).put("label", entry.label))
             } catch (e: Exception) {
                 Log.w(TAG, "x86-64 steam library: ${entry.x64Host} private directories could not be prepared", e)
@@ -2010,9 +2013,7 @@ class SessionService : Service() {
             try {
                 val listing = File(filesDir, "session/desktop-volumes.json").apply { parentFile?.mkdirs() }
                 val volumes = org.json.JSONArray()
-                var room = if (fastPath) {
-                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
-                } else Int.MAX_VALUE
+                var room = bindRoom()
                 for (root in com.droiddeck.launcher.files.StorageRoots.list(this)) {
                     if (!root.removable || !root.readable) continue
                     val path = root.dir.absolutePath
@@ -2028,8 +2029,17 @@ class SessionService : Service() {
                 Log.w(TAG, "desktop volumes: the list could not be written", e)
             }
         }
+        for ((host, guests) in staged) {
+            try {
+                binds.addAll(SecondaryLibrary.runtimeBinds(filesDir, host, guests, bindRoom() - reservedBinds, binds.toSet(), stagingProblem(host)))
+            } catch (e: Exception) {
+                Log.w(TAG, "steam library: $host runtime directories could not be prepared", e)
+            }
+        }
         return binds
     }
+
+    private fun stagingProblem(library: File): (String) -> Unit = { Log.w(TAG, "steam library: $library: $it") }
 
     // The workers' session number of the session running now (GuestWorkers.serve)
     @Volatile private var guestWorkerSession = 0
