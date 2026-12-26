@@ -346,6 +346,25 @@ class JoyConPadTest {
         assertTrue(pad(0).isDown(PadState.A))
     }
 
+    @Test fun bothSticksHeldWhileJoyConsSettleArrive() {
+        bridge.controllerAdded()
+        assertTrue(bridge.onMotionEvent(motion(left, MotionEvent.AXIS_X to 0.75f)))
+        assertTrue(bridge.onMotionEvent(motion(right, MotionEvent.AXIS_RX to 0.5f)))
+        settle()
+        assertEquals(0.75f, pad(0).leftX)
+        assertEquals(0.5f, pad(0).rightX)
+    }
+
+    @Test fun aPressOnOneSettlingJoyConBringsBothHeldSticks() {
+        bridge.controllerAdded()
+        assertTrue(bridge.onMotionEvent(motion(left, MotionEvent.AXIS_X to 0.75f)))
+        assertTrue(bridge.onMotionEvent(motion(right, MotionEvent.AXIS_RX to 0.5f)))
+        assertTrue(press(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        assertEquals(0.75f, pad(0).leftX)
+        assertEquals(0.5f, pad(0).rightX)
+        assertTrue(pad(0).isDown(PadState.A))
+    }
+
     @Test fun aLoneJoyConKeepsItsHeldButtonWhenAPartnerSettles() {
         tap(left, KeyEvent.KEYCODE_BUTTON_L1, BTN_TL)
         bridge.controllerAdded()
@@ -367,6 +386,33 @@ class JoyConPadTest {
         settle()
         assertEquals(left.id, PadBridge.joyConForSlot(0, JoyCon.LEFT))
         assertFalse(bridge.resumeDiscovery())
+    }
+
+    @Test fun aStickHeldBeforeAPauseDoesNotReturnAfterIt() {
+        bridge.controllerAdded()
+        assertTrue(bridge.onMotionEvent(motion(left, MotionEvent.AXIS_X to 0.75f)))
+        bridge.pauseDiscovery()
+        assertTrue(bridge.resumeDiscovery())
+        settle()
+        assertEquals(left.id, PadBridge.joyConForSlot(0, JoyCon.LEFT))
+        assertEquals(0f, pad(0).leftX)
+    }
+
+    @Test fun aHeldStickOfASettlingControllerLeavesReinjectedInputWithTheActiveOne() {
+        val playing = controller(0x045e, 0x0b13)
+        tap(playing, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH)
+        assertTrue(bridge.onMotionEvent(reinjected(MotionEvent.AXIS_X to 0.5f)))
+        val slot = (0 until 4).first { PadBridge.controllerForSlot(it) == playing.id }
+        val added = controller(0x045e, 0x0b13)
+        bridge.controllerAdded()
+        assertTrue(bridge.onMotionEvent(motion(added, MotionEvent.AXIS_X to 0.75f)))
+        settle()
+        val addedSlot = (0 until 4).first { PadBridge.controllerForSlot(it) == added.id }
+        assertEquals(0.75f, pad(addedSlot).leftX)
+        assertEquals(0.5f, pad(slot).leftX)
+        assertTrue(bridge.onMotionEvent(reinjected(MotionEvent.AXIS_X to 0.25f)))
+        assertEquals(0.25f, pad(slot).leftX)
+        assertEquals(0.75f, pad(addedSlot).leftX)
     }
 
     @Test fun aSettlingJoyConPairSharesTheLastPlayerSlot() {
