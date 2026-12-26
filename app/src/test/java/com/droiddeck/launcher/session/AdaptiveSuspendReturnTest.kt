@@ -13,6 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -35,6 +36,24 @@ class AdaptiveSuspendReturnTest {
         } finally {
             pool.shutdownNow()
             SessionState.autoThawSlot = null
+        }
+    }
+
+    @Test fun notificationRelaunchesAnIdleOrFailedSessionScreen() {
+        try {
+            for (phase in listOf(SessionPhase.IDLE, SessionPhase.FAILED)) {
+                SessionState.phase = phase
+                val controller = Robolectric.buildActivity(SessionActivity::class.java)
+                val activity = controller.get()
+                controller.newIntent(HibernationNotification.restoreIntent(activity, "saved"))
+                assertTrue(phase.name, activity.isFinishing)
+                val launch = shadowOf(activity).nextStartedActivity
+                assertEquals(SessionActivity::class.java.name, launch.component?.className)
+                assertTrue(launch.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false))
+                assertEquals("saved", launch.getStringExtra(SessionService.EXTRA_SNAPSHOT_SLOT))
+            }
+        } finally {
+            SessionState.phase = SessionPhase.IDLE
         }
     }
 

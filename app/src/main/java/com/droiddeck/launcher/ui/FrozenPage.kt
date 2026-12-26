@@ -124,7 +124,6 @@ private fun FrozenRow(
     val shatter = remember { Animatable(0f) }
     val fold = remember { Animatable(1f) }
     val done by rememberUpdatedState(onShattered)
-    // Manual saves require a second tap to discard.
     var armed by remember { mutableStateOf(false) }
     LaunchedEffect(armed) {
         if (!armed) return@LaunchedEffect
@@ -208,7 +207,7 @@ private fun FrozenRow(
                     if (armed) stringResource(R.string.frozen_discard) + " " + android.text.format.Formatter.formatShortFileSize(context, entry.bytes)
                     else stringResource(R.string.frozen_discard),
                     enabled = discardEnabled && !hidden, compact = true, modifier = Modifier.testTag("discard-${entry.id}"),
-                    onClick = { if (entry.auto || armed) { armed = false; onDiscard() } else armed = true },
+                    onClick = { if (armed) { armed = false; onDiscard() } else armed = true },
                 )
             }
             if (stacked) {

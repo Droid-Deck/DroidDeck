@@ -93,6 +93,15 @@ import com.droiddeck.launcher.session.SteamLibraries
 import com.droiddeck.launcher.input.SecondScreenDisplay
 import com.droiddeck.launcher.input.SecondScreenDisplays
 
+@Composable
+internal fun LauncherAutoThaw(inFront: Boolean, thaw: (String) -> Unit) {
+    if (!inFront) return
+    val slot = SessionState.launcherThawSlot ?: return
+    androidx.compose.runtime.LaunchedEffect(slot) {
+        SessionState.consumeLauncherThawSlot()?.let(thaw)
+    }
+}
+
 class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPetHost {
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(newBase)
@@ -1602,11 +1611,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         updates.start()
         setContent {
             val prootPack by com.droiddeck.launcher.core.AddonPack.PROOT.state.collectAsState()
-            androidx.compose.runtime.LaunchedEffect(SessionState.autoThawSlot) {
-                if (inFront && !SessionState.running && SessionState.endListener == null) {
-                    SessionState.consumeAutoThawSlot()?.let { thawSession(it) }
-                }
-            }
+            LauncherAutoThaw(inFront) { thawSession(it) }
             androidx.compose.runtime.LaunchedEffect(prootPack) {
                 if (prootPack == com.droiddeck.launcher.core.AddonPack.State.Ready && installed == null) refresh()
             }
@@ -2672,7 +2677,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         return super.dispatchGenericMotionEvent(event)
     }
 
-    @Volatile private var inFront = false
+    private var inFront by mutableStateOf(false)
     private var autoSteamPending = false
 
     /** Runs on the worker thread that finishes setup, so the foreground state is read as setup completes, not when the UI thread gets to it. */
@@ -2707,7 +2712,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     override fun onResume() {
         super.onResume()
         inFront = true
-        if (!SessionState.running) SessionState.consumeAutoThawSlot()?.let { thawSession(it) }
+        SessionState.consumeLauncherThawSlot()?.let { thawSession(it) }
         com.droiddeck.launcher.session.Onboarding.resumed()
         if (!com.droiddeck.launcher.session.SessionState.running) com.droiddeck.launcher.ui.runPendingBionicMoves(this)
         if (!com.droiddeck.launcher.session.SessionState.running) com.droiddeck.launcher.core.RedmagicPerformance.recoverAsync(this)
@@ -3424,8 +3429,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 onTouch = { t -> SessionPrefs.setTouchMode(this, t); touchMode = t },
                 onPen = { key, value -> SessionPrefs.setPenSetting(this, key, value); pen = SessionPrefs.pen(this) },
                 onPenPalm = { on -> SessionPrefs.setPenPalm(this, on); pen = SessionPrefs.pen(this) },
-                onAdaptiveDelay = { SessionPrefs.setAdaptiveSuspendDelaySeconds(this, it) },
-                onAdaptiveLowMemory = { SessionPrefs.setAdaptiveSuspendOnLowMemory(this, it) },
+                onAdaptiveDelay = { seconds ->
+                    SessionPrefs.setAdaptiveSuspendDelaySeconds(this, seconds)
+                    adaptiveDelay = seconds
+                },
+                onAdaptiveLowMemory = { enabled ->
+                    SessionPrefs.setAdaptiveSuspendOnLowMemory(this, enabled)
+                    adaptiveLowMemory = enabled
+                },
                 onSuspendPolicy = { policy ->
                     SessionPrefs.setSuspendPolicy(this, mode, policy)
                     suspendPolicy = policy

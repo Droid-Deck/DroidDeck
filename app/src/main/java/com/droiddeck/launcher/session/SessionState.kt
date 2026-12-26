@@ -90,6 +90,11 @@ object SessionState {
 
     @Volatile
     var running = false
+        set(value) {
+            field = value
+            runningState = value
+        }
+
     /** Zoom level retained across activity recreation for the active session. */
     @Volatile
     var gameZoom = 1.0f
@@ -113,7 +118,14 @@ object SessionState {
     @get:Synchronized @set:Synchronized
     var autoThawSlot by mutableStateOf<String?>(null)
 
+    private var runningState by mutableStateOf(false)
+    private var endListenerAttached by mutableStateOf(false)
+    internal val launcherThawSlot get() = autoThawSlot?.takeUnless { runningState || endListenerAttached }
+
     @Synchronized fun consumeAutoThawSlot(): String? = autoThawSlot.also { autoThawSlot = null }
+
+    @Synchronized internal fun consumeLauncherThawSlot(): String? =
+        if (running || endListener != null) null else consumeAutoThawSlot()
 
     /** How far the save has got, 0..1, and whether it finished (until the session it ended is gone). */
     var snapshotProgress by mutableStateOf(0f)
@@ -252,6 +264,10 @@ object SessionState {
 
     @Volatile
     var endListener: ((Int) -> Unit)? = null
+        set(value) {
+            field = value
+            endListenerAttached = value != null
+        }
 
     var closeEndedScreen: (() -> Unit)? = null
 

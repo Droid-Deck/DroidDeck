@@ -3,10 +3,13 @@ package com.droiddeck.launcher.session
 import android.content.ComponentCallbacks2
 import android.os.Looper
 import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -47,7 +50,10 @@ class SessionSleepRequestTest {
     }
 
     @After fun tearDown() {
+        ReflectionHelpers.getField<ExecutorService>(service, "downloadMonitorExecutor").shutdown()
         SessionPaths.take()
+        SessionState.firstFrameSeen = false
+        SessionState.suspending = false
         SessionState.snapshotsOn = false
         SessionState.resumeFailed = false
         SessionState.snapshotFailure = null
@@ -77,17 +83,25 @@ class SessionSleepRequestTest {
         }
     }
 
-    private fun armHibernation() {
+    private fun armHibernation(delaySeconds: Int = 60) {
         SessionPaths.beginOrCurrent(service)
         check(SessionPaths.file(SessionSnapshots.NO_RELAY)!!.createNewFile())
-        SessionPrefs.setAdaptiveSuspendDelaySeconds(service, 60)
+        SessionPrefs.setSuspendPolicy(service, SessionService.MODE_STEAM, SessionPrefs.SUSPEND_MANUAL)
+        SessionState.firstFrameSeen = true
         SessionState.mode = SessionService.MODE_STEAM
         SessionState.suspended = true
         SessionState.snapshotsOn = true
         ReflectionHelpers.setField(service, "activityVisible", false)
         ReflectionHelpers.setField(service, "nativeSleepReady", true)
-        ReflectionHelpers.setField(service, "suspendPolicy", SessionPrefs.SUSPEND_MANUAL)
-        ReflectionHelpers.callInstanceMethod<Void>(service, "updateSuspendPolicy")
+        changeDelay(delaySeconds)
+        assertNotNull(ReflectionHelpers.getField<Runnable?>(service, "adaptiveTimer"))
+    }
+
+    private fun changeDelay(seconds: Int) {
+        SessionPrefs.setAdaptiveSuspendDelaySeconds(service, seconds)
+        val intent = shadowOf(service.application).nextStartedService
+        assertEquals("com.droiddeck.launcher.SUSPEND_POLICY_CHANGED", intent.action)
+        service.onStartCommand(intent, 0, 1)
     }
 
     private fun completeRefusal() {
@@ -99,6 +113,28 @@ class SessionSleepRequestTest {
         service.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         shadowOf(Looper.getMainLooper()).idleFor(90, TimeUnit.SECONDS)
         assertTrue(work.isEmpty())
+    }
+
+    @Test fun switchingOffCancelsAnArmedTimerImmediately() {
+        armHibernation()
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idleFor(30, TimeUnit.SECONDS)
+        changeDelay(0)
+        assertNull(ReflectionHelpers.getField<Runnable?>(service, "adaptiveTimer"))
+        clock.idleFor(90, TimeUnit.SECONDS)
+        assertTrue(work.isEmpty())
+        assertFalse(SessionState.savingSnapshot)
+    }
+
+    @Test fun changingTheDelayStartsANewCountdown() {
+        armHibernation(600)
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idleFor(30, TimeUnit.SECONDS)
+        changeDelay(60)
+        clock.idleFor(59, TimeUnit.SECONDS)
+        assertTrue(work.isEmpty())
+        clock.idleFor(1, TimeUnit.SECONDS)
+        completeRefusal()
     }
 
     @Test fun screenOffCancelsAndPollingDoesNotPostponeTheNewDeadline() {
