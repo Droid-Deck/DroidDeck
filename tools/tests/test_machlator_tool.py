@@ -322,12 +322,14 @@ class MachlatorToolTest(unittest.TestCase):
             play()
             self.assertFalse(log.exists())
 
+    STOP_THE_LAUNCHER = 'launcher=$(/bin/sed "s/.*) //" "/proc/$game/stat" | cut -d" " -f2)\n' \
+                        'if grep -q machlator-tool "/proc/$launcher/cmdline"; then kill -TERM "$launcher"; sleep 0.3; fi\n'
     STOPPED_WHILE = {
         "the log is made": ("rm", '#!/bin/sh\nkill -TERM $PPID\nexec /bin/rm "$@"\n'),
-        "the log is put in place": ("mv", '#!/bin/sh\n/bin/mv "$@" || exit\n[ "$3" != "%s" ] || kill -TERM $PPID\n'),
+        "the game is prepared": ("sed", '#!/bin/sh\ngame=${2#/proc/}\ngame=${game%/stat}\n' + STOP_THE_LAUNCHER + 'exec /bin/sed "$@"\n'),
     }
 
-    def stopped_before_the_game(self, logs, app, **extra):
+    def stopped_before_the_game(self, logs, app, listed=False, kept=None, **extra):
         tools = self.tmp / "tools"
         tools.mkdir(exist_ok=True)
         self.make_runtime('#!/bin/sh\ntouch "$HOME/played"\n')
@@ -346,15 +348,24 @@ class MachlatorToolTest(unittest.TestCase):
                     if before:
                         log.write_text(before)
                     shim = tools / tool
-                    shim.write_text(body.replace("%s", str(log)))
+                    shim.write_text(body)
                     shim.chmod(0o755)
                     result = subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30)
                     shim.unlink()
                     self.assertEqual(143, result.returncode)
                     self.assertFalse((self.tmp / "played").exists())
-                    self.assertFalse((self.tmp / "apps").exists())
-                    self.assertEqual(before, log.read_text() if log.exists() else None)
+                    self.assertEqual(listed, (self.tmp / "apps").exists())
+                    self.assertEqual(kept or before, log.read_text() if log.exists() else None)
                     self.assertEqual([], [entry.name for entry in logs.iterdir() if "last-run" in entry.name and entry != log])
+
+    def test_a_stop_while_the_log_is_put_in_place_ends_a_started_launch(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        body = '#!/bin/sh\n/bin/mv "$@" || exit\ngame=$PPID\n' + self.STOP_THE_LAUNCHER
+        with unittest.mock.patch.object(type(self), "STOPPED_WHILE", {"the log is put in place": ("mv", body)}):
+            self.stopped_before_the_game(self.tmp / "compatdata/1562430/machlator/logs", "1562430", listed=True,
+                                         kept="\nmachlator: the game ended with exit code 143 (signal 15 if it was killed) after a stop request\n",
+                                         DD_MACHLATOR_CLOUD="/nonexistent")
 
     def test_a_stop_before_the_game_starts_keeps_it_from_starting(self):
         if shutil.which("bash") is None or os.name == "nt":
