@@ -511,16 +511,17 @@ def offer_fds(s):
     threading.Thread(target=hand_over, args=(listener, fds), daemon=True).start()
 
 
-def keep_session_user(env):
-    user = os.environ.get("DDNATV_USER")
-    if user:
-        env["DDNATV_USER"] = user
-    else:
-        env.pop("DDNATV_USER", None)
+def keep_session_environment(env):
+    for key in ("DDNATV_USER", "DD_STEAM_DECK_SESSION"):
+        value = os.environ.get(key)
+        if value:
+            env[key] = value
+        else:
+            env.pop(key, None)
 
 
 def run_by_app(s):
-    keep_session_user(s.env)
+    keep_session_environment(s.env)
     offer_fds(s)
     ops = []
     for op in s.ops:

@@ -86,11 +86,14 @@ def fetch(name):
 
 
 class BwrapForwardsFdsTest(unittest.TestCase):
-    def run_shim(self, launch, extra, pass_fds, user=None):
+    def run_shim(self, launch, extra, pass_fds, user=None, deck_session=None):
         app = FakeApp(self, launch)
         env = {k: v for k, v in os.environ.items() if not k.startswith("DDNATV_")}
         if user:
             env["DDNATV_USER"] = user
+        env.pop("DD_STEAM_DECK_SESSION", None)
+        if deck_session:
+            env["DD_STEAM_DECK_SESSION"] = deck_session
         env["DROIDDECK_BWRAP_SOCKET"] = app.name
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
@@ -162,6 +165,14 @@ class BwrapForwardsFdsTest(unittest.TestCase):
             with self.subTest(extra=extra):
                 request, _ = self.run_shim(lambda request: (b"", 0), extra, ())
                 self.assertNotIn("DDNATV_USER", request["env"])
+
+    def test_deck_mounts_follow_the_caller_even_when_the_sandbox_replaces_its_environment(self):
+        key = "DD_STEAM_DECK_SESSION"
+        for caller in (None, "current"):
+            for extra in (["--clearenv"], ["--setenv", key, "other"], ["--unsetenv", key]):
+                with self.subTest(caller=caller, extra=extra):
+                    request, _ = self.run_shim(lambda request: (b"", 0), extra, (), deck_session=caller)
+                    self.assertEqual(caller, request["env"].get(key))
 
 
 class NativeHookAdoptsFdsTest(unittest.TestCase):

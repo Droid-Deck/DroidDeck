@@ -53,6 +53,7 @@ import com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.NativeGuest
 import com.droiddeck.launcher.runtime.ProotFastPath
+import com.droiddeck.launcher.runtime.SessionMounts
 import com.droiddeck.launcher.runtime.UserApps
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
@@ -1016,13 +1017,20 @@ class SessionService : Service() {
         activeNpu?.let { binds.add(it.layerBind) }
         val desktopBinds = binds.toList()
         SteamDeckIdentity.addToSession(this, sessionRoot, runtimeDir, sharedStorage, binds, fastPath)
+        val sessionBindSpecs = LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds)
+        val mounts = SessionMounts(sessionBindSpecs, binds.drop(desktopBinds.size))
+        mounts.steamEnvironment?.let { entry ->
+            guest.add(fastPathAt, entry)
+            shellGuest.add(fastPathAt, entry)
+        }
         synchronized(stopLock) {
-            if (gen == sessionGen && SessionState.running) com.droiddeck.launcher.runtime.NativeGuest.sessionMode = nativeUserland
+            if (stillStarting()) {
+                com.droiddeck.launcher.runtime.NativeGuest.sessionMode = nativeUserland
+                SessionMounts.current = mounts
+            }
         }
         val fastPathKey = if (fastPath) {
-            val prootBinds = LinuxRuntime.binds(
-                this, sessionRoot, runtimeDir, sharedStorage, binds,
-            )
+            val prootBinds = sessionBindSpecs
             val root = LinuxRuntime.rootDir(this)
             ProotFastPath.key(root, prootBinds)?.also { key ->
                 val env = ProotFastPath.guestEnv(root, prootBinds, key)
@@ -1035,14 +1043,12 @@ class SessionService : Service() {
             }
         } else null
 
-        val sessionBindSpecs = LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds)
         val command = if (nativeUserland) {
-            LinuxRuntime.rememberSessionBinds(sessionBindSpecs)
             com.droiddeck.launcher.runtime.NativeGuest.command(root, guest.first(), guest.drop(1))
         } else {
             val reason = if (NativeGuest.loader(root) == null) "missing glibc loader" else "missing native hook"
             Log.i(TAG, "guest runtime: using PRoot ($reason)")
-            LinuxRuntime.command(this, sessionRoot, runtimeDir, sharedStorage, binds, guest)
+            LinuxRuntime.commandWithBinds(this, root, sessionBindSpecs, guest)
         }
 
         val prootEnv = HostEnvironment()
@@ -1070,7 +1076,7 @@ class SessionService : Service() {
         val terminalCommand = if (nativeUserland) {
             com.droiddeck.launcher.runtime.NativeGuest.command(root, shellGuest.first(), shellGuest.drop(1))
         } else {
-            LinuxRuntime.command(this, sessionRoot, runtimeDir, sharedStorage, binds, shellGuest)
+            LinuxRuntime.commandWithBinds(this, root, sessionBindSpecs, shellGuest)
         }
         val terminalHostEnvironment = LinkedHashMap(System.getenv())
         hostEnv.asArray().forEach { entry ->
@@ -1319,6 +1325,7 @@ class SessionService : Service() {
         val (ended, endedArch) = synchronized(stopLock) {
             if (gen != sessionGen || SessionState.running) null
             else {
+                SessionMounts.current = null
                 components.clear()
                 GpuClockPin.stop(this)
                 GameThreadHints.stop()
@@ -3094,6 +3101,7 @@ class SessionService : Service() {
             npuBridge = null
             // also when startup stopped before the guest ran
             com.droiddeck.launcher.runtime.NativeGuest.sessionMode = null
+            SessionMounts.current = null
             com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = null
             if (!SessionState.running) return
             if (relaunch) SessionState.confirmRelaunchStop()

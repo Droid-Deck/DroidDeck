@@ -59,6 +59,22 @@ class SessionGuestCommandTest(unittest.TestCase):
                       "LinuxRuntime.binds(context, sessionRoot, runtimeDir, sharedStorage, extraBinds).size", assembly)
         self.assertRegex(assembly, r"val identity = binds\([^{}]*, enabled, room,?\s*\)")
 
+    def test_deck_helper_scope_is_published_and_retired_with_its_session(self):
+        source = SERVICE.read_text()
+        start = source.index("val desktopGuest = ArrayList(guest)")
+        end = source.index("BottomDesktop.prepare(", start)
+        launch = " ".join(source[start:end].split())
+        self.assertIn("SessionMounts(sessionBindSpecs, binds.drop(desktopBinds.size))", launch)
+        self.assertIn("mounts.steamEnvironment?.let { entry -> guest.add(fastPathAt, entry) "
+                      "shellGuest.add(fastPathAt, entry) }", launch)
+        self.assertNotIn("desktopGuest.add", launch)
+        self.assertIn("SessionMounts.current = mounts", launch)
+        for name in ("abandonStart", "stopSession"):
+            body = source.split("private fun " + name + "(", 1)[1].split("\n    private fun ", 1)[0]
+            self.assertIn("SessionMounts.current = null", body)
+        root = SERVICE.parents[1] / "runtime/RootSpawner.kt"
+        self.assertIn("SessionMounts.forRequest(context, request)", root.read_text())
+
     def test_env_is_the_executable_for_every_package(self):
         for package in PACKAGES:
             with self.subTest(package=package):

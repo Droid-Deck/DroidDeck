@@ -121,7 +121,7 @@ object BwrapSpawner {
 
     internal fun plan(context: Context, request: JSONObject, dir: File): Plan {
         val rootfs = LinuxRuntime.rootDir(context).path
-        val session = withKernelPaths(LinuxRuntime.lastBinds(context).map { Bind.parse(it) }) { File(it).canonicalPath }
+        val session = withKernelPaths(SessionMounts.forRequest(context, request).map { Bind.parse(it) }) { File(it).canonicalPath }
         val root = File(dir, "root").apply { mkdirs() }
         val binds = ArrayList<Bind>()
         var scratch = 0
