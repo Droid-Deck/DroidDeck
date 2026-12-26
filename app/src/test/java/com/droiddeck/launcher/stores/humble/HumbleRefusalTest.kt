@@ -97,17 +97,27 @@ class HumbleRefusalTest {
         assertFalse(assertThrows(IllegalStateException::class.java) { accept(HumbleApi.Answer(403, ""), false) } is HumbleApi.BrowserCheck)
     }
 
-    @Test fun aChangedAccountStopsTheSecondTry() {
-        for (changedAfter in 0..1) {
+    @Test fun aChangedAccountStopsTheRequest() {
+        for ((changedAfter, sent) in listOf(0 to 0, 1 to 1, 2 to 1, 3 to 2)) {
             var calls = 0
             var checks = 0
             val refused = assertThrows(IllegalStateException::class.java) {
-                HumbleApi.retried("library", { "id" }, {}, { checks++ < changedAfter }, { calls++; HumbleApi.Answer(403, "") }) { null }
+                HumbleApi.retried("library", { "id" }, {}, { checks++ < changedAfter }, { calls++; HumbleApi.Answer(if (calls == 1) 403 else 200, "") }) { if (it.ok) JSONObject() else null }
             }
             assertTrue(refused.message.orEmpty().endsWith("the account changed"))
-            assertEquals(1, calls)
+            assertEquals(sent, calls)
             assertEquals(changedAfter + 1, checks)
         }
+    }
+
+    @Test fun anAnswerFetchedForAnotherAccountIsNotUsed() {
+        var current = true
+        var read = false
+        val refused = assertThrows(IllegalStateException::class.java) {
+            HumbleApi.retried("links", { "id" }, {}, { current }, { current = false; HumbleApi.Answer(200, "{}") }) { read = true; JSONObject() }
+        }
+        assertTrue(refused.message.orEmpty().endsWith("the account changed"))
+        assertFalse(read)
     }
 
     @Test fun aChallengedSessionCheckSaysNothingAboutTheSignIn() {

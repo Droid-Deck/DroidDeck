@@ -121,21 +121,23 @@ internal object HumbleApi {
         retried(name, { actionId(context, name, page) }, { forget(context, name) }, { session == null || session == HumbleAuth.generation }, call, read)
 
     internal fun retried(name: String, id: () -> String, forget: () -> Unit, current: () -> Boolean, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject {
-        val first = call(id())
-        if (first.ok || first.challenged) read(first)?.let { return it }
-        if (first.challenged) throw actionFailed(name, first)
         fun requireCurrent() {
             if (!current()) throw IllegalStateException("Humble action $name stopped: the account changed")
         }
-        requireCurrent()
+        fun send(id: String): Answer {
+            requireCurrent()
+            return call(id).also { requireCurrent() }
+        }
+        val first = send(id())
+        if (first.ok || first.challenged) read(first)?.let { return it }
+        if (first.challenged) throw actionFailed(name, first)
         forget()
         val fresh = try { id() } catch (e: IllegalStateException) {
             if (first.ok || first.code == 0) throw e
             read(first)
             throw actionFailed(name, first, e)
         }
-        requireCurrent()
-        val answer = call(fresh)
+        val answer = send(fresh)
         return read(answer) ?: throw actionFailed(name, answer)
     }
 
@@ -201,8 +203,7 @@ internal object HumbleApi {
     }
 
     /** Signed links for an entry's files: product, then variant key, then the file's web path. */
-    fun signedUrls(context: Context, itemId: String): JSONObject {
-        val session = HumbleAuth.generation
+    fun signedUrls(context: Context, itemId: String, session: Int): JSONObject {
         val url = "$LIBRARY/content/$itemId"
         val payload = withAction(context, SIGNED_ACTION, session, { text(context, url) }, { id ->
             request(context, url, "POST", JSONArray().put(JSONArray().put(itemId)).toString().toByteArray(), "text/plain;charset=UTF-8",
@@ -216,8 +217,8 @@ internal object HumbleApi {
             ?: throw IllegalStateException("Humble did not return download links (${payload.optString("code").ifBlank { "no code" }})")
     }
 
-    fun signedUrl(context: Context, itemId: String, variantKey: String, web: String): String? {
-        val all = signedUrls(context, itemId)
+    fun signedUrl(context: Context, itemId: String, variantKey: String, web: String, session: Int): String? {
+        val all = signedUrls(context, itemId, session)
         for (product in all.keys()) {
             val link = all.optJSONObject(product)?.optJSONObject(variantKey)?.optString(web).orEmpty()
             if (link.startsWith("https://")) return link
