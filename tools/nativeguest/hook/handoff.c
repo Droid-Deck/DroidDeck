@@ -2582,13 +2582,11 @@ int waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
 // Whether pgid is zygote's process group, which every process of the app is in until it starts a
 // session of its own: signalling it would reach the app itself.
 static int ddh_app_group(pid_t pgid) {
-    char path[32], name[16] = "";
-    snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pgid);
-    int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return 0;
-    long n = syscall(SYS_read, fd, name, sizeof(name) - 1);
-    syscall(SYS_close, fd);
-    return n > 0 && strncmp(name, "zygote", 6) == 0;
+    // Android hides other users' processes in /proc, zygote's among them.
+    int saved = errno;
+    int foreign = pgid > 0 && syscall(SYS_kill, pgid, 0) < 0 && errno == EPERM;
+    errno = saved;
+    return foreign;
 }
 
 // A handed-off program runs in a session of its own (the worker's setsid()), out of the process

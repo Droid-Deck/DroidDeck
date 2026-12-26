@@ -2312,6 +2312,30 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("0", result.get("kill"), out.stdout)
         self.assertEqual(str(int(signal.SIGTERM)), result.get("signal"), out.stdout)
 
+    @unittest.skipIf(os.getuid() == 0, "root may signal every process")
+    def test_the_apps_group_is_known_although_its_leader_is_hidden(self):
+        cc = shutil.which("cc")
+        if cc is None:
+            self.skipTest("no host compiler")
+        hook = HOOK_BUILD.with_name("hook").joinpath("handoff.c").read_text()
+        function = re.search(r"^static int ddh_app_group\(.*?^}\n", hook, re.S | re.M).group(0)
+        source = Path(self.tmp.name) / "appgroup.c"
+        source.write_text("#define _GNU_SOURCE\n#include <errno.h>\n#include <signal.h>\n#include <stdio.h>\n"
+                          "#include <sys/syscall.h>\n#include <sys/wait.h>\n#include <unistd.h>\n" + function +
+                          "int main(void) {\n"
+                          "    pid_t gone = fork();\n"
+                          "    if (gone == 0) _exit(0);\n"
+                          "    waitpid(gone, 0, 0);\n"
+                          "    errno = 7;\n"
+                          '    printf("%d %d %d ", ddh_app_group(1), ddh_app_group(getpgrp()), ddh_app_group(gone));\n'
+                          '    printf("%d", errno);\n'
+                          "}\n")
+        program = source.with_suffix("")
+        subprocess.run([cc, "-o", str(program), str(source)], check=True)
+        # pid 1 stands for zygote: another user's process that leads a group
+        out = subprocess.run([str(program)], capture_output=True, text=True, start_new_session=True)
+        self.assertEqual("1 0 0 7", out.stdout)
+
     def test_wineserver_finds_a_program_gone_once_it_has_exited(self):
         source = Path(self.tmp.name) / "exited.c"
         source.write_text(EXITED_KILL)
