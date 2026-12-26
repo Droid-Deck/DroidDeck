@@ -296,7 +296,7 @@ private fun RailItem(
     )
     val scale by animateFloatAsState(if (pressed) 0.95f else 1f, Motion.sp(0.5f, Spring.StiffnessMedium), label = "railScale")
     val bringIntoView = remember { BringIntoViewRequester() }
-    LaunchedEffect(current) { if (current) bringIntoView.bringIntoView() }
+    LaunchedEffect(current) { if (current) bringIntoView.scrollIntoView() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier

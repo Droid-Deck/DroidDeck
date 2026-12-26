@@ -639,7 +639,7 @@
     <string name="perf_client_ui">Интерфейс на клиента</string>
     <string name="perf_steam_ui">Интерфейс на Steam</string>
     <string name="perf_steam_ui_lite">По-лек интерфейс на Steam</string>
-    <string name="perf_steam_ui_lite_hint">Изключва замъгляването и дългите декоративни анимации на Steam, които забавят Big Picture, когато Steam рисува без GPU (повечето устройства с Mali). Автоматично ги изключва в този случай. Прилага се при стартиране на Steam.</string>
+    <string name="perf_steam_ui_lite_hint">Изключва замъгляването и дългите декоративни анимации на Steam, за да намали натоварването на Big Picture. В автоматичен режим тази настройка се включва само след потвърждение на софтуерното композиране; остава изключена, когато интерфейсът се композира от GPU. Прилага се при стартиране на Steam.</string>
     <string name="perf_steam_download_pause">Пауза на изтеглянията, докато използвате контролите</string>
     <string name="perf_steam_download_pause_hint">Изтеглянията в Steam спират при натискане на бутон и продължават 30 секунди след последното натискане, за да реагира Big Picture бързо. Не и докато е отворена страницата „Изтегляния“. Автоматично прави това, когато Steam рисува без GPU. Прилага се при стартиране на Steam.</string>
     <string name="perf_glthread">Многонишков GL</string>

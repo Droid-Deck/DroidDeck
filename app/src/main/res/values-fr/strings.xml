@@ -641,7 +641,7 @@
     <string name="perf_client_ui">Interface du client</string>
     <string name="perf_steam_ui">Interface de Steam</string>
     <string name="perf_steam_ui_lite">Interface de Steam allégée</string>
-    <string name="perf_steam_ui_lite_hint">Désactive le flou et les longues animations décoratives de Steam, qui ralentissent Big Picture quand Steam dessine sans le GPU (la plupart des appareils Mali). Auto les désactive dans ce cas. S’applique au démarrage de Steam.</string>
+    <string name="perf_steam_ui_lite_hint">Désactive le flou et les longues animations décoratives de Steam afin de réduire la charge de Big Picture. En mode Auto, ce paramètre n’est activé qu’après confirmation de la composition logicielle ; il reste désactivé lorsque le GPU compose l’interface. S’applique au démarrage de Steam.</string>
     <string name="perf_steam_download_pause">Suspendre les téléchargements pendant l’utilisation des commandes</string>
     <string name="perf_steam_download_pause_hint">Les téléchargements Steam se mettent en pause quand vous appuyez sur un bouton et reprennent 30 secondes après votre dernier appui, pour que Big Picture reste fluide. Pas quand la page Téléchargements est ouverte. Auto le fait quand Steam dessine sans le GPU. S’applique au démarrage de Steam.</string>
     <string name="perf_glthread">Multithread GL</string>

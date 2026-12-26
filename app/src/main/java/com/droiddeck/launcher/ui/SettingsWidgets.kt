@@ -225,7 +225,7 @@ internal fun TabStrip(
                 val pick = { onSelect(i) }
                 val tabShape = RoundedCornerShape(9.dp)
                 val reveal = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-                if (on) LaunchedEffect(Unit) { reveal.bringIntoView() }
+                if (on) LaunchedEffect(Unit) { reveal.scrollIntoView() }
                 Text(
                     label, fontSize = if (compact) 12.sp else 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1,
                     color = if (on) pal.onSignal else if (hot) colors.onBackground else colors.onSurfaceVariant,
@@ -440,7 +440,7 @@ fun MenuItem(
     val hot = src.collectIsFocusedAsState().value || src.collectIsHoveredAsState().value
     val shift by animateFloatAsState(if (hot) 2f else 0f, Motion.sp(0.5f), label = "miShift")
     val reveal = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-    if (checked && LocalRevealChecked.current) LaunchedEffect(Unit) { reveal.bringIntoView() }
+    if (checked && LocalRevealChecked.current) LaunchedEffect(Unit) { reveal.scrollIntoView() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.fillMaxWidth()

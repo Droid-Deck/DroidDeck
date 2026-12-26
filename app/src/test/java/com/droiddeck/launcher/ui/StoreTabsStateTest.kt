@@ -31,13 +31,16 @@ class StoreTabsStateTest {
         assertEquals(moved, StoreTabsState.tabs.map { it.store.id })
     }
 
-    @Test fun hidingIsSavedButTheLastShownStoreStays() {
-        assertTrue(StoreTabsState.setShown(ctx, Store.GOG, false))
+    @Test fun everyStoreCanBeHiddenAndOneTurnedBackOn() {
+        StoreTabsState.setShown(ctx, Store.GOG, false)
         assertTrue(Store.GOG.id in SessionPrefs.storesTabHidden(ctx))
-        for (tab in StoreTabsState.tabs.filter { it.shown }.dropLast(1)) StoreTabsState.setShown(ctx, tab.store, false)
-        val last = StoreTabsState.tabs.single { it.shown }.store
-        assertFalse(StoreTabsState.setShown(ctx, last, false))
-        assertTrue(StoreTabsState.tabs.single { it.store == last }.shown)
+        for (tab in StoreTabsState.tabs) StoreTabsState.setShown(ctx, tab.store, false)
+        StoreTabsState.load(ctx)
+        assertTrue(StoreTabsState.tabs.none { it.shown })
+        assertEquals(Store.tabbed.map { it.id }.toSet(), SessionPrefs.storesTabHidden(ctx))
+        StoreTabsState.setShown(ctx, Store.EPIC, true)
+        StoreTabsState.load(ctx)
+        assertEquals(listOf(Store.EPIC), StoreTabsState.tabs.filter { it.shown }.map { it.store })
     }
 
     @Test fun theHiddenTabStartsOffAndItsSwitchSurvivesAReload() {
