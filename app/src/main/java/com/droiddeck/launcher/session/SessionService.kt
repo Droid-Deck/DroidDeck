@@ -1771,6 +1771,8 @@ class SessionService : Service() {
         } else Int.MAX_VALUE
         if (controllersOn) binds.add(fakeInputDir.path + ":/dev/input")
         if (controllersOn) binds.addAll(deckBinds)
+        if (SessionState.mode == MODE_STEAM && SessionState.steamUi != "desktop")
+            SteamDeckPad.identityBind(sessionRoot)?.let { binds.add(it) }
         if (controllersOn) inputSysfs?.let {
             it.attach(this)
             components.add(it)
