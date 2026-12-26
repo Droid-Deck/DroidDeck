@@ -2557,12 +2557,13 @@ static void output_send_mode(struct wl_resource *r, int mhz) {
 }
 
 #define PANEL_RATES_MAX 16
-extern void droiddeck_on_refresh_target(int refresh, int frame_rate);
+extern void droiddeck_on_refresh_target(int refresh, int frame_rate, int owner_id);
 static pthread_mutex_t g_panel_rates_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_panel_rates[PANEL_RATES_MAX], g_panel_rate_count;
 static atomic_int g_panel_rates_pending;
 static struct wl_list g_refresh_clients;
 static struct wl_resource *g_refresh_target_owner;
+static uint32_t g_next_refresh_owner_id;
 
 static void refresh_send_rates(struct wl_resource *r) {
     int rates[PANEL_RATES_MAX];
@@ -2583,7 +2584,7 @@ static void refresh_resource_destroy(struct wl_resource *r) {
     wl_list_remove(wl_resource_get_link(r));
     if (g_refresh_target_owner != r) return;
     g_refresh_target_owner = NULL;
-    droiddeck_on_refresh_target(0, 0);
+    droiddeck_on_refresh_target(0, 0, 0);
 }
 
 static void refresh_destroy_req(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
@@ -2591,7 +2592,7 @@ static void refresh_destroy_req(struct wl_client *c, struct wl_resource *r) { wl
 static void refresh_set_target(struct wl_client *c, struct wl_resource *r, uint32_t refresh, uint32_t frame_rate) {
     if (!refresh && !frame_rate && g_refresh_target_owner && g_refresh_target_owner != r) return;
     g_refresh_target_owner = refresh || frame_rate ? r : NULL;
-    droiddeck_on_refresh_target((int)refresh, (int)frame_rate);
+    droiddeck_on_refresh_target((int)refresh, (int)frame_rate, (int)(uintptr_t)wl_resource_get_user_data(r));
 }
 
 static const struct droiddeck_refresh_v1_interface refresh_impl = {
@@ -2602,7 +2603,9 @@ static const struct droiddeck_refresh_v1_interface refresh_impl = {
 static void bind_refresh(struct wl_client *c, void *data, uint32_t ver, uint32_t id) {
     struct wl_resource *r = wl_resource_create(c, &droiddeck_refresh_v1_interface, ver, id);
     if (!r) { wl_client_post_no_memory(c); return; }
-    wl_resource_set_implementation(r, &refresh_impl, NULL, refresh_resource_destroy);
+    uint32_t owner_id = ++g_next_refresh_owner_id;
+    if (owner_id == 0 || owner_id > 0x7fffffffu) owner_id = g_next_refresh_owner_id = 1;
+    wl_resource_set_implementation(r, &refresh_impl, (void *)(uintptr_t)owner_id, refresh_resource_destroy);
     wl_list_insert(&g_refresh_clients, wl_resource_get_link(r));
     refresh_send_rates(r);
 }
