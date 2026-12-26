@@ -96,7 +96,7 @@ import com.droiddeck.launcher.input.SecondScreenDisplays
 @Composable
 internal fun LauncherAutoThaw(inFront: Boolean, thaw: (String) -> Unit) {
     if (!inFront) return
-    val slot = SessionState.launcherThawSlot ?: return
+    val slot = SessionState.launcherThawSlot.collectAsState(initial = null).value ?: return
     androidx.compose.runtime.LaunchedEffect(slot) {
         SessionState.consumeLauncherThawSlot()?.let(thaw)
     }
@@ -1611,7 +1611,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         updates.start()
         setContent {
             val prootPack by com.droiddeck.launcher.core.AddonPack.PROOT.state.collectAsState()
-            LauncherAutoThaw(inFront) { thawSession(it) }
+            LauncherAutoThaw(inFrontState) { thawSession(it) }
             androidx.compose.runtime.LaunchedEffect(prootPack) {
                 if (prootPack == com.droiddeck.launcher.core.AddonPack.State.Ready && installed == null) refresh()
             }
@@ -2677,7 +2677,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         return super.dispatchGenericMotionEvent(event)
     }
 
-    private var inFront by mutableStateOf(false)
+    @Volatile private var inFront = false
+    private var inFrontState by mutableStateOf(false)
     private var autoSteamPending = false
 
     /** Runs on the worker thread that finishes setup, so the foreground state is read as setup completes, not when the UI thread gets to it. */
@@ -2702,6 +2703,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     override fun onPause() {
         inFront = false
+        inFrontState = false
         updates.onPause()
         stopRightStickScroll()
         compatLaunchVisible = false
@@ -2712,6 +2714,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     override fun onResume() {
         super.onResume()
         inFront = true
+        inFrontState = true
         SessionState.consumeLauncherThawSlot()?.let { thawSession(it) }
         com.droiddeck.launcher.session.Onboarding.resumed()
         if (!com.droiddeck.launcher.session.SessionState.running) com.droiddeck.launcher.ui.runPendingBionicMoves(this)

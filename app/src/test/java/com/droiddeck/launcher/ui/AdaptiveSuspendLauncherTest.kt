@@ -3,8 +3,11 @@ package com.droiddeck.launcher.ui
 import androidx.compose.runtime.mutableStateOf
 import com.droiddeck.launcher.LauncherAutoThaw
 import com.droiddeck.launcher.session.SessionState
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -56,6 +59,26 @@ class AdaptiveSuspendLauncherTest {
         compose.runOnIdle {
             assertEquals(listOf("first", "second"), launches)
             assertNull(SessionState.autoThawSlot)
+        }
+    }
+
+    @Test fun workerShutdownReleasesThePendingSlotToTheResumedLauncherOnce() {
+        val launches = mutableListOf<String>()
+        SessionState.running = true
+        SessionState.autoThawSlot = "saved"
+        compose.setContent { LauncherAutoThaw(true) { launches += it } }
+        compose.runOnIdle { assertTrue(launches.isEmpty()) }
+
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            worker.submit { SessionState.running = false }.get(5, TimeUnit.SECONDS)
+        } finally {
+            worker.shutdownNow()
+        }
+        compose.runOnIdle {
+            assertFalse(SessionState.running)
+            assertEquals(listOf("saved"), launches)
+            assertNull(SessionState.consumeAutoThawSlot())
         }
     }
 

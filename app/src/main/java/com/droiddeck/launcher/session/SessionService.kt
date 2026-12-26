@@ -3211,7 +3211,9 @@ class SessionService : Service() {
                 com.droiddeck.launcher.glasses.Glasses.setVrActive(false)
                 com.droiddeck.launcher.glasses.Glasses.set3dForVr(false)
                 com.droiddeck.launcher.gpu.AutoDriverTrial.sessionEnded()
-                hibernatedSlot?.let { slot ->
+                val slot = hibernatedSlot
+                hibernatedSlot = null
+                if (slot != null) {
                     // Activity visibility intents stop when running clears, before teardown finishes.
                     if (hasVisibleSurface || (SessionActivity.hasStartedScreen && activityDisplayOn())) {
                         SessionState.autoThawSlot = slot
