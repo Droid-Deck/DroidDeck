@@ -447,6 +447,58 @@ class ExperimentalProtonsTest {
     }
 
     @Test
+    fun aBuildWhoseStateIsNotForgottenYetIsNotReplaced() {
+        val tools = temp.newFolder("tools")
+        build(File(tools, ".droiddeck-experimental-gone/Experimental-A"), "old")
+        assertFalse(ExperimentalProtons.placeTree(build(File(tools, "staged"), "new"), tools, "Experimental-A") { true })
+        assertFalse(File(tools, "Experimental-A").exists())
+        ExperimentalProtons.restoreInterrupted(tools) { true }
+        assertTrue(ExperimentalProtons.placeTree(File(tools, "staged"), tools, "Experimental-A") { true })
+        assertEquals("new", File(tools, "Experimental-A/marker").readText())
+    }
+
+    @Test
+    fun aFailedCleanupHoldsUpOnlyItsOwnBuild() {
+        val tools = temp.newFolder("tools")
+        build(File(tools, ".droiddeck-experimental-gone/Experimental-A"), "old")
+        build(File(tools, ".droiddeck-experimental-gone/Experimental-B"), "old")
+        build(File(tools, ".droiddeck-experimental-old/Experimental-C"), "old")
+        build(File(tools, ".droiddeck-experimental-new/Experimental-C"), "new")
+        ExperimentalProtons.restoreInterrupted(tools) { if (it == "Experimental-B") true else error("unreadable") }
+        assertTrue(File(tools, ".droiddeck-experimental-gone/Experimental-A").isDirectory)
+        assertFalse(File(tools, ".droiddeck-experimental-gone/Experimental-B").exists())
+        assertEquals("old", File(tools, "Experimental-C/marker").readText())
+        assertTrue(ExperimentalProtons.placeTree(build(File(tools, "staged"), "new"), tools, "Experimental-D") { true })
+    }
+
+    @Test
+    fun aRemovedBuildLeavesNoOlderCopyThatCouldComeBack() {
+        val dir = retiredBuild("Experimental-twice")
+        val tools = dir.parentFile!!
+        build(File(tools, ".droiddeck-experimental-old/${dir.name}"), "older")
+        build(File(tools, ".droiddeck-experimental-new/${dir.name}"), "newer")
+        assertTrue(ExperimentalProtons.remove(activity, dir.name))
+        ExperimentalProtons.restoreInterrupted(tools) { true }
+        assertFalse(dir.exists())
+    }
+
+    @Test
+    fun aBuildWhoseOlderCopyCannotBeDeletedStaysInstalled() {
+        val dir = retiredBuild("Experimental-stuck")
+        val backups = File(dir.parentFile, ".droiddeck-experimental-old")
+        build(File(backups, dir.name), "older")
+        assertTrue(backups.setWritable(false))
+        try {
+            org.junit.Assume.assumeFalse(File(backups, "probe").runCatching { createNewFile() }.getOrDefault(false))
+            assertFalse(ExperimentalProtons.remove(activity, dir.name))
+            assertTrue(dir.isDirectory)
+        } finally {
+            backups.setWritable(true)
+            assertTrue(ExperimentalProtons.remove(activity, dir.name))
+        }
+    }
+
+    @Test
     fun removeWaitsForAStartingSessionAndThenKeepsTheBuild() {
         val tools = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d")
         val dir = File(tools, "Experimental-starting").apply {

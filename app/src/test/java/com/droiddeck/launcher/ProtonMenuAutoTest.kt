@@ -234,7 +234,7 @@ class ProtonMenuAutoTest {
         menu.experimentalRefresh = {
             started.countDown()
             gate.await(5, TimeUnit.SECONDS)
-            listOf(prerelease("found"))
+            listOf(prerelease(if (asked.size == 1) "found" else "again"))
         }
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val closed = ProtonMenu(controller.get(), Handler(Looper.getMainLooper())) { idle }
@@ -247,7 +247,7 @@ class ProtonMenuAutoTest {
         gate.countDown()
         waitUntil { menu.experimentalReleases.map { it.tag } == listOf("found") }
         menu.checkUpdates()
-        waitUntil { asked.size == 2 }
+        waitUntil { menu.experimentalReleases.map { it.tag } == listOf("again") }
         assertEquals(listOf("open false", "open false"), asked.toList())
     }
 

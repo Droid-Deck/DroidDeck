@@ -77,19 +77,23 @@ object ExperimentalProtons {
         val tools = toolsDir(context)
         val target = File(tools, dir)
         if (!File(target, MARKER).isFile) return false
+        if (SessionState.running || keep()) return false
         val doomed = File(File(tools, REMOVED).apply { mkdirs() }, dir)
-        if (!deleteTree(doomed)) return false
+        if (!deleteTree(File(File(tools, BACKUPS), dir)) || !deleteTree(File(File(tools, INCOMING), dir)) || !deleteTree(doomed)) return false
         val detached = synchronized(SessionState.startLock) { !SessionState.running && !keep() && target.renameTo(doomed) }
         if (!detached) return false
         finishRemovals(tools) { ComponentsManager.forgetProton(context, it) }
-        deleteTree(File(File(tools, BACKUPS), dir))
-        deleteTree(File(File(tools, INCOMING), dir))
         return true
     }
 
     private fun finishRemovals(tools: File, forget: (String) -> Boolean) {
-        File(tools, REMOVED).listFiles()?.forEach { if (forget(it.name)) deleteTree(it) }
+        File(tools, REMOVED).listFiles()?.forEach { if (forgotten(it.name, forget)) deleteTree(it) }
     }
+
+    private fun forgotten(name: String, forget: (String) -> Boolean): Boolean =
+        runCatching { forget(name) }.onFailure { Log.w(TAG, "forget $name", it) }.getOrDefault(false)
+
+    private fun beingRemoved(tools: File, name: String): Boolean = File(File(tools, REMOVED), name).exists()
 
     private fun finishInterruptedRemovals(context: Context) {
         if (!filesLock.tryLock()) return
@@ -319,6 +323,7 @@ object ExperimentalProtons {
     }
 
     internal fun placeTree(tree: File, tools: File, name: String, forget: (String) -> Boolean): Boolean {
+        if (beingRemoved(tools, name)) return false
         val incoming = File(File(tools, INCOMING).apply { mkdirs() }, name)
         if (!deleteTree(incoming) || !tree.renameTo(incoming)) return false
         return finishPlacing(tools, name, forget)
@@ -329,7 +334,7 @@ object ExperimentalProtons {
         val final = File(tools, name)
         val backup = File(File(tools, BACKUPS).apply { mkdirs() }, name)
         val moved = !final.exists() || (deleteTree(backup) && final.renameTo(backup))
-        val placed = moved && (!backup.exists() || forget(name)) && incoming.renameTo(final)
+        val placed = moved && (!backup.exists() || forgotten(name, forget)) && incoming.renameTo(final)
         if (!placed) {
             if (!final.exists()) backup.renameTo(final)
             deleteTree(incoming)
