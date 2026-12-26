@@ -434,6 +434,16 @@ class CloudSavesMigrationTest {
             val exitManifest = CloudSaves.uploadDirty(app, Store.EPIC, game, "exit")!!
             assertEquals("manifest-mode", exitManifest.reason)
             assertEquals(3, toasts.size)
+            EpicSaveSync.callEngine = { op, _ ->
+                when (op) {
+                    "cloud.list" -> JSONObject().put("mode", "raw").put("files", JSONArray())
+                    "cloud.writeLinks" -> JSONObject().put("error", "boom")
+                    else -> error("unexpected op $op")
+                }
+            }
+            val uploadFailed = CloudSaves.upload(app, Store.EPIC, game)
+            assertEquals("failed", uploadFailed.result)
+            assertEquals("ok", CloudSaves.status(app, Store.EPIC, game).reason)
 
             val freshGame = "gmf-${System.nanoTime()}"
             wiredEpicGame(freshGame)
@@ -772,6 +782,15 @@ class CloudSavesMigrationTest {
             assertEquals("skipped", busy.result)
             assertEquals("busy", busy.reason)
             assertTrue((Store.EPIC to game) in CloudSaves.dirty(app))
+            val prevEngine = EpicSaveSync.callEngine
+            EpicSaveSync.callEngine = { _, _ -> JSONObject().put("mode", "raw").put("files", JSONArray()) }
+            try {
+                Thread { Thread.sleep(150); release.countDown() }.start()
+                val waited = CloudSaves.downloadOrDefer(app, Store.EPIC, game, Executor { it.run() }) { true }
+                assertEquals("ok", waited.result)
+            } finally {
+                EpicSaveSync.callEngine = prevEngine
+            }
         } finally {
             release.countDown()
             holder.join(5000)

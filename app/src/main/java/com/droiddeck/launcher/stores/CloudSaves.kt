@@ -659,8 +659,11 @@ object CloudSaves {
         if (alike.isEmpty()) plan else CloudPlan.Plan(plan.transfer, plan.conflicts - alike.toSet(), plan.same + alike, plan.refused)
 
     fun download(context: Context, store: Store, id: String, force: Boolean = false, claim: () -> Boolean = { true }): Result =
-        sync(context, store, id, "down", claim, deferEpicMigration = true) { state, dir, cloud, claimFn ->
-            // The first sync may meet saves made on this device: an empty baseline makes one that differs from the cloud a conflict.
+        downloadInternal(context, store, id, force, claim)
+
+    private fun downloadInternal(context: Context, store: Store, id: String, force: Boolean, claim: () -> Boolean, launch: Boolean = false): Result =
+        sync(context, store, id, "down", claim, launch = launch, deferEpicMigration = true) { state, dir, cloud, claimFn ->
+            // A first macOS sync must not overwrite existing local saves.
             if (state != id && baseline(context, store, scope(store, state, dir)) == null) saveBaseline(context, store, scope(store, state, dir), emptyMap())
             val migrate: (((() -> Boolean) -> Result?))? = if (store == Store.EPIC) {
                 { check -> migrateEpicManifest(context, store, id, dir, cloud, check) }
@@ -683,23 +686,24 @@ object CloudSaves {
         val ready = { g.second.isMac || (if (store == Store.UBISOFT) File(UbisoftConnect.prefix(app), "pfx") else prefix(app, g.first))?.let { CloudSavePaths.profile(it).isDirectory } == true }
         val state = stateId(id, g.second)
         val sameBuild = { stateId(id, game(app, store, id)?.second) == state }
-        if (ready()) {
-            return download(app, store, id, claim = { sameBuild() && claim() }).also {
+        fun launchDownload(accept: () -> Boolean): Result =
+            downloadInternal(app, store, id, false, accept, launch = true).also {
                 if (it.reason == MANIFEST_MODE_REASON) notifyManifestMode(app, store, id, session)
             }
-        }
+        if (ready()) return launchDownload { sameBuild() && claim() }
         executor.execute {
+            var last: Result? = null
             val end = System.currentTimeMillis() + PREFIX_WAIT_MS
             while (System.currentTimeMillis() < end) {
                 if (!sameBuild()) { done(store, id, "down", Result("skipped", 0, 0, "build-changed")); return@execute }
                 if (ready()) {
-                    val res = download(app, store, id, claim = sameBuild)
-                    if (res.reason == MANIFEST_MODE_REASON) notifyManifestMode(app, store, id, session)
-                    return@execute
+                    val res = launchDownload(sameBuild)
+                    if (res.reason != "busy") return@execute
+                    last = res
                 }
                 Thread.sleep(2000)
             }
-            done(store, id, "down", Result("skipped", 0, 0, "no-prefix"))
+            done(store, id, "down", last ?: Result("skipped", 0, 0, "no-prefix"))
         }
         return done(store, id, "down", Result("deferred", 0, 0, "no-prefix"))
     }
@@ -792,11 +796,18 @@ object CloudSaves {
         id: String,
         way: String,
         claim: () -> Boolean = { true },
+        launch: Boolean = false,
         deferEpicMigration: Boolean = false,
         body: (String, File, CloudTransport, () -> Boolean) -> Result,
     ): Result {
         val lock = syncLock(store, id)
-        if (!lock.tryLock()) return done(store, id, way, Result("skipped", 0, 0, "busy"))
+        val acquired = try {
+            if (launch) lock.tryLock(5, TimeUnit.SECONDS) else lock.tryLock()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return done(store, id, way, Result("skipped", 0, 0, "interrupted"))
+        }
+        if (!acquired) return done(store, id, way, Result("skipped", 0, 0, "busy"))
         var epicAccount: String? = null
         var epicDir: File? = null
         var state = id
@@ -989,6 +1000,7 @@ object CloudSaves {
             return Result("skipped", 0, 0, "nothing-local")
         }
         val listing = remote(cloud) { it in files }
+        if (cloud is EpicCloud) setEpicManifestMode(context, id, cloud.accountId, dir, false)
         val remote = listing.live
         val local = files.mapValues { CloudPlan.Local(md5(it.value)) }
         val planned = CloudPlan.up(local, remote.mapValues { CloudPlan.Remote(it.value.md5, it.value.modifiedMs) }, base, listing.deleted)
@@ -1048,7 +1060,6 @@ object CloudSaves {
                 next[name] = CloudPlan.Entry(sentMd5.getValue(name), r?.md5, r?.modifiedMs ?: stamped[name] ?: -1L)
             }
         }
-        if (cloud is EpicCloud) setEpicManifestMode(context, id, cloud.accountId, dir, false)
         val left = (if (force) (plan.conflicts + saved).filter { it !in send } + raced
             else plan.conflicts + drifted + raced + saved.filter { it !in send && it in files }).distinct()
         saveState(context, store, key, next, left)
