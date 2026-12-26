@@ -151,16 +151,20 @@ ls -A "$DIR" | grep -c asleep || :
 DD_STEAM_SLEEP=%s SECONDS=100
 dd_steam_sleep
 : > "$DIR/.dd-zram.ack.s101"; : > "$DIR/.dd-zram.ack.s102"
-SECONDS=101; dd_steam_sleep
+SECONDS=109; dd_steam_sleep
 ls -A "$DIR" | grep -c asleep || :
 %s
-SECONDS=103; dd_steam_sleep
-SECONDS=110; dd_steam_sleep
+SECONDS=111; dd_steam_sleep
+SECONDS=120; dd_steam_sleep
 ls -A "$DIR" | grep -c asleep || :
 '''
-        done = 'echo 9 > "$DIR/.dd-zram.ack.s101"; echo 9 > "$DIR/.dd-zram.ack.s102"'
+        # 360 MB written in this many seconds
+        done = ('echo 60000 > "$DIR/.dd-zram.ack.s101"; echo 300000 > "$DIR/.dd-zram.ack.s102"; '
+                'touch -d @1000 "$DIR/.dd-zram.asleep" "$DIR/.dd-zram.ack.s101"; touch -d @%s "$DIR/.dd-zram.ack.s102"')
         self.assertEqual(self.run_shell(script % ("auto", "")), ['1', '0'])
-        self.assertEqual(self.run_shell(script % ("auto", done)), ['1', '1'])
+        self.assertEqual(self.run_shell(script % ("auto", done % "1002.4")), ['1', '1'])
+        self.assertEqual(self.run_shell(script % ("auto", done % "1003.6")), ['1', '0'])
+        self.assertEqual(self.run_shell(script % ("1", done % "1003.6")), ['1', '1'])
         self.assertEqual(self.run_shell(script % ("1", "")), ['1', '1'])
 
     def test_stays_out_of_the_way_without_the_setting_or_the_game(self):

@@ -1890,7 +1890,16 @@ case $mode in
               # Reading back would keep the Steam menu waiting as well. Whoever turned the setting on has it regardless.
               _dd_held=1
               for _p in $_dd_slept; do [ -s "/tmp/.dd-zram.ack.s$_p" ] || ! kill -0 "$_p" 2>/dev/null || _dd_held=; done
-              if [ -z "$_dd_held" ] && [ $((SECONDS - _dd_held_at)) -ge "${DD_STEAM_SLEEP_SLOW:-3}" ]; then
+              if [ -n "$_dd_held" ]; then
+                # kB written by all of them, and the time of the last answer.
+                _type=$(for _p in $_dd_slept; do stat -c "%.3Y $(cat "/tmp/.dd-zram.ack.s$_p")" "/tmp/.dd-zram.ack.s$_p"; done 2>/dev/null |
+                  awk -v from="$(stat -c %.3Y /tmp/.dd-zram.asleep 2>/dev/null)" -v least="${DD_STEAM_SLEEP_MBPS:-120}" '
+                    { kb += $2; if ($1 > to) to = $1 }
+                    END { if (from && to - from > 2 && kb / 1000 / (to - from) < least) print "slow" }')
+              elif [ $((SECONDS - _dd_held_at)) -ge 10 ]; then
+                _type=slow
+              fi
+              if [ "$_type" = slow ]; then
                 step "memory: Steam's web helpers stay in memory: this device's storage is slow"
                 _dd_slow=1
                 dd_steam_wake
