@@ -1531,7 +1531,8 @@ class SessionService : Service() {
         guest.add("DD_GAMESCOPE_REALTIME=" + (if (SessionPrefs.gamescopeRealtime(this)) "1" else "0"))
         if (SessionPrefs.cursorComposite(this)) guest.add("DD_CURSOR_COMPOSITE=1")
         // Gamescope owns cursor scaling for Steam sessions; Desktop keeps Plasma's cursor setting.
-        if (SessionState.mode == MODE_STEAM && SessionPrefs.cursorSizeAvailable(this)) {
+        if (SessionState.mode == MODE_STEAM && SessionPrefs.cursorSizeAvailable(this) &&
+            SessionPrefs.cursorSizePercentConfigured(this)) {
             guest.add("DD_CURSOR_SIZE_PERCENT=${SessionPrefs.cursorSizePercent(this)}")
         }
         relativeMouseForSession().takeIf { it != 0 }?.let { guest.add("gamescope_relative_mouse=$it") }

@@ -1375,7 +1375,11 @@ object SessionPrefs {
     private val CURSOR_SIZE_PERCENT_OPTIONS = setOf(100, 150, 200, 300)
 
     fun cursorSizeAvailable(context: Context): Boolean =
-        !(DeviceSupport.switchTegra() && steamClientArch(context) == "arm64")
+        !(DeviceSupport.switchTegra() && steamClientArch(context) == "arm64" &&
+            androidDriver(context).isEmpty() && linuxDriver(context).isEmpty())
+
+    fun cursorSizePercentConfigured(context: Context): Boolean =
+        prefs(context).contains("cursorSizePercent")
 
     fun cursorSizePercent(context: Context): Int =
         prefs(context).getInt("cursorSizePercent", 100).takeIf { it in CURSOR_SIZE_PERCENT_OPTIONS } ?: 100
