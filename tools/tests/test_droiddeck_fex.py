@@ -1599,6 +1599,42 @@ class PrepareTest(FexTestCase):
       source.write_bytes(payload + b"updated")
       return Path(fex["rootfs"]), library, payload
 
+    def test_scout_refresh_can_fall_back_to_a_compatible_base_only_root(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      marker = root / G["MARKER"]
+      missing = marker.read_text()
+      self.assertTrue(missing.endswith("\nscout missing"))
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      payload = elf_with_soname(3, "libpng12.so.0")
+      self.write(self.steam / "ubuntu12_32/steam-runtime" / library, payload)
+      rename = os.rename
+
+      def refuse_promotion(source, destination):
+        if str(source).endswith(".tmp") and Path(destination) == root:
+          raise OSError(errno.ENOSPC, "cannot promote")
+        rename(source, destination)
+
+      for suffix in ("missing", "unavailable\nscout incomplete"):
+        original = missing.removesuffix("missing") + suffix
+        marker.write_text(original)
+        for failure in ("stage", "promote", "interrupted"):
+          if failure == "interrupted":
+            root.rename(root.with_name("rootfs.42.old"))
+          fault = mock.patch("os.rename", side_effect=refuse_promotion) if failure == "promote" else \
+            mock.patch.dict(G, stage_base=mock.Mock(side_effect=OSError(errno.ENOSPC, "cannot stage")))
+          with self.subTest(marker=suffix, failure=failure), fault:
+            self.assertIn("retained the previous base", self.quiet(FEX["prepare"])[1])
+            self.assertEqual(original, marker.read_text())
+            self.assertTrue((root / "lib/i386-linux-gnu/libc.so.6").is_file())
+            self.assertFalse(list(root.parent.glob("rootfs.*")))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload, (root / library).read_bytes())
+
     def test_scout_rename_failure_restores_the_current_launch_and_retries(self):
       root, library, payload = self.scout_refresh()
       rename = os.rename

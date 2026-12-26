@@ -654,6 +654,11 @@ def compatible_scout_root(marker, stamp):
   return marker.startswith(stamp + "\nscout [")
 
 
+def compatible_root(marker, stamp):
+  return compatible_scout_root(marker, stamp) or marker in (
+    stamp + "\nscout missing", stamp + "\nscout unavailable", stamp + "\nscout unavailable\nscout incomplete")
+
+
 def scout_names(root):
   names = set()
   for arch in ARCH_DIRS:
@@ -715,20 +720,23 @@ def build_rootfs(base, provider):
             if not re.fullmatch(r"rootfs\.\d+\.old", entry):
                 continue
             saved = os.path.join(STATE, entry)
-            if not os.path.islink(saved) and compatible_scout_root(read_text(os.path.join(saved, MARKER)) or "", stamp):
+            if not os.path.islink(saved) and compatible_root(read_text(os.path.join(saved, MARKER)) or "", stamp):
                 os.rename(saved, rootfs)
                 discard_rootfs(saved.removesuffix(".old") + ".tmp")
                 break
     previous = read_text(os.path.join(rootfs, MARKER)) or ""
+    can_reuse = compatible_root(previous, stamp)
     keep_scout = compatible_scout_root(previous, stamp)
-    retained = "retained the previous Scout overlay" + (" (partial)" if previous.endswith("\nscout incomplete") else "")
+    retained = "retained the previous base runtime"
+    if keep_scout:
+      retained = "retained the previous Scout overlay" + (" (partial)" if previous.endswith("\nscout incomplete") else "")
     scouts = tuple(scout_sources())
     try:
         sources = scout_stamps(scouts)
         complete = True
     except OSError as error:
         say("could not inspect Scout libraries (%s)" % error)
-        if keep_scout:
+        if can_reuse:
             say(retained)
             return False
         scouts, sources, complete = (), "\nscout unavailable", False
@@ -776,7 +784,7 @@ def build_rootfs(base, provider):
         try:
           write_if_changed(marker, stamp + sources)
         except OSError as error:
-          if keep_scout or not scouts or error.errno not in (errno.ENOSPC, errno.EDQUOT):
+          if can_reuse or not scouts or error.errno not in (errno.ENOSPC, errno.EDQUOT):
             raise
           say("not enough space for the Scout overlay (%s)" % error)
           retry_base = True
@@ -787,9 +795,9 @@ def build_rootfs(base, provider):
         scouts = ()
         say("rebuilt the x86 runtime without Scout; will retry")
     except OSError as error:
-      if not keep_scout:
-        raise
       discard_rootfs(tmp)
+      if not can_reuse:
+        raise
       say(retained + ": could not stage the x86 runtime (%s)" % error)
       return False
     old = "%s.%d.old" % (rootfs, os.getpid())
@@ -803,7 +811,7 @@ def build_rootfs(base, provider):
       if backed_up:
         os.rename(old, rootfs)
       discard_rootfs(tmp)
-      if not keep_scout or not os.path.isdir(rootfs):
+      if not can_reuse or not os.path.isdir(rootfs):
         raise
       say(retained + ": could not install the x86 runtime (%s)" % error)
       return False
