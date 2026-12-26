@@ -4299,6 +4299,18 @@
     <string name="storage_reset_prefix">Reset prefix</string>
     <string name="storage_reset_prefix_title">Reset prefix for %1$s?</string>
     <string name="storage_reset_prefix_confirm">Deletes its Wine prefix (%1$s) in %2$s and recreates it on the next launch. Saves, settings and installed redistributables inside it are lost; Steam Cloud saves stay in your account.</string>
+    <string name="storage_prefix_dedup_section">Prefix storage</string>
+    <string name="storage_prefix_dedup_title">Deduplicate prefix files</string>
+    <string name="storage_prefix_dedup_detail">Shares identical runtime and font files across %1$d prefixes; saves stay separate</string>
+    <string name="storage_prefix_dedup_action">Deduplicate</string>
+    <string name="storage_prefix_dedup_confirm">Hardlinks byte-identical runtime and font files across %1$d prefixes on the same drive so each copy takes space once. Registry files, saves, mods, and swapped graphics or FEX DLLs are left untouched.</string>
+    <string name="storage_prefix_dedup_running">Deduplicating prefixes… %1$d%%</string>
+    <string name="storage_prefix_dedup_already_shared">All eligible prefix files are already shared.</string>
+    <plurals name="storage_prefix_dedup_failed">
+        <item quantity="one">Could not deduplicate %1$d prefix file.</item>
+        <item quantity="other">Could not deduplicate %1$d prefix files.</item>
+    </plurals>
+    <string name="storage_prefix_dedup_saved">A save state holds prefix files. Load or delete it before deduplicating.</string>
     <string name="storage_data_leftovers">Uninstalled games</string>
     <string name="storage_steam_app">Steam app %1$d</string>
     <string name="storage_leftover_unsure_detail">Its prefix still holds files, which can include local saves</string>

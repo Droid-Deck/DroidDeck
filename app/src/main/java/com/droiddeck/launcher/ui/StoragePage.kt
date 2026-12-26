@@ -142,6 +142,7 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
     val top = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
     LaunchedEffect(view) {
         StorageState.lastFreed = null
+        StorageState.lastNote = null
         StorageState.lastError = null
         top.scrollIntoView()
     }
@@ -951,6 +952,7 @@ private fun ActionStatus() {
             Text(StorageState.progress ?: stringResource(R.string.storage_cleaning), fontSize = 13.sp, color = colors.onBackground)
         }
         StorageState.lastError != null -> { Note(stringResource(R.string.storage_failed, StorageState.lastError ?: "")); Spacer(Modifier.height(8.dp)) }
+        StorageState.lastNote != null -> { Note(StorageState.lastNote ?: ""); Spacer(Modifier.height(8.dp)) }
         StorageState.lastFreed != null -> { Note(stringResource(R.string.storage_freed, gb(StorageState.lastFreed ?: 0))); Spacer(Modifier.height(8.dp)) }
     }
 }
@@ -1068,12 +1070,13 @@ private fun ConfirmDialog(title: String, body: String, confirm: String, danger: 
 private class DataTarget(val key: String, val label: String, val prefixes: List<Pair<java.io.File, Long>>, val shaders: List<Pair<java.io.File, Long>>)
 
 @Composable
-private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onCleanUp: () -> Unit, onBack: () -> Unit) {
+internal fun GameDataView(report: StorageReport, sessionRunning: Boolean, onCleanUp: () -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val busy = sessionRunning || StorageState.busy
     var confirm by remember { mutableStateOf<com.droiddeck.launcher.storage.Leftover?>(null) }
     var confirmPrefix by remember { mutableStateOf<com.droiddeck.launcher.storage.GameUsage?>(null) }
     var confirmKept by remember { mutableStateOf<KeptPrefix?>(null) }
+    var confirmDedup by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var confirmBulk by remember { mutableStateOf(false) }
     val games = report.games.filter { it.data >= ONE_MB || it.prefixDir != null || !it.sized || gameKey(it) in picked }.sortedByDescending { it.data }
@@ -1081,6 +1084,7 @@ private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onClean
     val safe = leftovers.filter { it.safe }
     val unsure = leftovers.filter { !it.safe }
     val kept = report.kept.filter { it.bytes + it.shaderBytes >= ONE_MB }.sortedByDescending { it.bytes + it.shaderBytes }
+    val prefixCount = report.dedupPrefixCount
     val safeLabel = pluralStringResource(R.plurals.storage_item_leftovers_detail, safe.size, safe.size)
     val gameNames = games.associate { gameKey(it) to gameName(it) }
     val unsureNames = unsure.associate { leftoverKey(it) to leftoverName(it) }
@@ -1105,6 +1109,22 @@ private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onClean
     }
     ActionStatus()
     if (sessionRunning) { Note(stringResource(R.string.storage_session_running)); Spacer(Modifier.height(4.dp)) }
+    if (prefixCount >= 2) {
+        SectionTitle(stringResource(R.string.storage_prefix_dedup_section), null)
+        ListCard {
+            ItemRow(
+                stringResource(R.string.storage_prefix_dedup_title),
+                stringResource(R.string.storage_prefix_dedup_detail, prefixCount),
+                report.prefixes, true,
+                pill = { Pill(stringResource(R.string.storage_tag_safe), LocalPalette.current.good) },
+                action = {
+                    SecondaryButton(stringResource(R.string.storage_prefix_dedup_action), compact = true, enabled = !busy) {
+                        confirmDedup = true
+                    }
+                },
+            )
+        }
+    }
     SectionTitle(stringResource(R.string.storage_data_installed), gb(games.sumOf { it.data }) + if (games.all { it.sized }) "" else "+")
     ListCard {
         if (games.isEmpty()) Text(stringResource(R.string.storage_no_games), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
@@ -1217,6 +1237,14 @@ private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onClean
             onConfirm = { StorageState.removeLeftover(ctx, l) }, onDismiss = { confirm = null },
         )
     }
+    if (confirmDedup) ConfirmDialog(
+        stringResource(R.string.storage_prefix_dedup_title),
+        stringResource(R.string.storage_prefix_dedup_confirm, prefixCount),
+        stringResource(R.string.storage_prefix_dedup_action),
+        danger = false,
+        onConfirm = { StorageState.deduplicatePrefixes(ctx) },
+        onDismiss = { confirmDedup = false },
+    )
 }
 
 @Composable

@@ -222,4 +222,96 @@ class StorageScanTest {
         assertEquals(without.buckets.getValue(Bucket.TOOLS) + vr.bytes, with.buckets.getValue(Bucket.TOOLS))
         assertEquals(without.buckets.getValue(Bucket.SYSTEM), with.buckets.getValue(Bucket.SYSTEM))
     }
+
+    @Test fun hardlinkedPrefixFilesAreCountedOnceAndConserveBuckets() {
+        val blocks = StorageScan.diskBytes
+        StorageScan.diskBytes = { if (android.system.OsConstants.S_ISREG(it.st_mode)) it.st_size else 0 }
+        try {
+            SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+            val arm = SessionPrefs.steamRoot(app, "arm64")
+            File(arm, "steamapps/appmanifest_10.acf").apply { parentFile!!.mkdirs(); writeText(manifest(10, "Alpha")) }
+            File(arm, "steamapps/appmanifest_20.acf").writeText(manifest(20, "Beta"))
+            File(arm, "steamapps/common/Alpha/game.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(4096)) }
+            File(arm, "steamapps/common/Beta/game.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(4096)) }
+
+            val p1 = File(arm, "steamapps/compatdata/10")
+            val p2 = File(arm, "steamapps/compatdata/20")
+            val shared = ByteArray(32768) { (it and 0xff).toByte() }
+            File(p1, "pfx/drive_c/windows/Fonts/Shared.ttf").apply { parentFile!!.mkdirs(); writeBytes(shared) }
+            File(p2, "pfx/drive_c/windows/Fonts/Shared.ttf").apply { parentFile!!.mkdirs(); writeBytes(shared) }
+
+            val before = StorageScan.scan(app)
+            assertEquals(65536L, before.prefixes)
+
+            val result = PrefixDedup.deduplicate(StorageScan.prefixDirs(app, before))
+            assertEquals(1, result.filesLinked)
+
+            val after = StorageScan.scan(app)
+            assertEquals(32768L, after.prefixes)
+            assertEquals(after.prefixes, after.buckets.getValue(Bucket.GAME_DATA))
+            assertEquals(before.buckets.getValue(Bucket.SYSTEM), after.buckets.getValue(Bucket.SYSTEM))
+        } finally {
+            StorageScan.diskBytes = blocks
+        }
+    }
+
+    @Test fun scanCountsDisconnectedPrivatePrefixesForDedup() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val arm = SessionPrefs.steamRoot(app, "arm64")
+        File(arm, "steamapps/appmanifest_10.acf").apply { parentFile!!.mkdirs(); writeText(manifest(10, "Alpha")) }
+        File(arm, "steamapps/common/Alpha/game.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(4096)) }
+        File(arm, "steamapps/compatdata/10/pfx").mkdirs()
+        val privateLib = File(app.filesDir, "steam-libraries/disconnected-sd")
+        File(privateLib, "steamapps/compatdata/20/pfx").mkdirs()
+        try {
+            val report = StorageScan.scan(app)
+            assertEquals(1, report.games.count { it.prefixDir != null })
+            assertTrue(report.kept.isEmpty())
+            assertTrue(report.leftovers.isEmpty())
+            assertEquals(2, report.dedupPrefixCount)
+            assertEquals(StorageScan.prefixDirs(app, report).size, report.dedupPrefixCount)
+        } finally {
+            privateLib.deleteRecursively()
+        }
+    }
+
+    @Test fun prefixDirsRejectsPrefixesBehindSymlinkedAncestors() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val arm = SessionPrefs.steamRoot(app, "arm64")
+        val realPrefix = File(arm, "steamapps/compatdata/10").apply { File(this, "pfx").mkdirs() }
+        val backupLib = tmp.newFolder("backup-library")
+        val backupPrefix = File(backupLib, "steamapps/compatdata/20").apply { File(this, "pfx").mkdirs() }
+        val steamLibs = File(app.filesDir, "steam-libraries").apply { mkdirs() }
+        val linkedLib = File(steamLibs, "linked-card")
+        java.nio.file.Files.createSymbolicLink(linkedLib.toPath(), backupLib.toPath())
+        val linkedPrefixThroughCard = File(linkedLib, "steamapps/compatdata/20")
+        val fakeReport = StorageReport(
+            at = 1L,
+            total = 1L,
+            free = 1L,
+            buckets = Bucket.entries.associateWith { 0L },
+            prefixes = 0L,
+            shaders = 0L,
+            workshop = 0L,
+            flatpak = 0L,
+            games = listOf(GameUsage(20, "Linked", null, "Card", false, 0L, 0L, 1L, 0L, 0L, emptyList(), prefixDir = linkedPrefixThroughCard)),
+            tools = emptyList(),
+            leftovers = listOf(Leftover(20L, linkedPrefixThroughCard, null, 1L, safe = true)),
+            logs = emptyList(),
+            logBytes = 0L,
+            components = emptyList(),
+            flatpakApps = emptyList(),
+            flatpakRuntimes = 0L,
+            kept = listOf(KeptPrefix(linkedPrefixThroughCard, PrefixOwner.GAME, "Linked", 1L, "Card", false)),
+            leftoversChecked = true,
+        )
+        try {
+            val found = StorageScan.prefixDirs(app, fakeReport).map { it.canonicalPath }.toSet()
+            assertTrue(realPrefix.canonicalPath in found)
+            assertFalse(backupPrefix.canonicalPath in found)
+        } finally {
+            java.nio.file.Files.deleteIfExists(linkedLib.toPath())
+            realPrefix.deleteRecursively()
+        }
+    }
 }

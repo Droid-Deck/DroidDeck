@@ -83,11 +83,18 @@ class StorageReport(
     val storeGames: List<StoreGameUsage> = emptyList(),
     val systemCaches: List<SystemCacheUsage> = emptyList(),
     val checkouts: List<CheckoutUsage> = emptyList(),
+    val prefixCount: Int = -1,
 ) {
     fun withGames(games: List<GameUsage>) = StorageReport(
         at, total, free, buckets, prefixes, shaders, workshop, flatpak, games, tools, leftovers, logs, logBytes,
-        components, flatpakApps, flatpakRuntimes, kept, leftoversChecked, storeGames, systemCaches, checkouts,
+        components, flatpakApps, flatpakRuntimes, kept, leftoversChecked, storeGames, systemCaches, checkouts, prefixCount,
     )
+
+    val dedupPrefixCount: Int get() = if (prefixCount >= 0) prefixCount else buildSet {
+        games.mapNotNullTo(this) { it.prefixDir?.path }
+        kept.mapTo(this) { it.dir.path }
+        leftovers.mapNotNullTo(this) { it.prefix?.path }
+    }.size
 
     val systemCacheBytes: Long get() = systemCaches.sumOf { it.bytes }
     val otherPrefixes: Long get() = kept.sumOf { it.bytes }
@@ -106,11 +113,28 @@ object StorageScan {
     @androidx.annotation.VisibleForTesting
     internal var diskBytes: (android.system.StructStat) -> Long = { it.st_blocks * 512 }
 
+    private data class Inode(val dev: Long, val ino: Long)
+
+    private fun hardlinkInode(file: File, st: android.system.StructStat): Inode? {
+        if (st.st_nlink > 1) return Inode(st.st_dev, st.st_ino)
+        if (st.st_nlink == 0L && st.st_ino == 0L) {
+            // Robolectric's ShadowOs leaves POSIX inode and link-count fields zeroed.
+            val attrs = runCatching {
+                java.nio.file.Files.readAttributes(file.toPath(), "unix:dev,ino,nlink", java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            }.getOrNull() ?: return null
+            val nlink = (attrs["nlink"] as? Number)?.toLong() ?: 1L
+            if (nlink > 1L) {
+                return Inode((attrs["dev"] as? Number)?.toLong() ?: 0L, (attrs["ino"] as? Number)?.toLong() ?: 0L)
+            }
+        }
+        return null
+    }
+
     private class Walker(
         private val list: (File) -> Array<String>? = { it.list() },
         private val vanished: (File) -> Boolean = ::vanished,
     ) {
-        private val seen = HashSet<Long>()
+        private val seen = HashSet<Inode>()
         val known = HashMap<String, Long>()
         /** Something other than an entry vanishing mid-walk could not be read, so the total is short. */
         var failed = false
@@ -124,8 +148,9 @@ object StorageScan {
                 if ((e as? android.system.ErrnoException)?.errno != OsConstants.ENOENT) failed = true
                 return 0
             }
-            if (st.st_nlink > 1 && !OsConstants.S_ISDIR(st.st_mode)) {
-                if (!seen.add(st.st_ino xor (st.st_dev shl 40))) return 0
+            if (!OsConstants.S_ISDIR(st.st_mode)) {
+                val inode = hardlinkInode(file, st)
+                if (inode != null && !seen.add(inode)) return 0
             }
             var total = diskBytes(st)
             if (OsConstants.S_ISDIR(st.st_mode)) {
@@ -140,6 +165,65 @@ object StorageScan {
     }
 
     fun steamRoot(context: Context) = SessionPrefs.steamRoot(context, "arm64")
+
+    private fun hasSymlinkComponent(base: File, target: File): Boolean {
+        val basePath = base.toPath().toAbsolutePath().normalize()
+        val targetPath = target.toPath().toAbsolutePath().normalize()
+        if (targetPath == basePath) return java.nio.file.Files.isSymbolicLink(targetPath)
+        if (!targetPath.startsWith(basePath)) return java.nio.file.Files.isSymbolicLink(targetPath)
+        var cur = basePath
+        for (part in basePath.relativize(targetPath)) {
+            cur = cur.resolve(part)
+            if (java.nio.file.Files.isSymbolicLink(cur)) return true
+        }
+        return false
+    }
+
+    /** Every compatdata prefix directory across Steam clients, internal private library roots, and [report]. */
+    internal fun prefixDirs(context: Context, report: StorageReport? = null): List<File> {
+        val files = context.filesDir
+        val sdRoot = SessionPrefs.gameStorage(context).takeIf { it.isNotEmpty() }?.let(::File)
+        val filesPath = files.toPath().toAbsolutePath().normalize()
+        val sdPath = sdRoot?.toPath()?.toAbsolutePath()?.normalize()
+        fun hasSymlinkAncestor(dir: File): Boolean {
+            val path = dir.toPath().toAbsolutePath().normalize()
+            if (path.startsWith(filesPath)) return hasSymlinkComponent(files, dir)
+            if (sdPath != null && path.startsWith(sdPath)) return hasSymlinkComponent(sdRoot, dir)
+            return listOfNotNull(dir, dir.parentFile, dir.parentFile?.parentFile)
+                .any { java.nio.file.Files.isSymbolicLink(it.toPath()) }
+        }
+
+        val roots = ArrayList<File>()
+        fun addRoot(compat: File) {
+            if (hasSymlinkAncestor(compat) || !compat.isDirectory) return
+            roots += compat
+        }
+        addRoot(File(steamRoot(context), "steamapps/compatdata"))
+        SessionPrefs.steamRoot(context, "x86_64").takeIf { SteamStorage.x64ClientPresent(it) }?.let {
+            addRoot(File(it, "steamapps/compatdata"))
+        }
+        val privateLibraries = File(files, "steam-libraries")
+        if (!hasSymlinkComponent(files, privateLibraries) && privateLibraries.isDirectory) {
+            privateLibraries.listFiles().orEmpty()
+                .filter { !java.nio.file.Files.isSymbolicLink(it.toPath()) && it.isDirectory }
+                .forEach { addRoot(File(it, "steamapps/compatdata")) }
+        }
+        val dirs = LinkedHashMap<String, File>()
+        fun addPrefix(dir: File) {
+            if (hasSymlinkAncestor(dir) || !dir.isDirectory) return
+            val key = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+            dirs.putIfAbsent(key, dir)
+        }
+        for (root in roots) {
+            root.listFiles().orEmpty().sortedBy { it.name }.forEach(::addPrefix)
+        }
+        if (report != null) {
+            report.games.mapNotNull { it.prefixDir }.forEach(::addPrefix)
+            report.kept.map { it.dir }.forEach(::addPrefix)
+            report.leftovers.mapNotNull { it.prefix }.forEach(::addPrefix)
+        }
+        return dirs.values.toList()
+    }
 
     fun measure(file: File): Long = Walker().measure(file)
 
@@ -508,7 +592,9 @@ object StorageScan {
         phase("totals")
         Log.i("StorageScan", "scan ms: " + phases.joinToString(", "))
         val stat = StatFs(files.path)
-        return StorageReport(
+        val sortedGames = games.sortedByDescending { it.total }
+        val toolList = tools.values.toList()
+        val report = StorageReport(
             System.currentTimeMillis(), stat.totalBytes, stat.availableBytes,
             mapOf(
                 Bucket.GAMES to (installs - toolsInApps).coerceAtLeast(0),
@@ -521,8 +607,14 @@ object StorageScan {
                 Bucket.DROIDDECK to droiddeck.coerceAtLeast(0),
             ),
             prefixes, shaders, workshop, flatpak,
-            games.sortedByDescending { it.total }, tools.values.toList(), leftovers, logs, logBytes,
+            sortedGames, toolList, leftovers, logs, logBytes,
             components, flatpakApps, flatpakRuntimes, kept, everyLibraryRead, storeGames, systemCaches, checkouts,
+        )
+        return StorageReport(
+            report.at, report.total, report.free, report.buckets, report.prefixes, report.shaders, report.workshop,
+            report.flatpak, report.games, report.tools, report.leftovers, report.logs, report.logBytes,
+            report.components, report.flatpakApps, report.flatpakRuntimes, report.kept, report.leftoversChecked,
+            report.storeGames, report.systemCaches, report.checkouts, prefixDirs(context, report).size,
         )
     }
 }
