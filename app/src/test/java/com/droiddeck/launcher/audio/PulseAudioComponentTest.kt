@@ -10,6 +10,15 @@ import java.util.concurrent.Executors
 
 class PulseAudioComponentTest {
     @Test
+    fun keepsOnlyTheDuoLitePlusSteamOutputOpenBetweenSounds() {
+        assertFalse(PulseAudioComponent.clientIdleSuspendEnabled("Retroid Pocket Duo Lite Plus", true))
+        assertTrue(PulseAudioComponent.clientIdleSuspendEnabled("Retroid Pocket Duo Lite Plus", false))
+        assertTrue(PulseAudioComponent.clientIdleSuspendEnabled("Retroid Pocket Duo", true))
+        assertTrue(PulseAudioComponent.clientIdleSuspendEnabled("AYN Thor", true))
+        assertTrue(PulseAudioComponent.clientIdleSuspendEnabled("AYANEO Pocket FIT Elite", true))
+    }
+
+    @Test
     fun stopCancelsSetupAndAcceptedRestart() {
         val killed = mutableListOf<Int>()
         val host = PulseAudioComponent.HostLifecycle { killed.add(it) }
