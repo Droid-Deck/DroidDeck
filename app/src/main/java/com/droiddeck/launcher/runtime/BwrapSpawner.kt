@@ -77,7 +77,7 @@ object BwrapSpawner {
 
     class Plan(
         val root: File, val binds: List<Bind>, val cwd: String, val argv: List<String>, val env: Map<String, String>,
-        val envTool: String = "/usr/bin/env",
+        val envTool: String = "/usr/bin/env", val sessionPreloads: List<String> = emptyList(),
     )
 
     data class Bind(val host: String, val guest: String) {
@@ -190,16 +190,21 @@ object BwrapSpawner {
         val env = LinkedHashMap<String, String>()
         request.optJSONObject("env")?.let { e -> e.keys().forEach { k -> env[k] = e.getString(k) } }
         withoutRootfsSettings(env, rootfs)
+        sdlAudioOnPulse(env)
         val envTool = request.optString("envTool").takeIf { it.startsWith("/") }
         if (envTool == null && binds.any { it.guest == "/dev" }) {
             val glIcd = coveringBind(GL_ICD_DIR) != null && File(hostPath(binds, root.path, GL_ICD_DIR)).isDirectory
             gpu(rootfs, root, env, glIcd = glIcd)?.forEach { addBind(it) }
         }
         val libc = listOf("/usr/lib/aarch64-linux-gnu/libc.so.6", "/lib/aarch64-linux-gnu/libc.so.6").map { hostPath(binds, root.path, it) }
-        if (envTool == null && preloadFits(rootfs, libc.firstOrNull { File(it).isFile } ?: libc.first())) preload(session, rootfs, env).forEach { addBind(it) }
+        val (preloads, preloadBinds) =
+            if (envTool == null && preloadFits(rootfs, libc.firstOrNull { File(it).isFile } ?: libc.first())) preload(session, rootfs, env)
+            else emptyList<String>() to emptyList()
+        preloadBinds.forEach { addBind(it) }
         zypakShims(binds, root, dir).forEach { addBind(it) }
+        File(rootfs, GuestNameService.DIR).takeIf { it.isDirectory }?.let { addBind(Bind(it.path, "/${GuestNameService.DIR}")) }
         browserSandboxes(env)
-        return Plan(root, binds, request.optString("cwd", "/").ifEmpty { "/" }, argv, env, envTool ?: "/usr/bin/env")
+        return Plan(root, binds, request.optString("cwd", "/").ifEmpty { "/" }, argv, env, envTool ?: "/usr/bin/env", preloads)
     }
 
     private val ROOTFS_PIPEWIRE = listOf("PIPEWIRE_MODULE_DIR", "SPA_PLUGIN_DIR", "PIPEWIRE_CONFIG_DIR")
@@ -210,13 +215,24 @@ object BwrapSpawner {
      * and the session's video driver for SDL.
      */
     internal fun withoutRootfsSettings(env: MutableMap<String, String>, rootfs: String) {
-        env.keys.removeAll { it.startsWith("DDNATV_") }
+        env.keys.removeAll { it.startsWith("DDNATV_") && it != "DDNATV_USER" }
         for (key in ROOTFS_PIPEWIRE) if (env[key]?.startsWith("/usr/local/lib/droiddeck-pipewire") == true) env.remove(key)
         // the session's choice of X11 for SDL, in an app that Flatpak gave Wayland and no X display
         if (env["SDL_VIDEODRIVER"] == "x11" && env["DISPLAY"].isNullOrEmpty() && !env["WAYLAND_DISPLAY"].isNullOrEmpty()) env.remove("SDL_VIDEODRIVER")
         env["LD_PRELOAD"]?.let { preload ->
             val kept = preload.split(':').filter { it.isNotEmpty() && it != rootfs && !it.startsWith("$rootfs/") }
             if (kept.isEmpty()) env.remove("LD_PRELOAD") else env["LD_PRELOAD"] = kept.joinToString(":")
+        }
+    }
+
+    private val SDL_AUDIO_DRIVER_KEYS = listOf("SDL_AUDIODRIVER", "SDL_AUDIO_DRIVER")
+
+    internal fun sdlAudioOnPulse(env: MutableMap<String, String>) {
+        if (env["PULSE_SERVER"].isNullOrEmpty()) return
+        for (key in SDL_AUDIO_DRIVER_KEYS) {
+            val drivers = env[key]?.split(',')?.map { it.trim() } ?: continue
+            if (drivers.none { it.equals("pipewire", true) } || drivers.any { it.equals("pulseaudio", true) }) continue
+            env[key] = drivers.map { if (it.equals("pipewire", true)) "pulseaudio" else it }.joinToString(",")
         }
     }
 
@@ -235,7 +251,16 @@ object BwrapSpawner {
     ): List<Bind>? {
         env["VKBRIDGE_SOCKET"]?.let { sock -> if (File(sock).exists()) return bridgeGpu(rootfs, root, env, sock, glIcd) }
         val driver = runtimeLib(rootfs, "libvulkan_freedreno.so")
-        if (driver == null || !kgslAvailable) return null
+        if (driver == null || !kgslAvailable) {
+            if (!kgslAvailable
+                && !env.containsKey("VKBRIDGE_SOCKET")
+                && !env.containsKey("VK_ICD_FILENAMES") && !env.containsKey("VK_DRIVER_FILES")
+                && !env.containsKey("MESA_LOADER_DRIVER_OVERRIDE") && !env.containsKey("GALLIUM_DRIVER")
+                && !env.containsKey("LIBGL_ALWAYS_SOFTWARE")) {
+                env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+            }
+            return null
+        }
         if (env.containsKey("VK_ICD_FILENAMES") || env.containsKey("VK_DRIVER_FILES")) return null
         if (env["LIBGL_ALWAYS_SOFTWARE"] == "1" && env["GAMESCOPE_WAYLAND_DISPLAY"] == null) return null
         val binds = arrayListOf(Bind(driver.canonicalPath, "$GPU_DIR/libvulkan_freedreno.so"))
@@ -287,7 +312,7 @@ object BwrapSpawner {
         return binds
     }
 
-    private fun preload(session: List<Bind>, rootfs: String, env: MutableMap<String, String>): List<Bind> {
+    private fun preload(session: List<Bind>, rootfs: String, env: MutableMap<String, String>): Pair<List<String>, List<Bind>> {
         val configured = FileUtils.readString(File(rootfs, "etc/ld.so.preload"))?.lines()
             ?.map { it.trim() }?.filter { it.startsWith("/") && File(rootfs + it).isFile } ?: emptyList()
         val lseDisabled = env["LSE_EMU"] == "0"
@@ -300,7 +325,7 @@ object BwrapSpawner {
                 if (inherited.isEmpty()) env.remove("LD_PRELOAD")
                 else env["LD_PRELOAD"] = inherited.joinToString(":")
             }
-            return emptyList()
+            return emptyList<String>() to emptyList()
         }
         val binds = ArrayList<Bind>()
         val paths = libs.map { lib -> "$PRELOAD_DIR/${lib.substringAfterLast('/')}".also { binds.add(Bind(rootfs + lib, it)) } }
@@ -312,7 +337,7 @@ object BwrapSpawner {
         env["FAKE_EVDEV_DIR"]?.let { File(it).parent }?.let { dev ->
             binds.addAll(bindsFor(session, rootfs, dev, dev))
         }
-        return binds
+        return paths to binds
     }
 
     private val GLIBC_RELEASE = Regex("release version 2\\.(\\d+)")
@@ -446,6 +471,7 @@ object BwrapSpawner {
         writeRunpathConf(plan, ::host)
         val launch = envToolLaunch(loader, program, plan)
         val env = linkedMapOf(
+            "DDNATV_USER" to plan.env["DDNATV_USER"].orEmpty(),
             "DDNATV_ROOT" to sandbox,
             "DDNATV_EXEC" to NativeGuest.execLoader.orEmpty(),
             "DDNATV_LINK_ROOT" to rootfs.path,
@@ -453,6 +479,7 @@ object BwrapSpawner {
             "DDNATV_BINDS" to plan.binds.joinToString("|") { "${it.host}:${it.guest}" },
             "DDNATV_HOSTNAME" to SessionPrefs.guestHostname(context),
             "LD_LIBRARY_PATH" to SANDBOX_LIB_DIRS.map(::host).filter { it.isDirectory }.joinToString(":") { it.path },
+            "DDNATV_PRELOAD" to plan.sessionPreloads.joinToString(":"),
             "LD_PRELOAD" to hook.path,
         ).filterValues { it.isNotEmpty() }
         return (NativeGuest.simulator(rootfs)?.let { it + launch } ?: (NativeGuest.execPrefix(loader.path) + launch)) to env

@@ -21,20 +21,24 @@ object Library {
         val logo: File? = null,
         val installedAt: Long = 0L,
         val soundtrack: Boolean = false,
+        val isAlternateProgram: Boolean = false,
         internal val addedShortcutOrigin: String? = null,
+        val shortcutDirect: Boolean = false,
+        val manifest: File? = null,
     ) {
         fun withArt(art: File?, hero: File?, icon: File?, logo: File? = this.logo) =
-            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, addedShortcutOrigin)
+            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, isAlternateProgram, addedShortcutOrigin, shortcutDirect, manifest)
 
         val gameIdString: String get() = java.lang.Long.toUnsignedString(gameId)
         val launchKey: String get() = if (storeId != null) "$source:$storeId" else gameIdString
         val profileKey: String get() = when {
             source == com.droiddeck.launcher.stores.Store.BATTLENET.id -> com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString()
-            library == ADDED -> java.lang.Integer.toUnsignedString(appId)
+            library == ADDED || library == STEAM_SHORTCUT -> java.lang.Integer.toUnsignedString(appId)
             else -> appId.toString()
         }
     }
     const val ADDED = "added"
+    const val STEAM_SHORTCUT = "steam-shortcut"
     private const val PLAYED = "added_games_played"
     const val EPIC_LAUNCHER = "epic-launcher"
     const val EPIC_LAUNCHER_NAME = "Epic Games Launcher"
@@ -42,6 +46,7 @@ object Library {
     const val XBOX_CLOUD = "xbox-cloud"
     const val SOURCE_STEAM = "steam"
     const val SOURCE_COLLECTION = "collection"
+    const val SOURCE_ANDROID = "android"
 
     class Rom(val name: String, val hostPath: File, val guestPath: String, val emulatorId: String, val art: File? = null)
     class Emulator(val id: String, val name: String, val system: String, val program: String, val installed: Boolean, val games: List<Rom>) {
@@ -121,6 +126,12 @@ object Library {
             .firstOrNull { it.isDirectory }
     }
 
+    /** The folder Steam keeps for [appId], or where it will make it: the active client's own library. */
+    fun compatdata(context: Context, appId: Long): File? {
+        val roots = prefixRoots(context, steamLibraries(context).map { it.first }).map { File(it, "steamapps/compatdata/$appId") }
+        return roots.firstOrNull { it.isDirectory } ?: roots.firstOrNull()
+    }
+
     fun compatdataDirs(context: Context, libraries: List<File> = steamLibraries(context).map { it.first }): List<File> =
         prefixRoots(context, libraries).map { File(it, "steamapps/compatdata") }.filter { it.isDirectory }
 
@@ -133,13 +144,19 @@ object Library {
             .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
     }
 
+    internal fun installDir(manifestText: String): String? =
+        INSTALL_DIR.find(manifestText)?.groupValues?.get(1)?.trim()
+            ?.takeIf { it.isNotEmpty() && it != "." && it != ".." && '/' !in it && '\\' !in it }
+
+    internal fun seededInstallDir(appId: Int) = "DroidDeck-$appId"
+
     fun soundtracks(context: Context, arch: String = SessionPrefs.activeSteamClientArch(context)): List<SteamGame> =
         steamGames(context, arch = arch, withShared = false, soundtracks = true, soundtracksOnly = true)
 
     fun steamGames(
         context: Context, strictRead: Boolean = false, arch: String = SessionPrefs.activeSteamClientArch(context),
         withShared: Boolean = true, soundtracks: Boolean = false, soundtracksOnly: Boolean = false,
-        onlyAppIds: Set<Int>? = null,
+        onlyAppIds: Set<Int>? = null, unreadable: MutableSet<String>? = null,
     ): List<SteamGame> {
         val root = SessionPrefs.steamRoot(context, arch)
         val cache = File(root, "appcache/librarycache")
@@ -150,21 +167,26 @@ object Library {
         for ((library, label) in libraries) {
             val steamapps = File(library, "steamapps")
             val manifests = steamapps.listFiles { f -> f.isFile && f.name.startsWith("appmanifest_") && f.name.endsWith(".acf") }
-            if (strictRead && steamapps.isDirectory) check(manifests != null) { context.getString(R.string.game_sync_err_manifests) }
+            // A damaged card must not hold up the other libraries; the client's own library has to be readable.
+            fun unread(e: Exception) {
+                if (!strictRead) return
+                if (unreadable == null || library == root) throw e
+                unreadable += SteamLibraries.canonical(library)
+            }
+            if (manifests == null && steamapps.isDirectory) unread(IllegalStateException(context.getString(R.string.game_sync_err_manifests)))
             manifests?.sortedBy { it.name }?.forEach { manifest ->
                     val appId = manifest.name.removePrefix("appmanifest_").removeSuffix(".acf").toIntOrNull() ?: return@forEach
                     if (appId in NOT_GAMES || out.containsKey(appId) ||
                         (onlyAppIds != null && appId !in onlyAppIds)
                     ) return@forEach
-                    val text = try { manifest.readText() } catch (e: Exception) { if (strictRead) throw e; return@forEach }
+                    val text = try { manifest.readText() } catch (e: Exception) { unread(e); return@forEach }
                     val name = NAME.find(text)?.groupValues?.get(1)?.trim().orEmpty()
                     val flags = STATE.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                     if (name.isEmpty() || flags and 4 == 0) return@forEach
-                    val installDir = INSTALL_DIR.find(text)?.groupValues?.get(1)?.trim()
-                        ?.takeIf { it.isNotEmpty() && it != "." && it != ".." && '/' !in it && '\\' !in it }
+                    val installDir = installDir(text)
                     val gameFiles = installDir?.let { File(steamapps, "common/$it").takeIf(File::isDirectory) }
                     // A seeded install can use a guest symlink that Android cannot follow.
-                    val addedOrigin = if (installDir == "DroidDeck-$appId") runCatching {
+                    val addedOrigin = if (installDir == seededInstallDir(appId)) runCatching {
                         java.nio.file.Files.readSymbolicLink(File(steamapps, "common/$installDir").toPath()).toString()
                     }.getOrNull()?.let { seededOrigins[it] } else null
                     val musicFiles = if (gameFiles == null) installDir?.let { File(steamapps, "music/$it").takeIf(File::isDirectory) } else null
@@ -181,6 +203,7 @@ object Library {
                         icon = images.icon(),
                         logo = images.find(STEAM_LOGOS),
                         addedShortcutOrigin = addedOrigin,
+                        manifest = manifest,
                     ))
                 }
         }
@@ -201,6 +224,7 @@ object Library {
                         withShared = false,
                         soundtracks = soundtracks,
                         onlyAppIds = shared,
+                        unreadable = unreadable,
                     )
                 } catch (e: Exception) {
                     if (strictRead) throw e
@@ -244,29 +268,35 @@ object Library {
         return hidden + private
     }
 
-    fun fromSteamClient(g: SteamGame): Boolean = g.library != ADDED && g.source == SOURCE_STEAM
+    fun fromSteamClient(g: SteamGame): Boolean = g.library != ADDED && g.library != STEAM_SHORTCUT && g.source == SOURCE_STEAM
 
+    /** With [strictRead], a library that could not be read whole goes into [unreadable], or throws when that is null. */
     fun launchableGames(
         context: Context, strictRead: Boolean = false, added: List<AddedGames.Game>? = null,
-        arch: String = SessionPrefs.activeSteamClientArch(context),
+        arch: String = SessionPrefs.activeSteamClientArch(context), unreadable: MutableSet<String>? = null,
     ): List<SteamGame> {
         val roots = steamLibraries(context, arch).map { it.first }
         val list = added ?: AddedGames.scan(context)
-        var steam = steamGames(context, strictRead, arch)
-        val targets = steam.filter(::fromSteamClient).map { SteamGrid.target(it, context) } + list.map { SteamGrid.target(it, context) }
-        if (runCatching { SteamGrid.sync(context, targets) }.getOrDefault(false)) steam = steamGames(context, strictRead, arch)
+        var steam = steamGames(context, strictRead, arch, unreadable = unreadable)
+        var shortcuts = SteamShortcuts.scan(context, steam, list, arch)
+        val targets = (steam.filter(::fromSteamClient) + shortcuts).map { SteamGrid.target(it, context) } + list.map { SteamGrid.target(it, context) }
+        if (runCatching { SteamGrid.sync(context, targets) }.getOrDefault(false)) {
+            steam = steamGames(context, strictRead, arch, unreadable = unreadable)
+            shortcuts = SteamShortcuts.scan(context, steam, list, arch)
+        }
         val claimed = claimedFolders(steam)
         val own = list.filter { g ->
-            g.steamAppId != null || claimed.isEmpty() ||
+            g.steamAppId != null || !g.steamProgram || claimed.isEmpty() ||
                 (runCatching { g.folder.canonicalPath }.getOrDefault(g.folder.absolutePath) !in claimed &&
                     AddedGames.guestPath(context, g.folder).let { it == null || it !in claimed })
         }
         val played = shortcutsLastPlayed(SessionPrefs.steamRoot(context, arch))
-        return (steam + own.map { g -> addedGame(context, g, roots, played[g.appId] ?: 0L) }).distinctBy { it.gameId }
+        val addedGames = own.map { g -> addedGame(context, g, roots, played[g.appId] ?: 0L) }
+        return (steam + addedGames + shortcuts).distinctBy { it.gameId }
     }
 
     fun recordPlayed(context: Context, game: SteamGame) {
-        if (game.library == ADDED) recordPlayed(context, game.gameIdString)
+        if (game.library == ADDED || game.library == STEAM_SHORTCUT) recordPlayed(context, game.gameIdString)
     }
 
     fun recordPlayed(context: Context, gameId: String) {
@@ -289,6 +319,13 @@ object Library {
             id to time
         }?.toMap()
     }.getOrNull().orEmpty()
+
+    internal fun mergeQuickSteamGames(
+        quick: List<SteamGame>, previous: List<SteamGame>, claimed: Set<String>,
+    ): List<SteamGame> = (quick + previous.filter { game ->
+        game.library == STEAM_SHORTCUT || game.library == ADDED && (game.isAlternateProgram ||
+            game.gameFiles?.absolutePath.let { it == null || it !in claimed })
+    }).distinctBy { it.gameId }
 
     fun claimedFolders(steam: List<SteamGame>): Set<String> = steam.filter(::fromSteamClient).flatMap { g ->
         val dir = g.gameFiles ?: return@flatMap emptyList()
@@ -313,6 +350,7 @@ object Library {
                 source = g.source, storeId = g.storeId,
                 logo = art.logo,
                 installedAt = g.folder.lastModified(),
+                isAlternateProgram = !g.steamProgram,
             )
         }
 

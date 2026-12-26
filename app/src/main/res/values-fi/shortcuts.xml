@@ -2,6 +2,9 @@
 <resources>
     <string name="shortcuts_title">Fyysisten painikkeiden pikavalinnat</string>
     <string name="shortcuts_dd_menu">DroidDeck-valikko</string>
+    <string name="input_corner_tap">Avaa pelinsisäinen valikko kaksoisnapauttamalla oikeaa yläkulmaa</string>
+    <string name="input_trackpad_momentum">Ohjauslevyn liikehitaus</string>
+    <string name="input_trackpad_momentum_hint">Nopean pyyhkäisyn jälkeen osoitin jatkaa liikettä, kun nostat sormen</string>
     <string name="shortcuts_capture">Määritä: %1$s</string>
     <string name="shortcuts_press">Paina painiketta ja vapauta se. Määritys tallennetaan automaattisesti.</string>
     <string name="shortcuts_release">Jatka vapauttamalla painike.</string>

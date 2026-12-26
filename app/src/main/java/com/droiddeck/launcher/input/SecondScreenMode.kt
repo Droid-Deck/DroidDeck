@@ -23,11 +23,12 @@ enum class SecondScreenMode(val id: String, @StringRes val label: Int, val bindi
     COMPANION("companion", R.string.bottom_page_companion),
     STEAM_QAM("steam-qam", R.string.bottom_qam_title),
     ART("art", R.string.bottom_art_title),
+    FILES("files", R.string.fm_rail_title),
     DESKTOP("desktop", R.string.second_mode_desktop);
 
     val dashboardPanel: Boolean get() = this in dashboardPanels
 
-    val sessionPanel: Boolean get() = dashboardPanel || this == GUIDES || this == MIRROR || this == COMPANION || this == STEAM_QAM || this == ART
+    val sessionPanel: Boolean get() = dashboardPanel || this == GUIDES || this == FILES || this == MIRROR || this == COMPANION || this == STEAM_QAM || this == ART
 
     val controls: Boolean get() = this == CUSTOM_CONTROLS || bindings != null
 
@@ -67,6 +68,11 @@ enum class SecondScreenMode(val id: String, @StringRes val label: Int, val bindi
 data class SecondScreenDisplay(val id: Int, val label: String)
 
 object SecondScreenDisplays {
+    /** A monitor plugged back in gets a new display id, so the one the game was on is recognised by its label. */
+    fun replugged(selected: Int, label: String?, available: List<SecondScreenDisplay>, gameRequested: Boolean): Int =
+        if (!gameRequested || label == null || available.any { it.id == selected }) selected
+        else available.firstOrNull { it.label == label }?.id ?: selected
+
     fun selection(selected: Int, available: List<Int>, gameRequested: Boolean): Int =
         if (selected in available || gameRequested && selected >= 0) selected else available.firstOrNull() ?: -1
 

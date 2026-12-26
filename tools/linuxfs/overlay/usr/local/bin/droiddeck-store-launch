@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 
 import base64
 import binascii
@@ -9,6 +9,7 @@ import re
 import runpy
 import shlex
 import shutil
+import signal
 import stat
 import sys
 import time
@@ -20,6 +21,7 @@ from pathlib import Path
 
 LAUNCHER = ".droiddeck-launch.bat"
 SIDECAR = ".droiddeck-store.json"
+MAC_PROGRAM = ".app/contents/macos/"
 EPIC_CODE = ".droiddeck-epic-code"
 EPIC_ARGS = ".droiddeck-epic-args"
 EPIC_CLIENT = "/usr/local/bin/droiddeck-epic"
@@ -55,7 +57,7 @@ def find_store_game(argv, depth=MAX_DEPTH):
     for raw in argv:
         arg = raw.strip().strip('"').strip("'").replace("\\", "/")
         low = arg.lower()
-        if not (low.endswith(LAUNCHER) or low.endswith(".exe") or low.endswith(".bat")) or "/" not in arg:
+        if not (low.endswith(LAUNCHER) or low.endswith(".exe") or low.endswith(".bat") or MAC_PROGRAM in low) or "/" not in arg:
             continue
         folder = Path(arg).parent
         for _ in range(depth):
@@ -208,7 +210,7 @@ def reg_escape(value):
 def set_value(reg, key, name, value, now=None):
     if not reg.is_file():
         return False
-    line = '"%s"="%s"' % (name, reg_escape(value))
+    line = '"%s"=' % name + ("dword:%08x" % (value & 0xFFFFFFFF) if isinstance(value, int) else '"%s"' % reg_escape(value))
     inside, last = False, None
     for row in reg.read_text(errors="replace").splitlines():
         if row.startswith("["):
@@ -336,6 +338,17 @@ def battlenet(argv, env=os.environ):
     if not exe:
         return None
     return [BATTLENET, "launch", code] if code else [BATTLENET, "open"]
+
+
+def game_environment(env=os.environ):
+    """What Steam gave the wrapper, for a program that starts a game: the wrapper runs its helpers without Steam's overlay."""
+    env = dict(env)
+    preload, libraries = env.pop("DD_FULL_PRELOAD", ""), env.pop("DD_FULL_LIBRARY_PATH", None)
+    if preload:
+        env["LD_PRELOAD"] = preload
+        if libraries is not None:
+            env["LD_LIBRARY_PATH"] = libraries
+    return env
 
 
 def cloud_on(sidecar):
@@ -718,6 +731,7 @@ UBISOFT_LAUNCH = ".droiddeck-ubisoft.json"
 UBISOFT_SERVICE = Path("/usr/local/lib/droiddeck-ubisoft/droiddeck-upc.exe")
 UBISOFT_ASK_WAIT = 45.0
 UBISOFT_EXTRACT_WAIT = 300
+UBISOFT_SETUP_WAIT = 300.0
 # Ubisoft's own game-side runtime from the Connect installer, unmodified: the API and aux DLLs the
 # game's loader opens from InstallDir, the starter it re-executes into and its imports, and the overlay
 # DLLs uplay_r1.dll loads even with the overlay off (its startup fails without them).
@@ -726,6 +740,10 @@ UBISOFT_RUNTIME = ("uplay_r1.dll", "uplay_r164.dll", "uplay_aux_r1.dll", "uplay_
                    "UbisoftGameLauncher.exe", "UbisoftGameLauncher64.exe", "discord-rpc.x86.dll",
                    "discord-rpc.x64.dll", "steam_api.dll", "steam_api64.dll", "overlay.dll", "overlay64.dll")
 UBISOFT_VIEWS = ("[Software\\\\Ubisoft\\\\Launcher%s]", "[Software\\\\Wow6432Node\\\\Ubisoft\\\\Launcher%s]")
+UBISOFT_UNINSTALL_VIEWS = (
+    "[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Uplay]",
+    "[Software\\\\Wow6432Node\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Uplay]",
+)
 MIN_INSTALLER = 1 << 20
 
 
@@ -809,6 +827,11 @@ def register_ubisoft(folder, product, compat_data):
     for view in UBISOFT_VIEWS:
         set_value(reg, view % "", "InstallDir", UBISOFT_WINDOWS_DIR)
         set_value(reg, view % ("\\\\Installs\\\\%d" % product), "InstallDir", ubisoft_install_dir(folder))
+    for view in UBISOFT_UNINSTALL_VIEWS:
+        set_value(reg, view, "DisplayName", "Ubisoft Connect")
+        set_value(reg, view, "DisplayVersion", "160.0")
+        set_value(reg, view, "InstallLocation", UBISOFT_WINDOWS_DIR)
+        set_value(reg, view, "UninstallString", UBISOFT_WINDOWS_DIR + "Uninstall.exe")
     return "registered %d" % product
 
 
@@ -825,23 +848,14 @@ def expand_install_dir(text, folder):
 
 
 def manifest_value(values, folder, language):
-    """The value Connect writes for a manifest registry entry: the install folder, the entry for the
-    language being played, or the only entry there is."""
-    entries = [v for v in values if isinstance(v, dict)]
+    entries = [(str(v.get("name") or ""), str(v.get("value") or "").lower()) for v in values or [] if isinstance(v, dict)]
     if not entries:
         return None
-    for v in entries:
-        name = str(v.get("name") or "")
-        if "$INSTALL_DIR" in name:
-            return expand_install_dir(name, folder)
-    for v in entries:
-        if str(v.get("value") or "").lower() == language.lower():
-            return str(v.get("value"))
-    prefix = language.split("-")[0].lower()
-    for v in entries:
-        if str(v.get("value") or "").lower().split("-")[0] == prefix:
-            return str(v.get("value"))
-    return expand_install_dir(str(entries[0].get("value") or entries[0].get("name") or ""), folder)
+    wanted = language.lower()
+    prefix = wanted.split("-")[0]
+    data = next((data for matches in (lambda tag: tag == wanted, lambda tag: tag.split("-")[0] == prefix, lambda tag: not tag)
+                 for data, tag in entries if matches(tag)), entries[0][0])
+    return expand_install_dir(data, folder)
 
 
 def apply_manifest_registry(compat_data, registry, folder, language):
@@ -858,6 +872,10 @@ def apply_manifest_registry(compat_data, registry, folder, language):
         value = manifest_value(item.get("values"), folder, language)
         if value is None or not name:
             continue
+        if item.get("number"):
+            if not value.isdigit():
+                continue
+            value = int(value)
         reg = Path(compat_data) / "pfx" / target
         parts = subkey.split("\\")
         views = [parts]
@@ -897,6 +915,40 @@ def ubisoft_launch(folder, sidecar, product, compat_data, answer):
     }
 
 
+def ubisoft_setup_scripts(folder, sidecar, runs, compat_data, proton, language, wait=UBISOFT_SETUP_WAIT):
+    """Runs the batch files a manifest lists as install steps, once per install, from the game folder."""
+    if not proton or not Path(proton).is_file():
+        return []
+    results, late, spent = [], [], False
+    stamp = setup_stamp(sidecar) + " " + language
+    for number, item in enumerate(runs or []):
+        if not isinstance(item, dict):
+            continue
+        relative = str(item.get("exe") or "").replace("$INSTALL_DIR", "").replace("\\", "/").lstrip("/")
+        if not relative.lower().endswith((".bat", ".cmd")):
+            continue
+        script = find_case(folder, relative)
+        if script is None or not script.is_file() or not gog_inside(script, folder):
+            results.append("missing")
+            continue
+        args = touchup_args(str(item.get("arguments") or "").replace("$INSTALL_DIR", windows_path(str(folder)).rstrip("\\")), language, "")
+        command = [proton, "run", "cmd.exe", "/d", "/c", str(script.relative_to(folder)).replace("/", "\\")] + args
+        marker = setup_marker(Path(compat_data) / "pfx", "ubisoft-setup-%d" % number, sidecar)
+        slow = marker.with_name(marker.name + ".slow")
+        late.append((stamped(slow, stamp), len(results), marker, slow, command))
+        results.append("")
+    deadline = time.monotonic() + wait
+    for slowed, place, marker, slow, command in sorted(late, key=lambda script: script[:2]):
+        left = max(0.0, deadline - time.monotonic())
+        accept = ("ok", "exit-", "timeout") if slowed and not spent else ("ok", "exit-")
+        result = run_setup_once(marker, stamp, command, folder, "setup", left, accept)
+        if result == "timeout" and not spent and not slowed:
+            write_stamp(slow, stamp)
+        spent = spent or result != "done"
+        results[place] = result
+    return results
+
+
 def prepare_ubisoft(folder, sidecar, compat_data, launch_dir, proton="", ask_app=None):
     launch = folder / UBISOFT_LAUNCH
     try:
@@ -924,13 +976,17 @@ def prepare_ubisoft(folder, sidecar, compat_data, launch_dir, proton="", ask_app
     if not isinstance(answer, dict) or not answer.get("ok") or not answer.get("ticket"):
         reason = "timeout" if answer is None else str(answer.get("reason") or "refused")
         return "runtime %s, %s, session %s" % (runtime, registry, reason)
-    written = 0
-    if answer.get("registry") and wait_for_server(Path(compat_data) / "pfx"):
-        written = apply_manifest_registry(compat_data, answer.get("registry"), folder, str(answer.get("language") or "en-US"))
+    written, scripts = 0, []
+    if (answer.get("registry") or answer.get("installRuns")) and wait_for_server(Path(compat_data) / "pfx"):
+        language = str(answer.get("language") or "en-US")
+        written = apply_manifest_registry(compat_data, answer.get("registry"), folder, language)
+        if (Path(compat_data) / "pfx/system.reg").is_file():
+            scripts = ubisoft_setup_scripts(folder, sidecar, answer.get("installRuns"), compat_data, proton, language)
     tmp = launch.with_name(launch.name + ".tmp")
     tmp.write_text(json.dumps(ubisoft_launch(folder, sidecar, product, compat_data, answer)))
     os.replace(tmp, launch)
-    return "runtime %s, %s, %d manifest value(s), session ready" % (runtime, registry, written)
+    return "runtime %s, %s, %d manifest value(s), %ssession ready" % (
+        runtime, registry, written, "setup %s, " % " ".join(scripts) if scripts else "")
 
 BATTLENET_OPTIONS = "[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\Launch Options\\\\%s]"
 BATTLENET_ASK_WAIT = 45.0
@@ -1697,10 +1753,10 @@ def find_case(folder, relative):
     current = Path(folder)
     for part in [p for p in relative.replace("\\", "/").split("/") if p and p != "."]:
         exact = current / part
-        if exact.exists():
-            current = exact
-            continue
         try:
+            if exact.exists():
+                current = exact
+                continue
             current = next(c for c in current.iterdir() if c.name.lower() == part.lower())
         except (OSError, StopIteration):
             return None
@@ -1716,33 +1772,65 @@ def touchup_args(raw, locale, install):
         return raw.split()
 
 
-def ea_touchup(folder, sidecar, compat_data, proton, timeout=900):
-    extra = sidecar.get("extra") if isinstance(sidecar.get("extra"), dict) else {}
-    relative = str(extra.get("touchup") or "")
-    if not relative:
-        return "none"
-    exe = find_case(folder, relative)
-    if exe is None or not exe.is_file():
-        return "missing"
-    if not compat_data or not proton or not Path(proton).is_file():
-        return "no-proton"
-    pfx = Path(compat_data) / "pfx"
-    stamp = str(sidecar.get("installVersion") or "") + " " + str(sidecar.get("installedAt") or "")
-    marker = pfx / (".droiddeck-ea-touchup-" + re.sub(r"[^A-Za-z0-9._-]", "_", str(sidecar.get("id"))))
+def setup_stamp(sidecar):
+    return str(sidecar.get("installVersion") or "") + " " + str(sidecar.get("installedAt") or "")
+
+
+def setup_marker(pfx, name, sidecar):
+    return pfx / (".droiddeck-%s-%s" % (name, re.sub(r"[^A-Za-z0-9._-]", "_", str(sidecar.get("id")))))
+
+
+def end_group(leader):
     try:
-        if marker.is_file() and marker.read_text() == stamp:
-            return "done"
+        os.killpg(leader, signal.SIGKILL)
     except OSError:
         pass
-    args = touchup_args(str(extra.get("touchupArgs") or ""), str(extra.get("locale") or "en_US"), windows_path(str(folder)).rstrip("\\"))
+
+
+def run_in_group(command, cwd, output, timeout):
+    child = subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=output,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        code = child.wait(timeout=timeout)
+    except BaseException:
+        end_group(child.pid)
+        child.wait()
+        raise
+    if code < 0:
+        end_group(child.pid)
+    return code
+
+
+def stamped(marker, stamp):
+    try:
+        return marker.is_file() and marker.read_text() == stamp
+    except OSError:
+        return False
+
+
+def write_stamp(marker, stamp):
+    try:
+        marker.write_text(stamp)
+    except OSError:
+        pass
+
+
+def run_setup_once(marker, stamp, command, cwd, name, timeout, accept=("ok",)):
+    if stamped(marker, stamp):
+        return "done"
+    if timeout <= 0:
+        return "timeout"
+    try:
+        marker.unlink()
+    except OSError:
+        pass
     try:
         sink = tempfile.TemporaryFile()
     except OSError:
         sink = None
     try:
-        run = subprocess.run([proton, "run", str(exe)] + args, cwd=str(exe.parent), stdin=subprocess.DEVNULL,
-                             stdout=sink or subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=timeout)
-        result = "ok" if run.returncode == 0 else "exit-%d" % run.returncode
+        code = run_in_group(command, cwd, sink or subprocess.DEVNULL, timeout)
+        result = "ok" if code == 0 else "exit-%d" % code if code > 0 else "signal-%d" % -code
     except subprocess.TimeoutExpired:
         result = "timeout"
     except OSError:
@@ -1758,14 +1846,27 @@ def ea_touchup(folder, sidecar, compat_data, proton, timeout=900):
                 pass
             sink.close()
     for line in output.decode("utf-8", "replace").splitlines()[-200:]:
-        log("touchup: " + line)
-    if result != "ok":
+        log("%s: %s" % (name, line))
+    if not result.startswith(accept):
         return result
-    try:
-        marker.write_text(stamp)
-    except OSError:
-        pass
+    write_stamp(marker, stamp)
     return result
+
+
+def ea_touchup(folder, sidecar, compat_data, proton, timeout=900):
+    extra = sidecar.get("extra") if isinstance(sidecar.get("extra"), dict) else {}
+    relative = str(extra.get("touchup") or "")
+    if not relative:
+        return "none"
+    exe = find_case(folder, relative)
+    if exe is None or not exe.is_file():
+        return "missing"
+    if not compat_data or not proton or not Path(proton).is_file():
+        return "no-proton"
+    pfx = Path(compat_data) / "pfx"
+    marker = setup_marker(pfx, "ea-touchup", sidecar)
+    args = touchup_args(str(extra.get("touchupArgs") or ""), str(extra.get("locale") or "en_US"), windows_path(str(folder)).rstrip("\\"))
+    return run_setup_once(marker, setup_stamp(sidecar), [proton, "run", str(exe)] + args, exe.parent, "touchup", timeout)
 
 
 def write_licenses(compat_data, licenses):
@@ -1816,10 +1917,23 @@ STEAM_EA_LINK = re.compile(r"(?i)^steam2ea://launchgame/([0-9]+)")
 STEAM_EA_LAUNCHER = "droiddeck-ea-steam.bat"
 STEAM_EA_ENV = ".droiddeck-ea-steam-env"
 STEAM_EA_STATE = ".droiddeck-ea-steam.json"
+STEAM_EA_LISTED = ".droiddeck-ea-launcher.json"
 STEAM_EA_FALLBACK = "DROIDDECK_STEAM_EA_FALLBACK"
 STEAM_EA_CLIENT = "drive_c/Program Files/Electronic Arts/EA Desktop/EA Desktop/EADesktop.exe"
-STEAM_EA_OFFER = re.compile(r"^(Origin\.OFR\.[0-9]+\.[0-9]+)\.dat$", re.IGNORECASE)
+EA_DESKTOP_PARENT = "drive_c/Program Files/Electronic Arts/EA Desktop"
+EA_DESKTOP_MARKERS = ("EABackgroundService.exe", "EADesktop.exe")
+EA_DESKTOP_REG_RE = re.compile(r'(Electronic Arts\\\\EA Desktop\\\\)EA Desktop(\\\\|\\"|")', re.IGNORECASE)
+STEAM_EA_OFFER = re.compile(r"^(?:(Origin\.OFR\.[0-9]+\.[0-9]+)|(OFB-EAST|DR)([0-9]+))\.dat$", re.IGNORECASE)
 REPLACED = 13
+STEAM_EA_LOCALES = {
+    "arabic": ("ar_SA",), "brazilian": ("pt_BR",), "bulgarian": ("bg_BG",), "czech": ("cs_CZ",), "danish": ("da_DK",),
+    "dutch": ("nl_NL",), "english": ("en_US",), "finnish": ("fi_FI",), "french": ("fr_FR",), "german": ("de_DE",),
+    "greek": ("el_GR",), "hungarian": ("hu_HU",), "indonesian": ("id_ID",), "italian": ("it_IT",), "japanese": ("ja_JP",),
+    "koreana": ("ko_KR",), "latam": ("es_MX",), "malay": ("ms_MY",), "norwegian": ("no_NO", "nb_NO"), "polish": ("pl_PL",),
+    "portuguese": ("pt_PT",), "romanian": ("ro_RO",), "russian": ("ru_RU",), "schinese": ("zh_CN",), "spanish": ("es_ES",),
+    "swedish": ("sv_SE",), "tchinese": ("zh_TW", "zh_HK"), "thai": ("th_TH",), "turkish": ("tr_TR",), "ukrainian": ("uk_UA",),
+    "vietnamese": ("vi_VN",),
+}
 
 
 def steam_ea_link(argv):
@@ -1849,17 +1963,74 @@ def ea_manifest(folder):
     launcher = next((l for l in launchers if not l[2]), launchers[0] if launchers else None)
     version = root.find("buildMetaData/gameVersion")
     titles = {e.get("locale"): (e.text or "").strip() for e in root.iter("gameTitle") if e.get("locale")}
-    exe = None
-    if launcher is not None:
-        relative = re.sub(r"^\[[^\]]*\]", "", launcher[0]).replace("{installLocation}", "").lstrip("\\/")
-        exe = find_case(folder, relative)
+    if not titles:
+        titles = {e.get("locale"): (e.findtext("title") or "").strip() for e in root.iter("localeInfo") if e.get("locale")}
+    listed = [l.strip() for l in (root.findtext("installMetaData/locales") or "").split(",") if l.strip()]
     return {
         "contentIds": contents,
-        "exe": exe if exe is not None and exe.is_file() else None,
+        "exe": ea_program(folder, launcher[0]) if launcher is not None else None,
+        "launcher": launcher is not None,
         "parameters": launcher[1] if launcher else "",
-        "version": version.get("version", "") if version is not None else "",
+        "version": version.get("version", "") if version is not None else root.get("gameVersion", ""),
         "title": titles.get("en_US") or next(iter(titles.values()), "") or Path(folder).name,
+        "locales": listed or list(titles),
     }
+
+
+def ea_program(folder, launch_path):
+    relative = re.sub(r"^\[[^\]]*\]", "", launch_path).replace("{installLocation}", "").lstrip("\\/")
+    exe = find_case(folder, relative) if relative else None
+    try:
+        inside = exe is not None and exe.is_file() and exe.resolve().is_relative_to(Path(folder).resolve())
+        if inside and ".." in Path(relative.replace("\\", "/")).parts:
+            exe = Path(folder) / exe.resolve().relative_to(Path(folder).resolve())
+    except (OSError, RuntimeError):
+        inside = False
+    return exe if inside else None
+
+
+def ea_listed_launcher(offers, compat_data, launch_dir):
+    kept = Path(compat_data) / STEAM_EA_LISTED
+    try:
+        answer = ask(Path(launch_dir) / "stores", {"op": "ea-launcher", "store": "ea", "offers": offers}, timeout=20.0) if launch_dir else None
+    except OSError as error:
+        answer = {"reason": type(error).__name__}
+    if isinstance(answer, dict) and (answer.get("ok") or answer.get("reason") == "no-launcher"):
+        try:
+            if answer.get("ok"):
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                kept.write_text(json.dumps({"offers": offers, "launcher": answer}))
+            else:
+                kept.unlink(missing_ok=True)
+        except OSError as error:
+            log("steam ea: launcher details not kept (%s)" % type(error).__name__)
+        return answer
+    try:
+        known = json.loads(kept.read_text())
+        if known["offers"] == offers and known["launcher"]["ok"]:
+            if launch_dir:
+                log("steam ea: EA did not answer, using the launcher it named before")
+            return dict(known["launcher"], kept=True)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return answer
+
+
+def steam_ea_manifest(folder, compat_data, launch_dir):
+    manifest, offers = ea_manifest(folder), steam_ea_offers(folder)
+    if manifest is None:
+        return None
+    manifest["offers"] = offers
+    if manifest["launcher"] or not manifest["contentIds"] or not offers:
+        return manifest
+    answer = ea_listed_launcher(offers, compat_data, launch_dir)
+    if not isinstance(answer, dict) or not answer.get("ok"):
+        log("steam ea: no launcher from EA (%s)" % ((answer or {}).get("reason") or "no answer"))
+        return manifest
+    first = lambda chosen, known: [chosen] * (chosen in known) + [k for k in known if k != chosen]
+    return dict(manifest, launcher=True, kept=answer.get("kept") is True, exe=ea_program(folder, str(answer.get("path") or "")),
+                parameters=str(answer.get("parameters") or ""), offers=first(str(answer.get("offerId") or ""), offers),
+                contentIds=first(str(answer.get("contentId") or ""), manifest["contentIds"]))
 
 
 def steam_ea_offers(folder):
@@ -1868,7 +2039,28 @@ def steam_ea_offers(folder):
         names = sorted(p.name for p in loc.iterdir()) if loc is not None and loc.is_dir() else []
     except OSError:
         names = []
-    return [m.group(1) for m in map(STEAM_EA_OFFER.match, names) if m]
+    return ["Origin.OFR" + m.group(1)[10:] if m.group(1) else "%s:%s" % (m.group(2).upper(), m.group(3)) for m in map(STEAM_EA_OFFER.match, names) if m]
+
+
+def steam_game_language(folder, appid):
+    try:
+        text = decode_output((Path(folder).parent.parent / ("appmanifest_%s.acf" % appid)).read_bytes())
+    except OSError:
+        text = ""
+    found = re.search(r'"UserConfig"\s*\{[^{}]*?"language"\s*"([^"]+)"', text, re.IGNORECASE)
+    return found.group(1) if found else os.environ.get("DD_STEAM_LANGUAGE", "")
+
+
+def steam_ea_locale(available, language):
+    wanted = STEAM_EA_LOCALES.get(language.strip().lower(), ("en_US",))
+    for want in wanted:
+        exact = [l for l in available if l.casefold() == want.casefold()]
+        if exact:
+            return exact[0]
+    prefix = lambda l: l.casefold().split("_", 1)[0]
+    same = [l for l in available if prefix(l) == prefix(wanted[0])]
+    english = [l for l in available if prefix(l) == "en"]
+    return (same or english or ["en_US"])[0]
 
 
 def batch_text(value):
@@ -1876,7 +2068,8 @@ def batch_text(value):
 
 
 def batch_arguments(value):
-    return re.sub(r"[\x00-\x1f]+", " ", value).replace("%", "%%")
+    line = re.sub(r"[\x00-\x1f]+", " ", value).replace("%", "%%")
+    return re.sub(r'"[^"]*(?:"|$)|[&|<>^]', lambda found: found[0] if found[0][0] == '"' else "^" + found[0], line)
 
 
 def steam_ea_launcher(folder, exe, parameters, compat_data):
@@ -1918,7 +2111,7 @@ def steam_ea_fallback(compat_data):
     """Without the Steam client nothing else takes the link: start the game bare so it shows its own EA error.
     When even that cannot be set up, the launch fails (the session ends with an error) instead of passing the link on."""
     folder = Path(os.environ.get("STEAM_COMPAT_INSTALL_PATH") or os.getcwd())
-    manifest = ea_manifest(folder)
+    manifest = steam_ea_manifest(folder, compat_data, "")
     if manifest is None or manifest["exe"] is None:
         log("steam ea: %s has no EA launcher to start, the launch fails" % folder)
         return RAN_FAILED
@@ -1942,19 +2135,19 @@ def steam_ea_session(argv, compat_data, launch_dir):
     if (Path(compat_data) / "pfx" / STEAM_EA_CLIENT).is_file():
         log("steam ea: the EA app is installed in this prefix, left to it")
         return 0
-    manifest = ea_manifest(folder)
-    offers = steam_ea_offers(folder)
-    if manifest is None or manifest["exe"] is None or not manifest["contentIds"] or not offers:
+    manifest = steam_ea_manifest(folder, compat_data, launch_dir)
+    if manifest is None or manifest["exe"] is None or not manifest["contentIds"] or not manifest["offers"]:
         log("steam ea: %s has no EA manifest, launcher or offer, left to the EA app" % folder)
         return 0
     if not launch_dir:
         log("steam ea: no channel to DroidDeck, left to the EA app")
         return 0
-    exe = manifest["exe"]
+    exe, offers = manifest["exe"], manifest["offers"]
+    locale = steam_ea_locale(manifest["locales"], steam_game_language(folder, steam_ea_app_id(argv)))
     sidecar = {"store": "ea", "id": offers[0], "title": manifest["title"],
-               "extra": {"contentIds": ",".join(manifest["contentIds"]), "displayName": manifest["title"], "locale": "en_US"}}
+               "extra": {"contentIds": ",".join(manifest["contentIds"]), "displayName": manifest["title"], "locale": locale}}
     steam = {"folder": str(folder), "offers": offers, "contentIds": manifest["contentIds"], "title": manifest["title"],
-             "version": manifest["version"], "locale": "en_US", "exe": str(exe.relative_to(folder))}
+             "version": manifest["version"], "locale": locale, "exe": str(exe.relative_to(folder))}
     answer = prepare_ea(folder, sidecar, compat_data, launch_dir, steam)
     env = answer.get("env") if answer and answer.get("ok") else None
     if not isinstance(env, dict):
@@ -1973,7 +2166,7 @@ def steam_ea_session(argv, compat_data, launch_dir):
     except OSError as error:
         log("steam ea: launcher not written (%s), left to the EA app" % type(error).__name__)
         return 0
-    log("steam ea: %s starts %s directly as %s" % (manifest["title"], exe.name, game))
+    log("steam ea: %s starts %s directly as %s in %s" % (manifest["title"], exe.name, game, locale))
     steam_ea_cloud(launch_dir, "down", game, steam_ea_app_id(argv), folder)
     return REPLACED
 
@@ -1982,6 +2175,127 @@ def steam_ea_app_id(argv):
     link = steam_ea_link(argv)
     found = STEAM_EA_LINK.match(link.strip().strip('"')) if link else None
     return int(found.group(1)) if found else 0
+
+
+def _ea_version_key(name):
+    return tuple(int(part) for part in re.findall(r"\d+", name))
+
+
+def _ea_has_marker(folder):
+    return any(find_case(folder, marker) is not None for marker in EA_DESKTOP_MARKERS)
+
+
+def _find_versioned_ea_desktop(ea_parent):
+    candidates = []
+    try:
+        children = list(ea_parent.iterdir())
+    except OSError:
+        return None
+    for child in children:
+        if child.name.lower() == "ea desktop" or not child.is_dir():
+            continue
+        if any(ch in child.name for ch in ('\\', '"', "\n", "\r")):
+            continue
+        inner = find_case(child, "EA Desktop")
+        if inner is None or not inner.is_dir() or not _ea_has_marker(inner):
+            continue
+        try:
+            mtime = child.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        candidates.append((_ea_version_key(child.name), mtime, child.name, child, inner))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    return candidates[0][3], candidates[0][4]
+
+
+def repair_ea_desktop_dir(compat_data):
+    """EA's installer expects an unversioned EA Desktop\\EA Desktop junction pointing at the versioned folder.
+    If that junction failed to create (e.g. on an exFAT SD card), link it or rewrite system.reg/user.reg."""
+    if not compat_data:
+        return None
+    pfx = Path(compat_data) / "pfx"
+    ea_parent = pfx / EA_DESKTOP_PARENT
+    if not ea_parent.is_dir():
+        ea_parent = find_case(pfx, EA_DESKTOP_PARENT)
+        if ea_parent is None or not ea_parent.is_dir():
+            return None
+    existing = None
+    try:
+        existing = next((c for c in ea_parent.iterdir() if c.name.lower() == "ea desktop"), None)
+    except OSError:
+        return None
+    if existing is not None and existing.is_dir() and _ea_has_marker(existing):
+        return None
+    found = _find_versioned_ea_desktop(ea_parent)
+    if found is None:
+        return None
+    version_dir, inner_dir = found
+    rel_target = "%s/%s" % (version_dir.name, inner_dir.name)
+    can_link = existing is None
+    if existing is not None:
+        if existing.is_symlink() and not existing.exists():
+            try:
+                existing.unlink()
+                can_link = True
+            except OSError:
+                can_link = False
+        elif existing.is_dir() and not existing.is_symlink():
+            try:
+                if not any(existing.iterdir()):
+                    existing.rmdir()
+                    can_link = True
+            except OSError:
+                can_link = False
+    if can_link:
+        try:
+            os.symlink(rel_target, ea_parent / "EA Desktop")
+            return "linked EA Desktop -> %s" % rel_target
+        except OSError:
+            pass
+    if not wait_for_server(pfx):
+        return "server running, skipped registry repair"
+    total = 0
+    for name in ("system.reg", "user.reg"):
+        reg = pfx / name
+        if not reg.is_file():
+            continue
+        try:
+            original = reg.read_text(encoding="utf-8", errors="surrogateescape")
+        except OSError:
+            continue
+        updated, count = EA_DESKTOP_REG_RE.subn(
+            lambda m: m.group(1) + version_dir.name + "\\\\" + inner_dir.name + m.group(2),
+            original,
+        )
+        if count > 0 and updated != original:
+            tmp = None
+            try:
+                fd, tmp_name = tempfile.mkstemp(dir=reg.parent, prefix=reg.name + ".", suffix=".dd-new")
+                tmp = Path(tmp_name)
+                try:
+                    out = os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape")
+                except BaseException:
+                    os.close(fd)
+                    raise
+                with out:
+                    out.write(updated)
+                    out.flush()
+                    os.fsync(out.fileno())
+                try:
+                    shutil.copymode(reg, tmp)
+                except OSError:
+                    pass
+                os.replace(tmp, reg)
+                total += count
+            except OSError:
+                if tmp is not None:
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+    return "rewrote %d registry reference(s) to %s" % (total, rel_target) if total else None
 
 
 def steam_ea_cloud(launch_dir, way, game, app_id, folder):
@@ -2188,11 +2502,17 @@ def main(argv):
     command = battlenet(argv)
     if command is not None:
         log("battlenet " + " ".join(command[1:]))
-        return RAN if subprocess.call(command) == 0 else RAN_FAILED
+        return RAN if subprocess.call(command, env=game_environment()) == 0 else RAN_FAILED
     found = find_store_game(argv)
     if found is None:
+        compat_data = os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
         if steam_ea_link(argv):
-            return prepare_steam_ea(argv, os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/"), os.environ.get("DD_LAUNCH_DIR", ""))
+            rc = prepare_steam_ea(argv, compat_data, os.environ.get("DD_LAUNCH_DIR", ""))
+            if rc == 0:
+                status = repair_ea_desktop_dir(compat_data)
+                if status:
+                    log("ea desktop: " + status)
+            return rc
         return 0
     folder, sidecar = found
     store, game = str(sidecar.get("store")), str(sidecar.get("id"))
@@ -2211,11 +2531,12 @@ def main(argv):
     compat_data = os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
     prefix_id = os.path.basename(compat_data) if compat_data else ""
     launch_dir = os.environ.get("DD_LAUNCH_DIR", "")
-    if launch_dir and cloud_on(sidecar) and store != "ea":
+    mac = (sidecar.get("extra") or {}).get("platform") == "mac"
+    if launch_dir and cloud_on(sidecar) and store != "ea" and not mac:
         made = create_prefix(compat_data, os.environ.get("DD_STORE_PROTON", ""))
         if made != "present":
             log("cloud %s %s prefix=%s" % (store, game, made))
-    if store == "gog":
+    if store == "gog" and not mac:
         prepare_gog(sidecar, compat_data, launch_dir)
         log("gog registry: " + apply_gog_registry(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
         log("gog support data: " + gog_support_data(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
@@ -2281,7 +2602,7 @@ def main(argv):
         elif not launch_dir:
             log("epic launch id=%s code=no reason=no-channel" % game)
         else:
-            answer = ask(Path(launch_dir) / "stores", {"op": "epic-code", "store": store, "id": game, "prefix": prefix_id})
+            answer = ask(Path(launch_dir) / "stores", {"op": "epic-code", "store": store, "id": game, "prefix": prefix_id}, claim=True)
             if answer is None:
                 log("epic launch id=%s code=no reason=timeout" % game)
             else:

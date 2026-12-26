@@ -115,6 +115,23 @@ class EnhancedSessionLogShareTest {
         SessionLogShare.clear(app)
     }
 
+    @Test fun steamVrLaunchLogsAreSharedUnderTheirNames() {
+        val session = tmp.newFolder("2026-11-29-05-steam")
+        session.resolve("session.log").writeText("startup ok\n")
+        val steam = session.resolve("steam").apply { mkdirs() }
+        steam.resolve("droiddeck-steamvr-launch.log").writeText("downloading SteamVR (571 MB)\n")
+        steam.resolve("droiddeck-vrstartup.log").writeText("vrstartup ok\n")
+        steam.resolve("unknown-tool.log").writeText("other\n")
+
+        val zips = EnhancedSessionLogShare.create(app, session)
+
+        val names = zips.flatMap { zip -> ZipFile(zip).use { archive -> archive.entries().toList().map { it.name } } }
+        assertTrue(names.contains("${session.name}/steam/droiddeck-steamvr-launch.log"))
+        assertTrue(names.contains("${session.name}/steam/droiddeck-vrstartup.log"))
+        assertTrue(names.none { it.endsWith("/unknown-tool.log") })
+        SessionLogShare.clear(app)
+    }
+
     @Test fun oversizedFilesKeepBoundedBeginningAndTailAndDeclareTruncation() {
         val session = tmp.newFolder("2026-11-04-02-game")
         session.resolve("steam-7.log").writeText("begin\n" + "middle\n".repeat(100) + "tail\n")
@@ -291,6 +308,24 @@ class EnhancedSessionLogShareTest {
                 assertFalse(archive.entries().toList().any { it.name.endsWith(EnhancedDiagnostics.MANIFEST_FILE) })
             }
         }
+        SessionLogShare.clear(app)
+    }
+
+    @Test fun anInterruptedRecoverysNotesStayOutOfTheArchives() {
+        val session = tmp.newFolder("2026-11-04-09-steam")
+        session.resolve("session.log").writeText("safe\n")
+        session.resolve(SessionArtifacts.RECOVERY_COPIED).writeText("recovery-note 12 34 web.txt\n")
+
+        val zips = EnhancedSessionLogShare.create(app, session)
+
+        val shared = zips.flatMap { zip ->
+            ZipFile(zip).use { archive ->
+                archive.entries().toList().map { "${it.name}: ${archive.getInputStream(it).bufferedReader().readText()}" }
+            }
+        }
+        assertTrue("$shared", shared.any { it.endsWith("safe\n") })
+        assertFalse("$shared", shared.any { "recovery-note" in it })
+        assertTrue(session.resolve(SessionArtifacts.RECOVERY_COPIED).isFile)
         SessionLogShare.clear(app)
     }
 

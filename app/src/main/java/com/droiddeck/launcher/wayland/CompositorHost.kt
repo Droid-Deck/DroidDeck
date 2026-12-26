@@ -182,7 +182,14 @@ object CompositorHost {
         check(started) { "DroidDeck compositor is not running" }
         pauseVsync()
         attached = null
+        WaylandCompositor.nativeSetTickRate(0f)
         WaylandCompositor.nativeSetSurface(null)
+    }
+
+    /** The rate of the window's ticks; without a window a headset ticks the compositor at its own rate. */
+    @Synchronized
+    fun setTickRate(hz: Float) {
+        if (started) WaylandCompositor.nativeSetTickRate(if (attached != null) hz else 0f)
     }
 
     @Synchronized
@@ -191,6 +198,7 @@ object CompositorHost {
         if (surface != null && attached != null && attached !== surface) return
         attached = null
         pauseVsync()
+        WaylandCompositor.nativeSetTickRate(0f)
         WaylandCompositor.nativeSetSurface(null)
     }
 
@@ -226,4 +234,9 @@ object CompositorHost {
     }
 
     val isStarted: Boolean get() = started
+
+    fun unusableForNewSession(
+        sessionRunning: Boolean,
+        deviceUnusable: () -> Boolean = WaylandCompositor::displayDeviceUnusable,
+    ): Boolean = started && !sessionRunning && deviceUnusable()
 }

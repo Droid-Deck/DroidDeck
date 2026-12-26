@@ -37,6 +37,14 @@ import java.util.concurrent.TimeUnit
 open class GuestWorker : Service() {
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            if (code == QUIT && Binder.getCallingUid() == Process.myUid()) {
+                Process.killProcess(Process.myPid())
+                return true
+            }
+            if (code == PLACED && Binder.getCallingUid() == Process.myUid()) {
+                reply?.writeInt(if (awaitPlacement()) 1 else 0)
+                return true
+            }
             if (code != RUN) return super.onTransact(code, data, reply, flags)
             val argv = data.createStringArray() ?: return false
             val env = data.createStringArray() ?: return false
@@ -44,7 +52,7 @@ open class GuestWorker : Service() {
             val targets = data.createIntArray() ?: IntArray(fds.size) { it }
             val fillBinderFd = data.readInt() != 0
             val go = data.readFileDescriptor()
-            val nice = data.readInt()
+            val (nice, affinity) = readRunScheduling(data)
             val pid = Process.myPid()
             reply?.writeInt(pid)
             // Optional fixed-size receipt, on the exact local, non-exported worker's Binder.
@@ -76,7 +84,7 @@ open class GuestWorker : Service() {
                     byte(GO_TIMEOUT_MS) == 1 && Os.write(go.fileDescriptor, byteArrayOf(1), 0, 1) == 1 && byte(-1) == 1
                 }.getOrElse { why = it.toString(); false }
                 go.close()
-                if (committed) exec(argv, env, fds, targets, fillBinderFd, nice)
+                if (committed) exec(argv, env, fds, targets, fillBinderFd, nice, affinity)
                 else {
                     Log.w(TAG, "launch not committed ($why): not running ${argv.firstOrNull()}")
                     Process.killProcess(Process.myPid())
@@ -92,7 +100,7 @@ open class GuestWorker : Service() {
     }
 
     private fun exec(argv: Array<String>, env: Array<String>, fds: List<ParcelFileDescriptor?>, targets: IntArray, fillBinderFd: Boolean,
-                     nice: Int) {
+                     nice: Int, affinity: ByteArray?) {
         try {
             val top = targets.maxOrNull() ?: 2
             val (binderTop, binderFd, liveBinderFds) = keepBinderOpen(maxOf(BINDER_FDS, top + 1))
@@ -139,6 +147,10 @@ open class GuestWorker : Service() {
             // BIND_IMPORTANT is scheduled as the top app); the program and its threads would keep it and
             // run ahead of the game. They get the asker's priority instead, as a forked child would.
             runCatching { Process.setThreadPriority(nice) }
+            // Keep the asker's CPU affinity across handoff, as a forked child would inherit it.
+            if (affinity != null && affinity.isNotEmpty()) {
+                runCatching { com.droiddeck.launcher.session.ThreadSignals.setAffinity(affinity) }
+            }
             // Workers fork from Android's zygote with signal 36 (Android's platform profiler signal)
             // caught, which execve resets to SIG_DFL. Ignore it before execve so the launch shell,
             // BASH_ENV, PLACE_FDS, and the exec'd guest program all inherit SIG_IGN.
@@ -186,6 +198,13 @@ open class GuestWorker : Service() {
 
     companion object {
         const val RUN = IBinder.FIRST_CALL_TRANSACTION
+        /** Ends a worker that was given no program: only unbound, Android keeps it as a cached process. */
+        const val QUIT = IBinder.FIRST_CALL_TRANSACTION + 1
+        /** Answers 1 when a program run here gets the top app's share of the CPU ([misplaced]). */
+        const val PLACED = IBinder.FIRST_CALL_TRANSACTION + 2
+        // A new worker is usually moved within 90 ms
+        private const val PLACEMENT_MS = 150L
+        private const val PLACEMENT_STEP_MS = 5L
         /** An argument, or a variable's whole value, in an app launch: replaced by the number of its kept binder fd. */
         const val BINDER_FD_TOKEN = "@DDH_WORKER_BINDER_FD@"
         /** "target:fd ...": fds a guest's spawn shell moves into place after the exec. */
@@ -206,6 +225,38 @@ open class GuestWorker : Service() {
         fun isWorkerProcess(context: Context, process: String?): Boolean =
             process != null && process.startsWith(context.packageName + ":g") &&
                 process.substring(context.packageName.length + 2).all { it.isDigit() }
+
+        /**
+         * Whether a thread with this /proc cgroup file is the top app's by its cores but not by its CPU group.
+         * Android moves a new process to the top app's groups while the process, still starting, puts itself in the
+         * foreground CPU group. When its own move comes last it stays there, with all it starts, and the scheduler
+         * keeps the fastest core from it.
+         */
+        internal fun misplaced(cgroup: String): Boolean {
+            val groups = cgroup.lines().map { it.split(':', limit = 3) }.filter { it.size == 3 }
+            fun group(controller: String) = groups.firstOrNull { controller in it[1].split(',') }?.get(2)
+            return group("cpuset") == "/top-app" && (group("cpu") == "/foreground" || group("schedtune") == "/foreground")
+        }
+
+        /** False when this process's main thread, which becomes the program, is still [misplaced] after a moment. */
+        private fun awaitPlacement(): Boolean {
+            val pid = Process.myPid()
+            val end = android.os.SystemClock.elapsedRealtime() + PLACEMENT_MS
+            while (true) {
+                val cgroup = runCatching { File("/proc/self/task/$pid/cgroup").readText() }.getOrNull() ?: return true
+                if (!misplaced(cgroup)) return true
+                if (android.os.SystemClock.elapsedRealtime() >= end) return false
+                Thread.sleep(PLACEMENT_STEP_MS)
+            }
+        }
+
+        internal fun writeRunScheduling(data: Parcel, nice: Int, affinity: ByteArray?) {
+            data.writeInt(nice)
+            data.writeByteArray(affinity)
+        }
+
+        internal fun readRunScheduling(data: Parcel): Pair<Int, ByteArray?> =
+            data.readInt() to data.createByteArray()
     }
 }
 
@@ -453,11 +504,15 @@ object GuestWorkers {
         issued += session
         session
     }
+    internal data class MemoryHeadroom(val availBytes: Long, val thresholdBytes: Long, val lowMemory: Boolean)
+
     private val warming = java.util.concurrent.atomic.AtomicBoolean(false)
     private const val WARM_WORKERS = 2
     // A game's start hands off a burst of programs (Wine's services, the agent's checks) within a few
     // seconds: bound ahead while the client starts it, not forked while the game draws its first frames.
     private const val LAUNCH_WORKERS = 16
+    internal const val WORKER_HEADROOM_FLOOR_BYTES = 1L shl 30
+    internal const val WORKER_HEADROOM_STEP_BYTES = 384L shl 20
     private const val LAUNCH_MS = 20_000L
     @Volatile private var launchUntil = 0L
     private val launches = java.util.concurrent.atomic.AtomicInteger()
@@ -476,6 +531,25 @@ object GuestWorkers {
         // as bash's own startup: a file that is not there is skipped, and errexit does not end the shell in it
         "unset ${GuestWorker.BASH_ENV_VAR}; if [ -r \"\$BASH_ENV\" ]; then . \"\$BASH_ENV\" || :; fi; fi;"
 
+    /**
+     * A program that clears LD_PRELOAD still gets the hook back on a local exec (hook/env.c); without it
+     * the worker's shell resolves guest paths against Android's root and the exec fails with 127.
+     */
+    internal fun prepareHandoffEnvironment(
+        env: MutableMap<String, String>, root: File, file: String, argv: List<String>,
+    ) {
+        // Bionic's handoff.c moves loader variables into Android env's argv so the worker's glibc shell
+        // does not load them or translate the already-host-side program and working directory.
+        if (file == "/system/bin/env" && argv.firstOrNull() == file &&
+            argv.getOrNull(1)?.let { it.startsWith("LD_PRELOAD=") || it.startsWith("LD_LIBRARY_PATH=") } == true) return
+        val current = env["LD_PRELOAD"].orEmpty().split(':', ' ').filter { it.isNotEmpty() }
+        val hook = NativeGuest.HOOK.substringAfterLast('/')
+        if (current.any { it == hook || it.endsWith("/$hook") }) return
+        val session = NativeGuest.sessionEnvironment(root, emptyList(), "/usr/bin/bash", lseEmu = env["LSE_EMU"])
+        env["LD_PRELOAD"] = (listOfNotNull(session["LD_PRELOAD"]) + current).joinToString(":")
+        session["DDNATV_PRELOAD"]?.let { env.putIfAbsent("DDNATV_PRELOAD", it) }
+    }
+
     // Belt-and-suspenders alongside GuestWorker.exec ignoring signal 36 before execve; placed
     // before PLACE_FDS so deferred BASH_ENV also runs with signal 36 ignored.
     internal fun spawnArgs(cwd: String, file: String, argv: List<String>): List<String> =
@@ -491,6 +565,9 @@ object GuestWorkers {
     // Android sets a worker's main thread to THREAD_PRIORITY_TOP_APP_BOOST again each time the app returns to the top
     private const val TOP_APP_BOOST = -10
     private const val PRIORITY_CHECK_MS = 2000L
+    private const val MAX_REPLACED = 3
+    private const val CONNECT_MS = 10_000L
+    private const val REPLACEMENT_CONNECT_MS = 1_000L
     @Volatile private var keeper: Thread? = null
 
     /** The app, once [attach] or [serve] ran in its main process; null before. */
@@ -524,8 +601,9 @@ object GuestWorkers {
      * fds in [stdio] as its 0, 1 and 2. Returns its pid, or -1. Blocks: not for the main thread.
      * [onExit] runs once the process is gone.
      */
-    fun start(context: Context, argv: List<String>, env: List<String>, stdio: List<ParcelFileDescriptor>, onExit: (Int) -> Unit): Int =
-        start(context, argv, env, stdio, IntArray(stdio.size) { it }, onExit)
+    fun start(context: Context, argv: List<String>, env: List<String>, stdio: List<ParcelFileDescriptor>,
+              trackInWatchdog: Boolean = true, onExit: (Int) -> Unit): Int =
+        start(context, argv, env, stdio, IntArray(stdio.size) { it }, false, onExit, trackInWatchdog = trackInWatchdog)
 
     /** As [start], with the fds in [fds] placed at the numbers in [targets]. */
     fun start(context: Context, argv: List<String>, env: List<String>, fds: List<ParcelFileDescriptor>, targets: IntArray,
@@ -541,16 +619,16 @@ object GuestWorkers {
                       guest: Boolean, onExit: (Int) -> Unit, commit: (Int) -> Boolean = { true },
                       confirmed: () -> Boolean = { true }, owner: Int = session,
                       nice: Int = Process.getThreadPriority(Process.myTid()),
-                      testWorker: FrameAcquireWorkerProbe.Qualified? = null): Int {
+                      affinity: ByteArray? = null,
+                      testWorker: FrameAcquireWorkerProbe.Qualified? = null,
+                      trackInWatchdog: Boolean = true): Int {
         val app = context.applicationContext
         if (guest && owner <= stopped) {
             Log.w(TAG, (if (owner == 0) "a request naming no session" else "session $owner is stopping") +
                 ": not starting ${argv.firstOrNull()}")
             return -1
         }
-        val slot = takeWarm() ?: bind(app)?.takeIf { fresh ->
-            fresh.connected.await(10, TimeUnit.SECONDS).also { if (!it) release(app, fresh) }
-        } ?: run {
+        val slot = placedWorker(app) ?: run {
             Log.w(TAG, "no worker started for ${argv.firstOrNull()}")
             return -1
         }
@@ -576,9 +654,10 @@ object GuestWorkers {
             data.writeIntArray(targets)
             data.writeInt(if (guest) 0 else 1)
             data.writeFileDescriptor(go[0].fileDescriptor)
-            data.writeInt(nice)
+            GuestWorker.writeRunScheduling(data, nice, affinity)
             val service = checkNotNull(slot.service)
-            if (testWorker != null) data.writeInt(FrameAcquireWorkerProbe.RECEIPT_TAG)
+            val receipt = testWorker != null || trackInWatchdog
+            if (receipt) data.writeInt(FrameAcquireWorkerProbe.RECEIPT_TAG)
             check(service.transact(GuestWorker.RUN, data, reply, 0))
             // The worker has its own copy: with ours closed (and the request's, which holds one too),
             // a worker that gave up leaves no reader
@@ -586,7 +665,7 @@ object GuestWorkers {
             data = null
             go[0].close()
             val pid = reply.readInt()
-            val startTicks = if (testWorker != null) {
+            val startTicks = if (receipt) {
                 val size = reply.dataAvail()
                 if (size == FrameAcquireWorkerProbe.RECEIPT_BYTES)
                     FrameAcquireWorkerProbe.validReceipt(pid, reply.readInt(), reply.readLong(), size)
@@ -600,9 +679,20 @@ object GuestWorkers {
                 release(app, slot)
                 return -1
             }
+            // From the worker itself: /proc hides it from the app until it execs.
+            val track = trackInWatchdog && startTicks > 0L
+            if (trackInWatchdog && !track) {
+                Log.w(TAG, "worker ${slot.index} (pid $pid) sent no start time: watchdog cannot track ${argv.firstOrNull()}")
+            }
             // launching, not started yet: an end before the last word is reported only if the launch ran
             val live = synchronized(slots) {
-                (slots[slot.index] === slot && !stopping()).also { if (it) { slot.pid = pid; slot.launching = true } }
+                (slots[slot.index] === slot && !stopping()).also {
+                    if (it) {
+                        slot.pid = pid
+                        slot.launching = true
+                        if (track) HostWatchdog.trackWorker(slot.index, pid, startTicks)
+                    }
+                }
             }
             if (!live) {
                 Log.w(TAG, "worker ${slot.index} ended, or its session is stopping, before running ${argv.firstOrNull()}")
@@ -686,6 +776,37 @@ object GuestWorkers {
         return slot
     }
 
+    private fun freeWorker(app: Context, waitMs: Long): Slot? = takeWarm() ?: bind(app)?.takeIf { fresh ->
+        fresh.connected.await(waitMs, TimeUnit.MILLISECONDS).also { if (!it) release(app, fresh) }
+    }
+
+    /** A free worker in the top app's CPU group; after [MAX_REPLACED] others, or with none left, as it comes. */
+    private fun placedWorker(app: Context): Slot? {
+        var slot = freeWorker(app, CONNECT_MS) ?: return null
+        repeat(MAX_REPLACED) {
+            if (placed(slot.service)) return slot
+            val other = freeWorker(app, REPLACEMENT_CONNECT_MS) ?: return slot
+            Log.i(TAG, "worker ${slot.index} is not in the top app's CPU group: worker ${other.index} instead")
+            dismiss(app, slot)
+            slot = other
+        }
+        return slot
+    }
+
+    /** Whether [worker] is where a program should start; true when it cannot say. */
+    internal fun placed(worker: IBinder?): Boolean {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            worker?.transact(GuestWorker.PLACED, data, reply, 0) != true || reply.dataAvail() < Int.SIZE_BYTES || reply.readInt() != 0
+        } catch (e: android.os.RemoteException) {
+            true
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
     private fun takeWarm(): Slot? = synchronized(slots) {
         while (warm.isNotEmpty()) {
             val slot = warm.removeFirst()
@@ -694,28 +815,46 @@ object GuestWorkers {
         null
     }
 
-    /** Brings the warm workers back up to [warmTarget], one at a time, off the caller's thread. */
+    /** Brings the warm workers back up to [warmTarget], capped by live available memory, off the caller's thread. */
     private fun refill(app: Context) {
         if (warmTarget == 0 || !warming.compareAndSet(false, true)) return
         Thread({
             try {
                 while (true) {
-                    val missing = warmTarget - synchronized(slots) { warm.size }
+                    val headroom = memoryHeadroom(app)
+                    var excess = emptyList<Slot>()
+                    val missing = synchronized(slots) {
+                        val effective = warmCapForHeadroom(headroom, warmTarget)
+                        if (warm.size > effective) {
+                            excess = List(warm.size - effective) { warm.removeLast() }
+                            0
+                        } else {
+                            effective - warm.size
+                        }
+                    }
+                    if (excess.isNotEmpty()) {
+                        excess.forEach { dismiss(app, it) }
+                        break
+                    }
                     if (missing <= 0) break
                     // all at once: the zygote forks them in parallel
                     val fresh = (1..missing).mapNotNull { bind(app) }
                     if (fresh.isEmpty()) break
+                    var keptAny = false
                     for (slot in fresh) {
                         if (!slot.connected.await(10, TimeUnit.SECONDS)) {
                             release(app, slot)
                             continue
                         }
+                        val liveHeadroom = memoryHeadroom(app)
                         // decided once, under the lock: kept warm, or released
                         val kept = synchronized(slots) {
-                            (slots[slot.index] === slot && warmTarget > 0).also { if (it) warm.addLast(slot) }
+                            val cap = warmCapForHeadroom(liveHeadroom, warmTarget)
+                            (slots[slot.index] === slot && warmTarget > 0 && warm.size < cap).also { if (it) warm.addLast(slot) }
                         }
-                        if (!kept) release(app, slot)
+                        if (kept) keptAny = true else dismiss(app, slot)
                     }
+                    if (!keptAny) break
                 }
             } finally {
                 warming.set(false)
@@ -723,10 +862,33 @@ object GuestWorkers {
         }, "guest-worker-warm").apply { isDaemon = true; start() }
     }
 
-    /** A game is about to start: [LAUNCH_WORKERS] bound ahead, back to [WARM_WORKERS] once it is up. */
+    internal fun launchWorkersForHeadroom(headroom: MemoryHeadroom?): Int {
+        if (headroom == null) return LAUNCH_WORKERS
+        if (headroom.lowMemory) return WARM_WORKERS
+        val floor = maxOf(headroom.thresholdBytes, WORKER_HEADROOM_FLOOR_BYTES)
+        val spare = (headroom.availBytes - floor).coerceAtLeast(0L)
+        return (WARM_WORKERS + (spare / WORKER_HEADROOM_STEP_BYTES).toInt()).coerceIn(WARM_WORKERS, LAUNCH_WORKERS)
+    }
+
+    internal fun warmCapForHeadroom(headroom: MemoryHeadroom?, desired: Int): Int {
+        if (desired <= 0 || headroom == null) return desired
+        if (headroom.lowMemory) return 0
+        return minOf(desired, launchWorkersForHeadroom(headroom))
+    }
+
+    private fun memoryHeadroom(context: Context): MemoryHeadroom? = runCatching {
+        val info = ActivityManager.MemoryInfo()
+        val am = context.getSystemService(ActivityManager::class.java) ?: return null
+        am.getMemoryInfo(info)
+        if (info.availMem <= 0L && info.totalMem <= 0L) null
+        else MemoryHeadroom(info.availMem, info.threshold, info.lowMemory)
+    }.getOrNull()
+
+    /** A game is about to start: workers bound ahead, back to [WARM_WORKERS] once it is up. */
     fun expectLaunch(context: Context) {
         val app = context.applicationContext
-        val raised = synchronized(slots) { (warmTarget > 0).also { if (it) warmTarget = LAUNCH_WORKERS } }
+        val target = launchWorkersForHeadroom(memoryHeadroom(app))
+        val raised = synchronized(slots) { (warmTarget > 0).also { if (it) warmTarget = target } }
         if (!raised) return
         launchUntil = android.os.SystemClock.elapsedRealtime() + LAUNCH_MS
         val launch = launches.incrementAndGet()
@@ -739,15 +901,31 @@ object GuestWorkers {
             }
             if (launches.get() != launch) return@Thread
             val extra = synchronized(slots) {
-                if (warmTarget != LAUNCH_WORKERS) emptyList()
+                if (warmTarget <= WARM_WORKERS) emptyList()
                 else {
                     warmTarget = WARM_WORKERS
                     List((warm.size - WARM_WORKERS).coerceAtLeast(0)) { warm.removeLast() }
                 }
             }
-            extra.forEach { release(app, it) }
+            extra.forEach { dismiss(app, it) }
             refill(app)
         }, "guest-worker-launch").apply { isDaemon = true; start() }
+    }
+
+    /** Ends a worker no program was given to. Its death then releases the slot, as a program's end does. */
+    private fun dismiss(app: Context, slot: Slot) {
+        if (!quit(slot.service)) release(app, slot)
+    }
+
+    internal fun quit(worker: IBinder?): Boolean {
+        val data = Parcel.obtain()
+        return try {
+            worker?.transact(GuestWorker.QUIT, data, null, IBinder.FLAG_ONEWAY) == true
+        } catch (e: android.os.RemoteException) {
+            false
+        } finally {
+            data.recycle()
+        }
     }
 
     private fun release(app: Context, slot: Slot) {
@@ -755,7 +933,12 @@ object GuestWorkers {
         val removed = synchronized(slots) {
             warm.remove(slot)
             if (slot.launching) slot.endedLaunching = true else report = slot.started
-            (slots[slot.index] === slot).also { if (it) slots[slot.index] = null }
+            (slots[slot.index] === slot).also {
+                if (it) {
+                    slots[slot.index] = null
+                    if (slot.pid > 1) HostWatchdog.clearWorker(slot.index, slot.pid)
+                }
+            }
         }
         if (!removed) return
         runCatching { app.unbindService(slot.connection) }
@@ -847,7 +1030,7 @@ object GuestWorkers {
                 if (of != session) emptyList() else { warmTarget = 0; warm.toList().also { warm.clear() } }
             }
         }
-        context?.let { app -> drained.forEach { release(app, it) } }
+        context?.let { app -> drained.forEach { dismiss(app, it) } }
         FrameAcquireWorkerProbe.revoke(of)
         val pids = guestPids(of)
         if (pids.isNotEmpty()) {
@@ -1033,6 +1216,7 @@ object GuestWorkers {
                 out.write("error no guest root or program\n".toByteArray())
                 return
             }
+            prepareHandoffEnvironment(env, root, file, argv)
             val shell = listOf("/usr/bin/bash", "/bin/bash").first { File(root, it.removePrefix("/")).isFile }
             val args = spawnArgs(cwd, file, argv)
             val command = NativeGuest.command(root, shell, args)
@@ -1069,10 +1253,12 @@ object GuestWorkers {
             // A request that names none is refused (start() runs nothing for session 0): the hook and
             // droiddeck-spawn always name it, and which session's it is cannot be told otherwise.
             val owner = ownerOf(request.optInt("session", 0).coerceAtLeast(0))
-            // The sender is the forked child (or droiddeck-spawn): its priority is the one the program would inherit
-            val nice = runCatching { Process.getThreadPriority(client.peerCredentials.pid) }.getOrDefault(Process.THREAD_PRIORITY_DEFAULT)
+            // The sender is the forked child (or droiddeck-spawn): its priority and CPU affinity are what the program would inherit.
+            val peerPid = client.peerCredentials.pid
+            val nice = runCatching { Process.getThreadPriority(peerPid) }.getOrDefault(Process.THREAD_PRIORITY_DEFAULT)
+            val affinity = if (peerPid > 0) runCatching { com.droiddeck.launcher.session.ThreadSignals.getAffinity(peerPid) }.getOrNull() else null
             val testWorker = FrameAcquireWorkerProbe.match(owner, root, file, argv, ack)
-            val pid = start(app, command, env.map { (k, v) -> "$k=$v" }, programFds, targets, true, owner = owner, nice = nice, onExit = { code ->
+            val pid = start(app, command, env.map { (k, v) -> "$k=$v" }, programFds, targets, true, owner = owner, nice = nice, affinity = affinity, onExit = { code ->
                 if (testWorker != null && worker > 1) FrameAcquireWorkerProbe.revoke(owner, worker)
                 status = code
                 if (table != null && slot >= 0) reportExit(table, slot, code, parent, child, worker)

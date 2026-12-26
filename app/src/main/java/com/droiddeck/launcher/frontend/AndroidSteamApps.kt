@@ -27,7 +27,7 @@ import java.util.zip.CRC32
 internal object AndroidSteamApps {
     const val MIN_ANDROID = 35
     private const val TAG = "AndroidSteamApps"
-    private const val LAUNCHER = "/usr/local/bin/droiddeck-android-app"
+    const val LAUNCHER = "/usr/local/bin/droiddeck-android-app"
     private val packagePattern = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")
 
     private fun prefs(context: Context) =
@@ -43,6 +43,18 @@ internal object AndroidSteamApps {
     }
 
     fun supports(pkg: String): Boolean = Build.VERSION.SDK_INT >= MIN_ANDROID && packagePattern.matches(pkg)
+
+    fun running(proc: File): Boolean? {
+        val pids = proc.list().orEmpty().filter { it.all(Char::isDigit) }
+        val programs = pids.map { pid ->
+            runCatching { File(proc, "$pid/cmdline").readText() }.getOrElse { if (File(proc, pid).exists()) null else "" }
+        }
+        return when {
+            programs.any { program -> program?.split('\u0000')?.any { it.endsWith(LAUNCHER) } == true } -> true
+            programs.isEmpty() || null in programs -> null
+            else -> false
+        }
+    }
 
     private data class Artwork(val slot: String, val width: Int, val height: Int, val iconSize: Float = 0f)
 

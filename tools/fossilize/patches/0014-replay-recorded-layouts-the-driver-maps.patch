@@ -1,0 +1,234 @@
+Replay recorded pipeline layouts with more descriptor sets than the driver
+reports when the driver maps them. A separate process asks the driver once per
+run: it has to refuse one used set above its limit and accept 32 sets of which
+the limit is used. Any other answer, a crash or no answer in 5 seconds keeps the
+limit. Layouts above 32 sets or above the limit in used sets are still skipped,
+and so are downloaded ones.
+
+diff --git a/cli/fossilize_replay.cpp b/cli/fossilize_replay.cpp
+index d4a3dc2..a062be5 100644
+--- a/cli/fossilize_replay.cpp
++++ b/cli/fossilize_replay.cpp
+@@ -247,6 +247,7 @@ static thread_local unsigned worker_thread_index;
+ enum MemoryConstants
+ {
+ 	NUM_MEMORY_CONTEXTS = 4,
++	MAX_MAPPED_SETS = 32,
+ 	SHADER_MODULE_MEMORY_CONTEXT = NUM_MEMORY_CONTEXTS - 1,
+ 	PARENT_PIPELINE_MEMORY_CONTEXT = NUM_MEMORY_CONTEXTS - 2,
+ 	NUM_PIPELINE_MEMORY_CONTEXTS = NUM_MEMORY_CONTEXTS - 2
+@@ -669,6 +670,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 
+ 		bool fail_on_pipeline_compile_required = false;
+ 		bool skip_pipelines_on_compile_required = false;
++		bool maps_descriptor_sets = false;
+ 	};
+ 
+ 	struct DeferredGraphicsInfo
+@@ -2049,6 +2051,33 @@ struct ThreadedReplayer : StateCreatorInterface
+ 	Application original, recorded;
+ 	bool have_original = false;
+ 	bool reading_recording = false;
++	unordered_set<Hash> recorded_layouts;
++	unordered_set<VkDescriptorSetLayout> slotless_layouts;
++
++	static bool is_slotless(const VkDescriptorSetLayoutCreateInfo &info)
++	{
++		const VkDescriptorSetLayoutCreateFlags slot_flags =
++				VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT |
++				VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
++		if (info.bindingCount == 0)
++			return true;
++		return !(info.flags & slot_flags) &&
++		       all_of(info.pBindings, info.pBindings + info.bindingCount, [](const VkDescriptorSetLayoutBinding &binding) {
++			       return binding.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC ||
++			              binding.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
++		       });
++	}
++
++	bool fits_mapped_sets(const VkPipelineLayoutCreateInfo &info) const
++	{
++		if (info.setLayoutCount > MAX_MAPPED_SETS)
++			return false;
++		uint32_t slots = info.setLayoutCount;
++		if (!(info.flags & VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT))
++			slots -= uint32_t(count_if(info.pSetLayouts, info.pSetLayouts + info.setLayoutCount,
++			                           [&](VkDescriptorSetLayout set) { return slotless_layouts.count(set) != 0; }));
++		return slots <= device->get_gpu_properties().limits.maxBoundDescriptorSets;
++	}
+ 
+ 	void set_application_info(Hash, const VkApplicationInfo *app, const VkPhysicalDeviceFeatures2 *features) override
+ 	{
+@@ -2319,6 +2348,10 @@ struct ThreadedReplayer : StateCreatorInterface
+ 			layouts[index] = *layout;
+ 		}
+ 
++		if (is_slotless(*create_info))
++			slotless_layouts.insert(*layout);
++		else
++			slotless_layouts.erase(*layout);
+ 		return true;
+ 	}
+ 
+@@ -2327,7 +2360,10 @@ struct ThreadedReplayer : StateCreatorInterface
+ 		if (get_per_thread_data().expected_tag != RESOURCE_PIPELINE_LAYOUT)
+ 			return false;
+ 
+-		if (!device->get_feature_filter().pipeline_layout_is_supported(create_info))
++		VkPipelineLayoutCreateInfo checked = *create_info;
++		if (opts.maps_descriptor_sets && recorded_layouts.count(index) && fits_mapped_sets(*create_info))
++			checked.setLayoutCount = (std::min)(checked.setLayoutCount, device->get_gpu_properties().limits.maxBoundDescriptorSets);
++		if (!device->get_feature_filter().pipeline_layout_is_supported(&checked))
+ 		{
+ 			LOGW("Pipeline layout %016" PRIx64 " is not supported. Skipping.\n", index);
+ 			return false;
+@@ -4349,6 +4385,29 @@ static void populate_blob_hash_set(std::unordered_set<Hash> &hashes, ResourceTag
+ 		hashes.insert(h);
+ }
+ 
++static bool is_recording(const char *path)
++{
++	const char *prefix = "steamapprun_pipeline_cache.";
++	return Path::basename(path).find(prefix) == 0 || Path::basename(Path::basedir(path)).find(prefix) == 0;
++}
++
++static unordered_set<Hash> recorded_pipeline_layouts(DatabaseInterface &resolver, const vector<const char *> &databases)
++{
++	unordered_set<Hash> layouts;
++	for (size_t i = 0; i < databases.size(); i++)
++	{
++		auto *db = resolver.has_sub_databases() ? resolver.get_sub_database(unsigned(i + 1)) : &resolver;
++		size_t count = 0;
++		if (!is_recording(databases[i]) || !db ||
++		    !db->get_hash_list_for_resource_tag(RESOURCE_PIPELINE_LAYOUT, &count, nullptr))
++			continue;
++		vector<Hash> hashes(count);
++		if (db->get_hash_list_for_resource_tag(RESOURCE_PIPELINE_LAYOUT, &count, hashes.data()))
++			layouts.insert(hashes.begin(), hashes.end());
++	}
++	return layouts;
++}
++
+ // Steam's download can contain unrelated profiles whose hashes sort before the game's recording.
+ static unordered_set<Hash> recorded_applications(DatabaseInterface &resolver, const vector<const char *> &databases)
+ {
+@@ -4359,9 +4418,7 @@ static unordered_set<Hash> recorded_applications(DatabaseInterface &resolver, co
+ 	size_t most_pipelines = 0;
+ 	for (size_t i = 0; i < databases.size(); i++)
+ 	{
+-		const char *prefix = "steamapprun_pipeline_cache.";
+-		if (Path::basename(databases[i]).find(prefix) != 0 &&
+-		    Path::basename(Path::basedir(databases[i])).find(prefix) != 0)
++		if (!is_recording(databases[i]))
+ 			continue;
+ 
+ 		auto *db = resolver.get_sub_database(unsigned(i + 1));
+@@ -4529,6 +4586,8 @@ static int run_normal_process(ThreadedReplayer &replayer, const vector<const cha
+ 		unordered_set<Hash> recordings;
+ 		if (tag == RESOURCE_APPLICATION_INFO && resource_hashes.size() > 1)
+ 			recordings = recorded_applications(*resolver, databases);
++		else if (tag == RESOURCE_PIPELINE_LAYOUT)
++			replayer.recorded_layouts = recorded_pipeline_layouts(*resolver, databases);
+ 
+ 		auto &per_thread_data = replayer.get_per_thread_data();
+ 		per_thread_data.expected_tag = tag;
+diff --git a/cli/fossilize_replay_linux.hpp b/cli/fossilize_replay_linux.hpp
+index 035300a..58792ea 100644
+--- a/cli/fossilize_replay_linux.hpp
++++ b/cli/fossilize_replay_linux.hpp
+@@ -1110,6 +1110,84 @@ static bool replay_made_progress()
+ 	       block->cached_raytracing.load(std::memory_order_relaxed) != 0;
+ }
+ 
++static constexpr int EXIT_MAPS_SETS = 76;
++static constexpr unsigned PROBE_TIMEOUT_MS = 5000;
++
++static bool device_maps_descriptor_sets(const VulkanDevice::Options &opts)
++{
++	VulkanDevice device;
++	if (!device.init_device(opts))
++		return false;
++
++	const uint32_t limit = device.get_gpu_properties().limits.maxBoundDescriptorSets;
++	if (limit + 1 >= MAX_MAPPED_SETS)
++		return false;
++
++	auto create_set = [&](uint32_t bindings, VkDescriptorType type) {
++		const VkDescriptorSetLayoutBinding binding = { 0, type, 1, VK_SHADER_STAGE_ALL, nullptr };
++		VkDescriptorSetLayoutCreateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
++		info.bindingCount = bindings;
++		info.pBindings = &binding;
++		VkDescriptorSetLayout set = VK_NULL_HANDLE;
++		if (vkCreateDescriptorSetLayout(device.get_device(), &info, nullptr, &set) != VK_SUCCESS)
++			return VkDescriptorSetLayout(VK_NULL_HANDLE);
++		return set;
++	};
++	auto create_layout = [&](const vector<VkDescriptorSetLayout> &sets) {
++		VkPipelineLayoutCreateInfo info = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
++		info.setLayoutCount = uint32_t(sets.size());
++		info.pSetLayouts = sets.data();
++		VkPipelineLayout layout = VK_NULL_HANDLE;
++		return vkCreatePipelineLayout(device.get_device(), &info, nullptr, &layout);
++	};
++
++	const auto used = create_set(1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
++	const auto dynamic = create_set(1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC);
++	const auto empty = create_set(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
++	if (used == VK_NULL_HANDLE || dynamic == VK_NULL_HANDLE || empty == VK_NULL_HANDLE)
++		return false;
++
++	if (create_layout(vector<VkDescriptorSetLayout>(limit + 1, used)) >= VK_SUCCESS)
++		return false;
++
++	vector<VkDescriptorSetLayout> mapped(MAX_MAPPED_SETS, empty);
++	mapped.front() = dynamic;
++	fill(mapped.end() - limit, mapped.end(), used);
++	return create_layout(mapped) == VK_SUCCESS;
++}
++
++static bool probe_descriptor_set_mapping(const VulkanDevice::Options &opts)
++{
++	const pid_t parent = getpid();
++	const pid_t pid = fork();
++	if (pid < 0)
++		return false;
++	if (pid == 0)
++	{
++		prctl(PR_SET_PDEATHSIG, SIGKILL);
++		if (getppid() != parent)
++			_exit(EXIT_FAILURE);
++		setenv("MESA_SHADER_CACHE_DISABLE", "true", 1);
++		_exit(device_maps_descriptor_sets(opts) ? EXIT_MAPS_SETS : EXIT_FAILURE);
++	}
++
++	int status = 0;
++	pid_t reaped = 0;
++	for (unsigned waited = 0; waited < PROBE_TIMEOUT_MS && reaped == 0; waited += 10)
++	{
++		reaped = waitpid(pid, &status, WNOHANG);
++		if (reaped == 0)
++			usleep(10000);
++	}
++	if (reaped == 0)
++	{
++		kill(pid, SIGKILL);
++		while (waitpid(pid, &status, 0) < 0 && errno == EINTR);
++		return false;
++	}
++	return reaped == pid && WIFEXITED(status) && WEXITSTATUS(status) == EXIT_MAPS_SETS;
++}
++
+ static int run_master_process(const VulkanDevice::Options &opts,
+                               const ThreadedReplayer::Options &replayer_opts,
+                               const vector<const char *> &databases,
+@@ -1125,6 +1203,10 @@ static int run_master_process(const VulkanDevice::Options &opts,
+ 	// Split shader cache overhead across all processes.
+ 	Global::base_replayer_options.shader_cache_size_mb /= max(Global::base_replayer_options.num_threads, 1u);
+ 	Global::base_replayer_options.num_threads = 1;
++	Global::base_replayer_options.maps_descriptor_sets =
++			!opts.null_device && any_of(databases.begin(), databases.end(), is_recording) && probe_descriptor_set_mapping(opts);
++	if (Global::base_replayer_options.maps_descriptor_sets)
++		LOGI("Driver maps descriptor sets above its limit.\n");
+ 
+ 	// Try to map the shared control block.
+ 	if (shmem_fd >= 0)

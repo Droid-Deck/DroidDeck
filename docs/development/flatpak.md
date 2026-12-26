@@ -54,11 +54,16 @@ The spawner also adds what the rootfs gives its own programs:
   (`MESA_LOADER_DRIVER_OVERRIDE=zink`). This is skipped for an app drawing into a window on the
   desktop, which KWin composites in software and where Zink cannot present.
 - **Controllers.** The libraries in the rootfs's `/etc/ld.so.preload` (the session shim and the
-  fake evdev reader) go in through `LD_PRELOAD`, with the session's `dev` directory.
+  fake evdev reader) go in through `LD_PRELOAD`, with the session's `dev` directory. The native
+  launch lists them in `DDNATV_PRELOAD` too, so the hook loads after them, as in the session.
 - **Browsers.** Firefox's child sandboxes are switched off (`MOZ_DISABLE_*_SANDBOX`), and
   Chromium and Electron apps use zypak's mimic strategy (`ZYPAK_ZYGOTE_STRATEGY_SPAWN=0`). The
   Flatpak portal's Spawn refuses a caller whose `/proc/<pid>/root` holds no `.flatpak-info`,
   and a proot sandbox's root is the host's.
+- **Audio.** The session's sound server is PulseAudio, and Flatpak binds its socket in for apps that ask
+  for it. An app that pins SDL to PipeWire (`SDL_AUDIODRIVER=pipewire`, as Chiaki-ng's does) gets
+  `pulseaudio` in its place when that socket is there. Otherwise SDL finds no PipeWire server and the
+  app quits at start.
 - **CPU.** `/proc/cpuinfo` without the cores' part numbers. Snapdragon's ARMv9 cores imply SVE2
   to LLVM, Qualcomm leaves SVE off, and llvmpipe's first shader died with SIGILL.
 
@@ -68,10 +73,33 @@ The front end starts an app as a run-mode session of `droiddeck-flatpak-run <app
 screen under gamescope. Under gamescope it passes `--nosocket=wayland --socket=x11` and sets
 `XDG_SESSION_TYPE=x11`. Otherwise Flatpak finds the app compositor's `wayland-0` and the window
 opens behind gamescope. gamescope's own Wayland socket is no alternative: Chromium on Wayland
-asks the render node it names for a DRM version, which KGSL cannot give, and aborts. The
-launcher also starts a session bus when there is none. On the Linux desktop, the apps' exported
+asks the render node it names for a DRM version, which KGSL cannot give, and aborts. Apps that
+ship gamescope's WSI layer (Moonlight lists the host's in its manifest) run it with
+`DISABLE_GAMESCOPE_WSI=1`: the layer moves X11 swapchains onto that Wayland socket, and inside
+the sandbox it stopped Moonlight at its first swapchain with "Creating swapchain for
+non-Gamescope swapchain". Without the layer Mesa waits for Xwayland before presenting again
+(`vk_xwayland_wait_ready=true`), as gamescope turns that wait off for its children. The
+launcher also starts a session bus when there is none.
+
+Flatpak's `host` permission skips `/root`,
+since a desktop's homes live under `/home`, but the session's home is `/root`. An app granted `host`
+and not `home` is therefore also given `home` in the same mode, which brings in the session's mounts
+there, such as `/root/ROMs`. A `host` mode given at launch wins over the stored one. It is not given
+when the app's permissions, a stored override or the launch arguments already grant or deny `home`
+or the session's home path (`/root`, `~`), or the launch arguments deny `host`. The permissions
+are read from the deployment being launched, with the same `--arch`, `--branch` and installation options.
+With `--sandbox`, Flatpak drops the stored permissions and overrides, so only the launch arguments count.
+`flatpak info` cannot read another commit's permissions, so a `--commit` launch gets no `home` grant.
+The GPU wrapper checks that commit's deployment, in the branch directory or, for a commit an update
+retired while in use, in the installation's `.removed/<app id>-<commit>`, as Flatpak resolves it.
+On the Linux desktop, the apps' exported
 menu entries appear in Plasma's launcher. Games are wrapped through `droiddeck-gpu` like the
 rootfs's own, since the desktop composites in software.
+
+Other menu entries run plain `flatpak run`, which would leave an app granted `host` with an empty
+home. `droiddeck-flatpak-home`, run when the desktop starts and after DroidDeck installs an app,
+stores the same `home` grant as a per-app override under the same conditions, so
+`flatpak override --user --nofilesystem=home <app>` turns it off.
 
 ## The store
 
@@ -93,6 +121,7 @@ comment and icon come from the image's own desktop entry. A menu entry goes to
 `droiddeck-appimage-run` starts it:
 
 - `APPIMAGE` stays unset, so apps don't offer to add themselves to the menu or update in place.
+- `DROIDDECK_APP_DIR` is exported with the imported entry directory (`/opt/appimages/user/<id>`), so an app that writes a Steam shortcut or relaunches itself can run `/usr/local/bin/droiddeck-appimage-run "$DROIDDECK_APP_DIR"`.
 - Firefox forks get the same sandbox switches as Flatpaks.
 - Electron apps (a `chrome-sandbox` beside them) get `--no-sandbox` and X11.
 - A session bus is started when the session has none.

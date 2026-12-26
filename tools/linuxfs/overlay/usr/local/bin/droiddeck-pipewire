@@ -74,6 +74,24 @@ stop() {
     rm -f "$state/pids" "$state/default-sink.feed"
 }
 
+# Starts a program and lists it in the pids file, in a process of its own when the session has
+# workers (docs/phantom-processes.md). The pid listed is one that `stop`, another process, can signal.
+start_apart() {
+    if [ "${DD_SPAWN_DAEMONS:-1}" = 1 ] && [ -n "${DD_SPAWN:-}" ] && [ -x /usr/local/bin/droiddeck-spawn ]; then
+        rm -f "$state/spawned"
+        rc=0
+        /usr/local/bin/droiddeck-spawn --pid-file "$state/spawned" -- "$@" || rc=$?
+        [ ! -s "$state/spawned" ] || { echo "$(cat "$state/spawned")" >> "$state/pids"; rm -f "$state/spawned"; }
+        # 3: started, pid unknown
+        case $rc in 0 | 3) return 0 ;; esac
+    fi
+    # a background job's stdin is /dev/null unless redirected on the command itself
+    exec 7<&0
+    "$@" <&7 7<&- &
+    echo $! >> "$state/pids"
+    exec 7<&-
+}
+
 sink_spec() {
     pactl list short sinks 2>/dev/null | awk -F '\t' -v name="$1" '$2 == name { print $4; exit }'
 }
@@ -173,16 +191,20 @@ start)
         feed=$state/default-sink.feed
         rm -f "$feed"
         if mkfifo "$feed"; then
-            "$dir/bin/pw-metadata" -m 0 default.configured.audio.sink < /dev/null 2> /dev/null > "$feed" &
-            echo $! >> "$state/pids"
-            follow_default_sink < "$feed" &
-            echo $! >> "$state/pids"
+            # both ends held open here, so that neither start below waits for the other's open
+            exec 8<> "$feed"
+            start_apart "$dir/bin/pw-metadata" -m 0 default.configured.audio.sink < /dev/null 2> /dev/null > "$feed" 8>&-
+            start_apart /bin/sh "$0" follow < "$feed" 8>&-
+            exec 8>&-
         fi
     fi
     echo "droiddeck-pipewire: pipewire and wireplumber (video-only) up at $socket"
     ;;
 stop)
     stop
+    ;;
+follow)
+    follow_default_sink
     ;;
 *)
     echo "usage: droiddeck-pipewire env|start|stop" >&2

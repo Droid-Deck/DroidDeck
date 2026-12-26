@@ -48,6 +48,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.filled.GridView
@@ -212,6 +213,7 @@ internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "agent" -> R.string.rail_agent to Icons.Filled.Terminal
     "android-apps" -> R.string.rail_apps to Icons.Filled.Apps
     "setup" -> R.string.rail_setup to Icons.Filled.Settings
+    "files" -> R.string.fm_rail_title to Icons.Filled.Folder
     "storage" -> R.string.rail_storage to Icons.Filled.SdStorage
     "sync" -> R.string.rail_sync to Icons.Filled.Sync
     "decky" -> R.string.rail_decky to DeckyIcon
@@ -277,10 +279,6 @@ private fun RailItem(
     val focused by src.collectIsFocusedAsState()
     val hovered by src.collectIsHoveredAsState()
     val pressed by src.collectIsPressedAsState()
-    if (frontFocus != null) DisposableEffect(key) {
-        frontFocus.railAttached[key] = (frontFocus.railAttached[key] ?: 0) + 1
-        onDispose { frontFocus.railAttached[key] = (frontFocus.railAttached[key] ?: 1) - 1 }
-    }
     if (frontFocus != null) LaunchedEffect(focused) {
         if (focused) {
             frontFocus.focusedRail = key
@@ -302,7 +300,7 @@ private fun RailItem(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .then(if (frontFocus != null) Modifier.focusRequester(frontFocus.railFor(key)) else Modifier)
+            .then(if (frontFocus != null) Modifier.focusRequester(frontFocus.railFor(key)).frontFocusAttach(frontFocus, FrontFocusSlot.RAIL, key) else Modifier)
             .testTag("rail-$key")
             .then(place(key))
             .landingPop(Hops.railLanded[key] ?: 0)

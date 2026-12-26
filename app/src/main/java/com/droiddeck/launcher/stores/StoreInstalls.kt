@@ -64,7 +64,7 @@ object StoreInstalls {
         try { StoreArt.fetchInto(folder, finished) } catch (e: Exception) { Log.w(TAG, "art for ${folder.name}: ${e.message}") }
         onStep?.invoke(2, STEPS)
         register(app)
-        AddedGames.single(app, folder.path)?.takeUnless { it.linux }?.let { com.droiddeck.launcher.frontend.AutoComponents.refreshLater(app, Library.addedGame(app, it)) }
+        AddedGames.single(app, folder.path)?.takeUnless { it.linux || it.mac }?.let { com.droiddeck.launcher.frontend.AutoComponents.refreshLater(app, Library.addedGame(app, it)) }
         onStep?.invoke(STEPS, STEPS)
     }
 
@@ -93,7 +93,7 @@ object StoreInstalls {
             f.delete()
             if (i % step == 0) progress((i + 1).toFloat() / files.size)
         }
-        deleteTree(game.folder)
+        StoreGameSidecar.withoutUpdates { deleteTree(game.folder) }
         progress(1f)
         deleteTree(StoreInstallRoot.scratchDir(app, game.sidecar.store, game.sidecar.id))
         removed()

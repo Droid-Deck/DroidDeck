@@ -15,14 +15,15 @@ internal object GogFallback {
         callback: GogDownloadManager.Callback? = null) {
         val stageRoot = File(GogFiles.dir(folder), "stage").apply { mkdirs() }
         val files = plan.getJSONArray("files")
-        GogFiles.validate(files, folder)
+        GogFiles.validate(files, folder, stop)
+        if (stop.get()) return
         var wire = 0L
         fun progress(n: Int) { wire += n; handle?.progress(wire, plan.optLong("downloadBytes").coerceAtLeast(wire)); callback?.onBytes(wire, plan.optLong("downloadBytes").coerceAtLeast(wire), 0) }
         for ((index, item) in files.objects().withIndex()) {
             if (stop.get()) return
             val destination = GogFiles.inside(folder, item.getString("path"))
             if (item.optBoolean("directory")) { java.nio.file.Files.createDirectories(destination.toPath()); continue }
-            if (GogFiles.matches(folder, item)) continue
+            if (GogFiles.matches(folder, item)) { markExecutable(destination, item); continue }
             val stage = File(stageRoot, java.security.MessageDigest.getInstance("MD5").digest(item.getString("path").toByteArray()).joinToString("") { "%02x".format(it) })
             val chunks = item.optJSONArray("chunks")?.objects().orEmpty()
             FileOutputStream(stage).use { output ->
@@ -67,6 +68,7 @@ internal object GogFallback {
             destination.parentFile!!.mkdirs()
             GogFiles.inside(folder, item.getString("path"))
             GogFiles.replace(stage, destination)
+            markExecutable(destination, item)
             handle?.stage(DownloadStage.INSTALL); handle?.stageProgress((index + 1).toLong(), files.length().toLong())
             callback?.onProgress("Downloading: ${destination.name}", ((index + 1) * 100 / files.length()))
         }
@@ -77,6 +79,8 @@ internal object GogFallback {
                 check(GogFiles.inside(folder, old.getString("path")).delete()) { "Could not remove obsolete GOG file" }
         }
     }
+
+    private fun markExecutable(file: File, item: JSONObject) { if (item.optBoolean("executable")) file.setExecutable(true, false) }
 
     fun endpoints(links: JSONObject, product: String, path: String): List<String> = links.getJSONArray(product).strings().map { base ->
         if (base.contains("{GALAXY_PATH}")) base.replace("{GALAXY_PATH}", path)

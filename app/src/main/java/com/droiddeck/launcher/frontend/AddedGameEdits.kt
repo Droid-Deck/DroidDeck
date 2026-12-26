@@ -34,6 +34,8 @@ object AddedGameEdits {
         return apply(context, folder)
     }
 
+    fun setTrainers(context: Context, folder: String, trainers: List<Trainers.Trainer>) = Trainers.save(context, folder, trainers)
+
     fun setArt(context: Context, folder: String, slot: AddedGameArt.Slot, option: AddedGameArt.Option): Boolean {
         val game = game(context, folder) ?: return false
         return synchronized(SteamGrid.lock) {

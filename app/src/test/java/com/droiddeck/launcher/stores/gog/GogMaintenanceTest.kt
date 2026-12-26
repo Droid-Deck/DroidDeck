@@ -519,4 +519,175 @@ class GogMaintenanceTest {
             assertEquals(before, transferred)
         } finally { server.close(); worker.join(2000) }
     }
+
+    @Test fun largeManifestValidationAndEstimateHandleDeepTreesAndRespectCancellation() {
+        val folder = temporary.newFolder()
+        val existing = File(folder, "SRHK_Data/StreamingAssets/ContentPacks/HongKong/data/props/keep.bin")
+            .apply { parentFile!!.mkdirs(); writeText("kept") }
+        val existingMd5 = GogFiles.hash(existing)
+        val files = JSONArray()
+            .put(JSONObject().put("path", "SRHK_Data/StreamingAssets/ContentPacks/HongKong/data/props/keep.bin")
+                .put("size", existing.length()).put("md5", existingMd5)
+                .put("chunks", JSONArray().put(JSONObject().put("size", existing.length()).put("compressedSize", 2L).put("md5", existingMd5))))
+        for (i in 0 until 5000) {
+            files.put(JSONObject()
+                .put("path", "SRHK_Data/StreamingAssets/ContentPacks/HongKong/data/props/item_$i.bytes")
+                .put("size", 100L)
+                .put("chunks", JSONArray().put(JSONObject().put("size", 100L).put("compressedSize", 40L).put("md5", "%032x".format(i)))))
+        }
+        GogFiles.validate(files, folder)
+        val target = GogInstallRecord("1436866438", "depot", files = files)
+        val size = GogEstimate.calculate(folder, GogInstallRecord("1436866438", "depot"), target, JSONArray(), reuseChunks = true)
+        assertEquals(5000L * 40L, size.download)
+        assertEquals(5000L * 100L + 40L, size.required)
+
+        val cancelled = AtomicBoolean(true)
+        val stopped = GogEstimate.calculate(folder, GogInstallRecord("1436866438", "depot"), target, JSONArray(), reuseChunks = true, cancelled = cancelled)
+        assertEquals(0L, stopped.download)
+        assertEquals(0L, stopped.required)
+
+        // Cancelled validation returns early without failing on trailing invalid entries.
+        val withBadTail = JSONArray().put(JSONObject().put("path", "a/./bad"))
+        GogFiles.validate(withBadTail, folder, cancelled = cancelled)
+    }
+
+    @Test fun estimateReusesStagedChunksAndDeltaPatchesWithoutRescanningMissingFiles() {
+        val folder = temporary.newFolder()
+        val oldFile = File(folder, "Data/archive.bin").apply { parentFile!!.mkdirs(); writeText("old-data") }
+        val oldMd5 = GogFiles.hash(oldFile)
+        val stageDir = File(GogFiles.dir(folder), "stage").apply { mkdirs() }
+        val stagedContent = "aaaa".toByteArray()
+        val stagedMd5 = GogFiles.hash(File(folder, "tmp-a").apply { writeBytes(stagedContent) })
+        File(folder, "tmp-a").delete()
+        val stagedName = java.security.MessageDigest.getInstance("MD5").digest("Data/staged.bin".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        File(stageDir, stagedName).writeBytes(stagedContent)
+
+        val old = GogInstallRecord("1", "depot", files = JSONArray().put(JSONObject()
+            .put("path", "Data/archive.bin").put("size", oldFile.length()).put("md5", oldMd5)
+            .put("chunks", JSONArray().put(JSONObject().put("size", oldFile.length()).put("md5", oldMd5)))))
+        val target = GogInstallRecord("1", "depot", files = JSONArray()
+            .put(JSONObject().put("path", "Data/staged.bin").put("size", 8L)
+                .put("chunks", JSONArray()
+                    .put(JSONObject().put("size", 4L).put("compressedSize", 3L).put("md5", stagedMd5))
+                    .put(JSONObject().put("size", 4L).put("compressedSize", 5L).put("md5", "b".repeat(32)))))
+            .put(JSONObject().put("path", "Data/archive.bin").put("size", 10L)
+                .put("chunks", JSONArray().put(JSONObject().put("size", 10L).put("compressedSize", 9L).put("md5", "c".repeat(32))))))
+        val patches = JSONArray().put(JSONObject()
+            .put("path_source", "Data/archive.bin").put("path_target", "Data/archive.bin")
+            .put("md5_source", oldMd5)
+            .put("chunks", JSONArray().put(JSONObject().put("compressedSize", 2L))))
+
+        val size = GogEstimate.calculate(folder, old, target, patches, reuseChunks = true)
+        assertEquals(5L + 2L, size.download)
+        assertEquals((8L - 4L) + 10L + 5L, size.required)
+    }
+
+    @Test fun aRepeatedFileIsDownloadedOnceUnlessEveryFileIsFetchedWhole() {
+        val chunk = JSONObject().put("size", 10L).put("compressedSize", 6L).put("md5", "a".repeat(32))
+        fun file(path: String) = JSONObject().put("path", path).put("size", 10L).put("chunks", JSONArray().put(chunk))
+        val target = GogInstallRecord("1", "depot", files = JSONArray().put(file("Versions/A/Game")).put(file("Game")))
+        fun size(reuse: Boolean) = GogEstimate.calculate(temporary.newFolder(), GogInstallRecord("1", "depot"), target, JSONArray(), reuseChunks = reuse)
+        assertEquals(GogEstimate.Size(6L, 26L), size(true))
+        assertEquals(GogEstimate.Size(12L, 26L), size(false))
+    }
+
+    @Test fun snapshotAndLinksStopFetchingWhenCancelled() {
+        val build = GogBuild("1", "", 2, "", "https://example.invalid/build")
+        val cancelled = AtomicBoolean(false)
+        val fetched = ArrayList<String>()
+        val result = GogContent.snapshot(GogInstallRecord("1", "depot"), build, "unused",
+            ownership = { setOf("2") },
+            metadata = { url, _ ->
+                fetched.add(url)
+                if (url == build.link) {
+                    cancelled.set(true)
+                    JSONObject("""{"depots":[{"gameIDs":["1"],"manifest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}""")
+                } else error("Should not fetch depot after cancellation: $url")
+            },
+            cancelled = cancelled)
+        assertEquals(listOf(build.link), fetched)
+        assertEquals(0, result.files.length())
+
+        val links = GogContent.links(GogInstallRecord("1", "depot", products = listOf("1", "2")), "unused", cancelled = AtomicBoolean(true))
+        assertEquals(0, links.length())
+    }
+
+    @Test fun validateRejectsSymlinkInsideUnreadableDirectory() {
+        val folder = temporary.newFolder()
+        val outside = temporary.newFolder()
+        val opaque = File(folder, "Opaque").apply { mkdirs() }
+        java.nio.file.Files.createSymbolicLink(File(opaque, "linked").toPath(), outside.toPath())
+        val perms0300 = setOf(
+            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+            java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE,
+        )
+        val perms0700 = setOf(
+            java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+            java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE,
+        )
+        java.nio.file.Files.setPosixFilePermissions(opaque.toPath(), perms0300)
+        try {
+            val files = JSONArray().put(JSONObject().put("path", "Opaque/linked/game.bin").put("size", 4L))
+            val error = assertThrows(IllegalArgumentException::class.java) { GogFiles.validate(files, folder) }
+            assertTrue(error.message.orEmpty().contains("symbolic link"))
+        } finally {
+            java.nio.file.Files.setPosixFilePermissions(opaque.toPath(), perms0700)
+        }
+    }
+
+    @Test fun hashMatchesAndRangeRespectCancellation() {
+        val folder = temporary.newFolder()
+        val file = File(folder, "archive.bin").apply { writeBytes(ByteArray(256 * 1024) { 7 }) }
+        val md5 = GogFiles.hash(file)
+        val spec = JSONObject().put("path", "archive.bin").put("size", file.length()).put("md5", md5)
+        assertNull(GogFiles.hashOrNull(file, "MD5", AtomicBoolean(true)))
+        assertFalse(GogFiles.matches(folder, spec, AtomicBoolean(true)))
+        assertFalse(GogEstimate.range(file, 0L, file.length(), md5, AtomicBoolean(true)))
+        assertTrue(GogFiles.matches(folder, spec, AtomicBoolean(false)))
+        assertTrue(GogEstimate.range(file, 0L, file.length(), md5, AtomicBoolean(false)))
+    }
+
+    @Test fun estimateStillVerifiesFilesInsideUnreadableDirectories() {
+        val folder = temporary.newFolder()
+        val dataDir = File(folder, "Data").apply { mkdirs() }
+        val installed = File(dataDir, "already.bin").apply { writeText("done") }
+        val installedMd5 = GogFiles.hash(installed)
+        val stageDir = File(GogFiles.dir(folder), "stage").apply { mkdirs() }
+        val stagedContent = "part".toByteArray()
+        val stagedMd5 = GogFiles.hash(File(folder, "tmp-s").apply { writeBytes(stagedContent) })
+        File(folder, "tmp-s").delete()
+        val stagedName = java.security.MessageDigest.getInstance("MD5").digest("Data/staged.bin".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        File(stageDir, stagedName).writeBytes(stagedContent)
+
+        val target = GogInstallRecord("1", "depot", files = JSONArray()
+            .put(JSONObject().put("path", "Data/already.bin").put("size", installed.length()).put("md5", installedMd5)
+                .put("chunks", JSONArray().put(JSONObject().put("size", installed.length()).put("compressedSize", 4L).put("md5", installedMd5))))
+            .put(JSONObject().put("path", "Data/staged.bin").put("size", 8L)
+                .put("chunks", JSONArray()
+                    .put(JSONObject().put("size", 4L).put("compressedSize", 3L).put("md5", stagedMd5))
+                    .put(JSONObject().put("size", 4L).put("compressedSize", 5L).put("md5", "b".repeat(32))))))
+
+        val perms0300 = setOf(
+            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+            java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE,
+        )
+        val perms0700 = setOf(
+            java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+            java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE,
+        )
+        java.nio.file.Files.setPosixFilePermissions(dataDir.toPath(), perms0300)
+        java.nio.file.Files.setPosixFilePermissions(stageDir.toPath(), perms0300)
+        try {
+            val size = GogEstimate.calculate(folder, GogInstallRecord("1", "depot"), target, JSONArray(), reuseChunks = true)
+            assertEquals(5L, size.download)
+            assertEquals(8L - 4L + 5L, size.required)
+        } finally {
+            java.nio.file.Files.setPosixFilePermissions(dataDir.toPath(), perms0700)
+            java.nio.file.Files.setPosixFilePermissions(stageDir.toPath(), perms0700)
+        }
+    }
 }

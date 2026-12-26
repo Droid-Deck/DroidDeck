@@ -19,6 +19,7 @@ void *dc_bytes(struct dc *a, const void *p, size_t n);
 const char *dc_str(struct dc *a, const char *s);
 const char *const *dc_strs(struct dc *a, const char *const *s, size_t n);
 void dc_unknown(VkStructureType type);
+const void *dc_chain(struct dc *a, const void *p);
 void dc_free(struct dc *a);
 
 // One recorded call. Creating calls also remember which allocation of the call each handle came from.
@@ -28,6 +29,18 @@ struct shim_steer {
   uint32_t live;
   uint64_t addr, size;
   uint64_t loader;  // a dispatchable object's first word (the loader's dispatch pointer), kept at checkpoint
+};
+
+struct shim_library {
+  struct shim_rec *rec;
+  uint32_t index;
+  VkPipeline *at;
+};
+
+// A pipeline layout or render pass a pipeline names, and where its create info names it.
+struct shim_input {
+  struct shim_rec *rec;
+  void *at;
 };
 
 struct shim_rec {
@@ -45,11 +58,23 @@ struct shim_rec {
   uint64_t import_ino;               // memory imported from a dma-buf: that buffer's inode
   struct shim_steer *steer;          // a call that made objects it did not return (the physical devices of
   size_t nsteer;                     // a count query): its allocations, which its replay is steered to
+  struct shim_rec **modules;
+  size_t nmodules;
+  struct shim_library *libraries;    // the pipeline libraries a pipeline is linked from
+  size_t nlibraries;
+  struct shim_input *inputs;         // the layouts and render passes of a pipeline
+  size_t ninputs;
+  int holds_sets;                    // a pipeline layout: its set layouts are kept until it is let go
+  uint64_t *again;                   // during a restore: destroyed pipelines a later one is linked from
+  struct shim_rec *again_next;
+  size_t needed;
+  int gone;
 };
 
 struct shim_command {
   int cmd;
   VkResult replay_result;
+  uint64_t seq;  // the newest record when the command was: what it names was made by then
   struct shim_command *next;
 };
 

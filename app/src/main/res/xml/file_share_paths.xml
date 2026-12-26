@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The provider is not exported. This only lets a file the user opens or shares be granted, wherever it is. -->
+<paths>
+    <root-path name="files" path="." />
+</paths>

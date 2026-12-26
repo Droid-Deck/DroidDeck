@@ -16,6 +16,7 @@ class DeviceControlsTest(unittest.TestCase):
             Path(directory, "state.json").write_text(json.dumps({"brightness": 0.5, "revision": 1}))
             helper = LIVE["Helper"]("/steam", 0)
             helper.controls_installed = True
+            helper.motion_installed = True
             page = mock.Mock(events=[])
             page.ws.pending.return_value = False
             helper.page = page

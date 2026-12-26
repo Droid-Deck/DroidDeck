@@ -276,14 +276,20 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
   if (thread != CEF_UI_THREAD || delay_ms < 1 || delay_ms > 17 || pacing < 0)
     return real_post_delayed(thread, task, delay_ms);
   uintptr_t site = (uintptr_t)__builtin_return_address(0);
-  pthread_mutex_lock(&learn_lock);
-  if (!pump_site) {
-    if (site != candidate_site) candidate_site = site, candidate_posts = 0;
-    if (++candidate_posts >= LEARN_POSTS) pump_site = site;
+  uintptr_t learned = __atomic_load_n(&pump_site, __ATOMIC_ACQUIRE);
+  if (!learned) {
+    pthread_mutex_lock(&learn_lock);
+    learned = __atomic_load_n(&pump_site, __ATOMIC_RELAXED);
+    if (!learned) {
+      if (site != candidate_site) candidate_site = site, candidate_posts = 0;
+      if (++candidate_posts >= LEARN_POSTS) {
+        __atomic_store_n(&pump_site, site, __ATOMIC_RELEASE);
+        learned = site;
+      }
+    }
+    pthread_mutex_unlock(&learn_lock);
   }
-  int learned_site = site == pump_site;
-  pthread_mutex_unlock(&learn_lock);
-  if (!learned_site) return real_post_delayed(thread, task, delay_ms);
+  if (site != learned) return real_post_delayed(thread, task, delay_ms);
   if (!pacing) {
     /* One caller claims the start; any other passes its task through until the pacer is up. */
     if (__atomic_compare_exchange_n(&state, &pacing, 2, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -298,7 +304,7 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
   int64_t now = now_ns();
   pthread_mutex_lock(&lock);
   st_ticks++;
-  if (!held) {
+  if (!held && now - __atomic_load_n(&last_activity_ns, __ATOMIC_SEQ_CST) >= idle_after_ns) {
     __atomic_store_n(&holding, 1, __ATOMIC_SEQ_CST);
     if (now - __atomic_load_n(&last_activity_ns, __ATOMIC_SEQ_CST) >= idle_after_ns) {
       held = task;
@@ -335,8 +341,26 @@ __attribute__((visibility("hidden"))) void dd_webpump_read(int fd) {
   kick();
 }
 
-enum { SLOT_POST_DELAYED, SLOT_PUSH, SLOTS };
-static const char *const slot_names[SLOTS] = {"cef_post_delayed_task", "TSQueueBase_Push"};
+typedef struct {
+  char *str;
+  size_t length;
+  void (*dtor)(char *);
+} dd_cef_string;
+typedef int (*dd_compare_fn)(const dd_cef_string *, const dd_cef_string *);
+
+extern int dd_restores __attribute__((visibility("hidden")));
+static dd_compare_fn real_compare;
+static int restores_seen;
+
+static int compare(const dd_cef_string *a, const dd_cef_string *b) {
+  static const char gpu[] = "gpu-process";
+  int differs = real_compare(a, b), restores = dd_restores;
+  if (differs || !b || !b->str || b->length != sizeof gpu - 1 || memcmp(b->str, gpu, sizeof gpu - 1)) return differs;
+  return __atomic_exchange_n(&restores_seen, restores, __ATOMIC_SEQ_CST) != restores;
+}
+
+enum { SLOT_POST_DELAYED, SLOT_PUSH, SLOT_COMPARE, SLOTS };
+static const char *const slot_names[SLOTS] = {"cef_post_delayed_task", "TSQueueBase_Push", "cef_string_utf8_cmp"};
 
 typedef struct {
   void **slot[SLOTS];
@@ -399,11 +423,12 @@ static int redirect(const dd_imports *imports, void **slot, void *hook) {
 
 __attribute__((constructor)) static void webpump_init(void) {
   const char *off = getenv("DD_WEBPUMP");
-  if ((off && !strcmp(off, "0")) || !browser_process()) return;
-  dd_imports imports = {{NULL, NULL}, 0, 0};
+  if (!browser_process()) return;
+  dd_imports imports = {{NULL}, 0, 0};
   dl_iterate_phdr(find_imports, &imports);
-  for (int s = 0; s < SLOTS; s++)
-    if (!imports.slot[s]) return;
+  real_compare = (dd_compare_fn)dlsym(RTLD_DEFAULT, slot_names[SLOT_COMPARE]);
+  if (imports.slot[SLOT_COMPARE] && real_compare) redirect(&imports, imports.slot[SLOT_COMPARE], (void *)compare);
+  if ((off && !strcmp(off, "0")) || !imports.slot[SLOT_POST_DELAYED] || !imports.slot[SLOT_PUSH]) return;
   /* A slot that lazy binding has not resolved yet holds a PLT stub, so the targets come from dlsym. */
   real_post = (dd_post_fn)dlsym(RTLD_DEFAULT, "cef_post_task");
   real_post_delayed = (dd_post_delayed_fn)dlsym(RTLD_DEFAULT, slot_names[SLOT_POST_DELAYED]);

@@ -225,6 +225,20 @@ class OpenCodeTest {
         assertEquals(setOf("droiddeck"), OpenCode.keys(root))
     }
 
+    @Test fun aKeyIsNotSentWhileAFileItWouldBeSavedInCannotBeRead() {
+        val root = Files.createTempDirectory("rootfs").toFile()
+        val asked = mutableListOf<Pair<String, String?>>()
+        fun request() = runCatching { OpenCode.requestModels(root, " k \n", "b:1") { url, key -> asked += url to key; "{}" } }
+        for (path in listOf("root/.local/share/opencode/auth.json", "root/.config/opencode/opencode.json")) {
+            val file = File(root, path).apply { parentFile!!.mkdirs(); writeText("{not json") }
+            assertTrue(request().isFailure)
+            assertTrue(asked.isEmpty())
+            file.writeText("{}")
+        }
+        assertTrue(request().isSuccess)
+        assertEquals(listOf("http://b:1/v1/models" to "k"), asked)
+    }
+
     @Test fun aCustomServerBecomesAProviderWithTheModelsItLists() {
         val root = Files.createTempDirectory("rootfs").toFile()
         val config = File(root, "root/.config/opencode/opencode.json").apply { parentFile!!.mkdirs() }

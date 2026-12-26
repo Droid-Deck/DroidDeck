@@ -14,6 +14,9 @@ done
 for f in tools/linuxfs/overlay/usr/bin/* tools/linuxfs/overlay/usr/bin/steamos-polkit-helpers/*; do
   [ -f "$f" ] && install -Dm644 "$f" "$D/${f#tools/linuxfs/overlay/}"
 done
+for f in tools/linuxfs/overlay/usr/share/drirc.d/*; do
+  [ -f "$f" ] && install -Dm644 "$f" "$D/usr/share/drirc.d/$(basename "$f")"
+done
 mkdir -p app/build/ime-packages
 python3 tools/ime/prepare.py --packages app/build/ime-packages --download --output "$D"
 if [ -f tools/gamescope/release.env ]; then

@@ -28,13 +28,21 @@ class BackgroundAppLimitTest {
         assertEquals("device_config put activity_manager max_cached_processes 16", BackgroundAppLimit.restoreCommand("16"))
     }
 
-    @Test fun setupOffersOffAndDeveloperOptionsOwnLimits() {
+    @Test fun setupOffersOffAndTheLimitsThatDoNotRestartSystemJobs() {
         val context = RuntimeEnvironment.getApplication()
         assertEquals(BackgroundAppLimit.OFF, SessionPrefs.backgroundAppLimit(context))
-        for (limit in listOf(4, 1, 0, BackgroundAppLimit.OFF)) {
+        for (limit in listOf(4, BackgroundAppLimit.OFF)) {
             SessionPrefs.setBackgroundAppLimit(context, limit)
             assertEquals(limit, SessionPrefs.backgroundAppLimit(context))
         }
         assertThrows(IllegalArgumentException::class.java) { SessionPrefs.setBackgroundAppLimit(context, 7) }
+    }
+
+    @Test fun aSavedLimitThatRestartsSystemJobsBecomesTheLowestSafeOne() {
+        assertEquals(4, BackgroundAppLimit.choice(0))
+        assertEquals(4, BackgroundAppLimit.choice(1))
+        assertEquals(4, BackgroundAppLimit.choice(4))
+        assertEquals(BackgroundAppLimit.OFF, BackgroundAppLimit.choice(7))
+        assertEquals(BackgroundAppLimit.OFF, BackgroundAppLimit.choice(BackgroundAppLimit.OFF))
     }
 }

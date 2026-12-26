@@ -3,6 +3,7 @@ package com.droiddeck.launcher.audio;
 import android.os.Process;
 import android.util.Log;
 
+import com.droiddeck.launcher.core.CappedLogWriter;
 import com.droiddeck.launcher.core.FileUtils;
 import com.droiddeck.launcher.core.SessionPart;
 import com.droiddeck.launcher.core.HostProcess;
@@ -16,17 +17,21 @@ public class DirectAudioRelayComponent extends SessionPart {
 
     private final File socketPath;
     private File logFile;
+    private volatile CappedLogWriter log;
     private final File micFifoPath;
     private volatile int pid = -1;
-    private final Object micLock = new Object();
+    private final Object stateLock = new Object();
     private boolean micHot;
+    private boolean outputStopped;
     private final File micControl;
+    private final File outputControl;
     public java.util.function.Consumer<Boolean> onMicEnabled;
 
     public DirectAudioRelayComponent(File socketPath, File micFifoPath) {
         this.socketPath = socketPath;
         this.micFifoPath = micFifoPath;
         this.micControl = micFifoPath == null ? null : new File(micFifoPath.getParentFile(), "mic-enabled");
+        this.outputControl = new File(socketPath.getParentFile(), "output-enabled");
     }
 
     public void setLogFile(File file) {
@@ -36,9 +41,11 @@ public class DirectAudioRelayComponent extends SessionPart {
     @Override
     public void start() {
         stop();
-        synchronized (micLock) {
+        synchronized (stateLock) {
             micHot = false;
+            outputStopped = false;
         }
+        outputControl.delete();
         File binary = new File(app().getApplicationInfo().nativeLibraryDir, BINARY);
         if (!binary.isFile()) {
             Log.w(TAG, "helper missing at " + binary + "; DirectAudio will report itself unavailable");
@@ -67,6 +74,7 @@ public class DirectAudioRelayComponent extends SessionPart {
         StringBuilder command = new StringBuilder(binary.getAbsolutePath());
         command.append(" --socket ").append(socketPath.getAbsolutePath());
         command.append(" --log");
+        command.append(" --output-control ").append(outputControl.getAbsolutePath());
         final boolean withMic = micFifoPath != null && setMicEnabled(true);
         if (withMic) {
             command.append(" --mic-fifo ").append(micFifoPath.getAbsolutePath());
@@ -77,24 +85,24 @@ public class DirectAudioRelayComponent extends SessionPart {
         }
         ArrayList<String> env = new ArrayList<>();
         env.add("HOME=" + app().getFilesDir());
-        java.io.PrintWriter out = null;
+        CappedLogWriter out = null;
         if (logFile != null) {
             try {
-                out = new java.io.PrintWriter(new java.io.FileWriter(logFile, true));
-                out.println("== DirectAudio relay helper starting"
+                out = new CappedLogWriter(logFile, true);
+                out.line("== DirectAudio relay helper starting"
                         + (withMic ? " with the microphone" : " (no microphone)"));
-                out.flush();
             } catch (Exception e) {
                 Log.w(TAG, "could not open " + logFile, e);
             }
         }
-        final java.io.PrintWriter log = out;
+        final CappedLogWriter helperLog = out;
+        log = out;
         pid = HostProcess.startUncounted(command.toString(), env.toArray(new String[0]),
                 app().getFilesDir(), null,
                 line -> {
-                    Log.i(TAG, line);
+                    if (helperLog == null || helperLog.line(line)) Log.i(TAG, line);
+                    trackOutput(line);
                     if (withMic) trackMic(line);
-                    if (log != null) synchronized (log) { log.println(line); log.flush(); }
                 });
         Log.i(TAG, "started pid=" + pid + " socket=" + socketPath
                 + (withMic ? " mic=" + micFifoPath : " (no microphone)"));
@@ -130,9 +138,27 @@ public class DirectAudioRelayComponent extends SessionPart {
     }
 
     public synchronized boolean setMicEnabled(boolean enabled) {
-        if (micControl == null) return false;
-        File next = new File(micControl.getPath() + ".new");
-        return FileUtils.writeString(next, enabled ? "1" : "0") && next.renameTo(micControl);
+        return micControl != null && writeControl(micControl, enabled);
+    }
+
+    public boolean setOutputEnabled(boolean enabled) {
+        synchronized (stateLock) {
+            outputStopped = false;
+        }
+        return writeControl(outputControl, enabled);
+    }
+
+    private static boolean writeControl(File control, boolean enabled) {
+        File next = new File(control.getPath() + ".new");
+        return FileUtils.writeString(next, enabled ? "1" : "0") && next.renameTo(control);
+    }
+
+    private void trackOutput(String line) {
+        if (!line.equals("DA-Relay: output enabled=0")) return;
+        synchronized (stateLock) {
+            outputStopped = true;
+            stateLock.notifyAll();
+        }
     }
 
     private void trackMic(String line) {
@@ -141,20 +167,28 @@ public class DirectAudioRelayComponent extends SessionPart {
         }
         boolean start = line.startsWith("DA-Relay: mic start ");
         if (!start && !line.startsWith("DA-Relay: mic stop ")) return;
-        synchronized (micLock) {
+        synchronized (stateLock) {
             micHot = start;
-            micLock.notifyAll();
+            stateLock.notifyAll();
         }
     }
 
     public boolean awaitMicReleased(long timeoutMs) {
+        return await(() -> !micHot, timeoutMs);
+    }
+
+    public boolean awaitOutputStopped(long timeoutMs) {
+        return pid == -1 || await(() -> outputStopped, timeoutMs);
+    }
+
+    private boolean await(java.util.function.BooleanSupplier done, long timeoutMs) {
         long deadline = System.currentTimeMillis() + timeoutMs;
-        synchronized (micLock) {
-            while (micHot) {
+        synchronized (stateLock) {
+            while (!done.getAsBoolean()) {
                 long left = deadline - System.currentTimeMillis();
                 if (left <= 0) return false;
                 try {
-                    micLock.wait(left);
+                    stateLock.wait(left);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return false;
@@ -170,6 +204,9 @@ public class DirectAudioRelayComponent extends SessionPart {
             Process.killProcess(pid);
             pid = -1;
         }
+        CappedLogWriter current = log;
+        log = null;
+        if (current != null) current.close();
     }
 
     @Override
