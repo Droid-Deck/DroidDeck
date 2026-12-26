@@ -31,6 +31,14 @@ class AutomaticSaveTest {
         save.onReturn()
         assertFalse(save.control.cancelled)
         assertEquals(Outcome.THAW, save.outcome(null, visible = true))
+        assertEquals(Outcome.STOP, save.outcome(null, visible = false))
+    }
+
+    @Test fun anOutstandingRestoreMustFinishBeforeAnotherFreeze() {
+        val save = AutomaticSave("auto")
+        assertEquals(Outcome.WAKE_FAILED, save.outcome(cancelled, visible = false, restoreOutstanding = true))
+        save.onReturn()
+        assertEquals(Outcome.WAKE_FAILED, save.outcome(cancelled, visible = true, guestLost = true))
     }
 
     @Test fun onlyAnIntactHiddenGuestCanBeSuspendedAgain() {

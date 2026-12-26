@@ -2430,7 +2430,7 @@ static void *control_thread(void *arg) {
     struct timespec t = {0, 20000000};
     nanosleep(&t, NULL);
     // A rebuild can arrive while the checkpoint request is being claimed.
-    int req = __atomic_exchange_n(&ddsnap_vk_control.request, 0, __ATOMIC_ACQUIRE);
+    int req = __atomic_exchange_n(&ddsnap_vk_control.request, 0, __ATOMIC_ACQ_REL);
     if (req == 1) {
       if (rebuild_failed) {
         shim_log("control: checkpoint requested after a failed rebuild");
@@ -2439,7 +2439,10 @@ static void *control_thread(void *arg) {
       }
       int r = checkpoint();
       // -3: refused before the driver was let go, nothing changed; -1: failed after
-      __atomic_store_n(&ddsnap_vk_control.state, r == 0 ? 2 : released ? -1 : -3, __ATOMIC_RELEASE);
+      // Cancellation may already have published the pending rebuild.
+      int pending = 0;
+      __atomic_compare_exchange_n(&ddsnap_vk_control.state, &pending, r == 0 ? 2 : released ? -1 : -3,
+                                  0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
     } else if (req == 2 || req == 3) {
       if (rebuild_failed) {
         shim_log("control: restore requested after a failed rebuild");
@@ -2452,6 +2455,7 @@ static void *control_thread(void *arg) {
         continue;
       }
       shim_log("control: restore requested%s", req == 3 ? " (on its own, without a broker)" : "");
+      __atomic_store_n(&ddsnap_vk_control.state, 5, __ATOMIC_RELEASE);
       int r = restore(req == 3);
       released = 0;
       rebuild_failed = r != 0;

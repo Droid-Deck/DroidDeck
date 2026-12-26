@@ -71,9 +71,9 @@ session was thawed from. What they do depend on:
   still use them if publication fails. A thaw links the staging path to the slot’s directory.
 
 A slot goes when it is discarded and when its session is thawed and ends without being frozen again.
-A thawed session that is frozen again takes its own slot back. While it runs its slot cannot be
-discarded (`SessionSnapshots.held`): the restore reads the slot's files, and the staged GPU memory
-path points into it.
+A thawed session normally reuses its slot. When switching between manual and automatic saves,
+the app retires the original slot after the new one commits. While a thawed session runs, it holds
+its slot (`SessionSnapshots.held`) because the staged GPU memory path points into it.
 
 ## Save
 
@@ -130,10 +130,12 @@ path points into it.
    GPU files, writes the metadata and renames `<id>.new` to `<id>`. Only then does it send `K` on
    stdin to commit. The dumper resets TCP connections, kills the originals and drops the file
    cache. The standalone `--kill` command commits without waiting for input.
-6. Before commit, `SIGTERM`, `A` or EOF cancels the dump with exit 75. The dumper removes `set`
-   through an open directory descriptor, even if the app renamed the directory before it died.
-   It asks the Vulkan shims to rebuild and detaches the stopped threads. The app rolls back a
-   failed publication and keeps the previous slot. After commit, cancellation has no effect.
+6. Before commit, `SIGTERM`, `A` or EOF cancels the dump. A queued `K` takes precedence over
+   `SIGTERM`. On cancellation the dumper removes `set` through an open directory descriptor, even
+   if the app renamed the directory before it died. It asks the Vulkan shims to rebuild and
+   detaches the stopped threads. The app rolls back a failed publication and keeps the previous
+   slot. Exit 75 means the session can continue. If the dumper could not restore a live socket
+   queue or remove a probe, it reports exit 77 on cancellation. A commit can still succeed.
 
 ### Background saves
 
@@ -141,8 +143,10 @@ path points into it.
 session. It keeps the panel paused and rumble, audio and the microphone quiet while the guests
 wake. Disk spills must finish restoring before the dump. The controller skips the optional zRAM
 read-back. A refusal returns the hidden session to RAM suspend, and a final refusal blocks further
-automatic attempts for this session. Returning during the dump cancels it and resumes the game.
-If commit won the race, `SessionState.autoThawSlot` identifies the slot to restore on return.
+automatic attempts for this session. The save wake lock covers re-suspension. A failed wake
+with an outstanding restore or a lost guest leaves recovery to the normal resume path.
+Returning during the dump requests cancellation. If commit won the race and the session is
+still visible, `SessionState.autoThawSlot` identifies the slot to restore.
 
 ## Restore
 

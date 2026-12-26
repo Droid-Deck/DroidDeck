@@ -361,6 +361,8 @@ static uint64_t vk_asked_ctl[MAX_PROCS];
 static int vk_nasked, dump_committed;
 static volatile sig_atomic_t dump_cancelled;
 static int pending_slot = -1;
+static int queues_tainted;
+static void check_dump_cancelled(void);
 
 static void cancel_dump(int sig) {
   (void)sig;
@@ -392,6 +394,7 @@ static int vk_lock_take(void) {
     if (vk_lock < 0) return errno == ENOENT ? 0 : -1;
   }
   for (int waited = 0; flock(vk_lock, LOCK_SH | LOCK_NB) != 0; waited++) {
+    check_dump_cancelled();
     if ((errno != EWOULDBLOCK && errno != EINTR) || waited >= 2000) return -1;
     usleep(1000);
   }
@@ -422,6 +425,9 @@ static void vk_rebuild_asked(void) {
 
 static const char *unfinished_file;
 
+// Retrying could capture temporary registers, signal state or incomplete socket queues.
+#define EXIT_INCOMPLETE 77
+
 static void abandon_dump(void) {
   if (unfinished_file) syscall(SYS_unlinkat, AT_FDCWD, unfinished_file, 0);
   if (dump_committed) return;
@@ -448,7 +454,7 @@ static void die(const char *fmt, ...) {
     __atomic_store_n(restore_failed_word, 1, __ATOMIC_RELEASE);
     syscall(SYS_futex, restore_ready_word, FUTEX_WAKE, 1, NULL, NULL, 0);
   }
-  syscall(SYS_exit_group, 1);
+  syscall(SYS_exit_group, queues_tainted && !dump_committed ? EXIT_INCOMPLETE : 1);
   __builtin_unreachable();
 }
 
@@ -457,8 +463,6 @@ static void die(const char *fmt, ...) {
 #define EXIT_UNTOUCHED 75
 // The same, for a session that cannot be saved however often it is tried: the app does not try again.
 #define EXIT_REFUSED 76
-// A retry could publish the temporary register or signal state of a failed step.
-#define EXIT_INCOMPLETE 77
 
 static void give_up_with(int code, const char *fmt, va_list ap) {
   char line[512];
@@ -470,7 +474,7 @@ static void give_up_with(int code, const char *fmt, va_list ap) {
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
   abandon_dump();
-  syscall(SYS_exit_group, code);
+  syscall(SYS_exit_group, queues_tainted ? EXIT_INCOMPLETE : code);
   __builtin_unreachable();
 }
 
@@ -2214,7 +2218,6 @@ static int unix_candidate(int i) {
 
 // Keep SCM_RIGHTS with the live queue. A cancelled save must return the data before detaching.
 static void put_back_messages(struct queued_message *head) {
-  int failed = 0;
   for (struct queued_message *q = head; q; q = q->next) {
     int peer = objs[q->receiver].peer;
     struct iovec iov = {q->bytes, q->size};
@@ -2229,10 +2232,9 @@ static void put_back_messages(struct queued_message *head) {
       ctl.h = (struct cmsghdr){.cmsg_level = SOL_SOCKET, .cmsg_type = SCM_RIGHTS, .cmsg_len = CMSG_LEN(sizeof(int) * q->nfds)};
       memcpy(CMSG_DATA(&ctl.h), q->bytes + q->size, sizeof(int) * q->nfds);
     }
-    if (peer >= 0 && sendmsg(sock_dups[peer], &m, MSG_NOSIGNAL | MSG_DONTWAIT) != q->size) failed++;
+    if (peer < 0 || sendmsg(sock_dups[peer], &m, MSG_NOSIGNAL | MSG_DONTWAIT) != q->size) queues_tainted = 1;
     for (int k = 0; k < q->nfds; k++) close(((int *)CMSG_DATA(&ctl.h))[k]);
   }
-  if (failed) incomplete("%d queued socket messages could not be returned", failed);
 }
 
 // Pairs the unix sockets inside the set. sock_diag is closed to apps, so each socket whose peer may be in
@@ -2292,6 +2294,7 @@ static void pair_sockets(void) {
       struct iovec iov = {q->bytes, size};
       struct msghdr m = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = &ctl, .msg_controllen = sizeof(ctl)};
       long n = recvmsg(sock_dups[i], &m, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+      if (m.msg_flags & MSG_CTRUNC) queues_tainted = 1;
       if (n <= 0) {
         free(q);
         break;
@@ -2314,7 +2317,11 @@ static void pair_sockets(void) {
     struct snap_obj *o = &objs[i];
     if (!unix_candidate(i) || o->peer >= 0) continue;
     uint64_t token = 0x646473746f6b0000ULL | (uint64_t)i;
-    if (send(sock_dups[i], &token, sizeof(token), MSG_DONTWAIT | MSG_NOSIGNAL) != sizeof(token)) continue;
+    ssize_t sent = send(sock_dups[i], &token, sizeof(token), MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (sent != sizeof(token)) {
+      if (sent > 0) queues_tainted = 1;
+      continue;
+    }
     for (int j = 0; j < set.nobjs; j++) {
       if (j == i || objs[j].kind != OBJ_UNIX || objs[j].listening || sock_dups[j] < 0) continue;
       uint64_t got = 0;
@@ -2327,6 +2334,7 @@ static void pair_sockets(void) {
         break;
       }
     }
+    if (o->peer < 0) queues_tainted = 1;
   }
   put_back_messages(head);
   while (head) {
@@ -3059,6 +3067,7 @@ static void end_spills(void) {
   struct timespec wait = {0, 30 * 1000000};
   end_spill_job();
   for (int tries = 0, quiet = 0; tries < 100 && quiet < 2; tries++) {
+    check_dump_cancelled();
     int found = 0;
     DIR *d = opendir("/proc");
     struct dirent *e;
@@ -3089,22 +3098,25 @@ static void start_dump(enum dump_mode mode) {
 }
 
 static void finish_dump(const pid_t *list, int count, enum dump_mode mode) {
-  check_dump_cancelled();
-  if (mode == DUMP_ONLY) return;
   if (mode == COMMIT_STDIN) {
     fprintf(stderr, "ddsnap: ready\n");
     struct pollfd input = {.fd = STDIN_FILENO, .events = POLLIN};
     for (;;) {
-      check_dump_cancelled();
-      int ready = poll(&input, 1, 100);
-      if (!ready || (ready < 0 && errno == EINTR)) continue;
+      // A queued commit takes precedence over a concurrent cancellation.
+      int cancelled = dump_cancelled;
+      int ready = poll(&input, 1, cancelled ? 0 : 100);
+      if ((!ready && !cancelled) || (ready < 0 && errno == EINTR)) continue;
       char command;
-      if (ready < 0 || read(STDIN_FILENO, &command, 1) != 1 || command != 'K') give_up("save cancelled");
+      if (ready <= 0 || !(input.revents & POLLIN) || read(STDIN_FILENO, &command, 1) != 1 || command != 'K')
+        give_up("save cancelled");
+      dump_committed = 1;
       break;
     }
+  } else {
+    check_dump_cancelled();
+    if (mode == DUMP_ONLY) return;
+    dump_committed = 1;
   }
-  check_dump_cancelled();
-  dump_committed = 1;
   // The killed processes' TCP connections end with a reset: one left in TIME_WAIT keeps its listener's
   // port from being bound again by the restore.
   for (int i = 0; i < set.nobjs; i++)
@@ -5883,7 +5895,7 @@ int main(int argc, char **argv) {
     if (vk_ask(pid, control, req) != sizeof(req)) die("ask %d", pid);
     for (int waited = 0; waited < 60000; waited += 20) {
       int32_t s = vk_state(pid, control);
-      if (s != 0) {
+      if (s != 0 && s != 5) {
         printf("%d: state %d after %d ms\n", pid, s, waited);
         return s == (rebuild ? 3 : 2) ? 0 : 1;
       }

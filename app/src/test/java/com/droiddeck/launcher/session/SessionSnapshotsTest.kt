@@ -14,6 +14,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -222,6 +225,36 @@ class SessionSnapshotsTest {
         assertFalse(File(base, "fA.old").exists())
     }
 
+    @Test fun onlyCommittingADifferentSlotRetiresTheThawedOrigin() {
+        val stage = File(slot("fA", 1L), "vk").apply { mkdirs(); File(this, "buffer").writeText("gpu") }
+        File(stage, "subdirectory").mkdir()
+        java.nio.file.Files.createSymbolicLink(File(base, "vk").toPath(), stage.toPath())
+        val origin = SessionSnapshots.reserve(app, "fA")
+        val used = File(base, "fA.used")
+        for (commit in listOf(false, true)) {
+            val staged = SessionSnapshots.beginSave(base, "fB")
+            dumped("fB")
+            val failure = SessionSnapshots.place(base, staged, "fB", System.currentTimeMillis(), 1, "42", null,
+                File(base, "fB.input"), auto = true) {
+                assertFalse(used.exists())
+                commit
+            }
+            SessionSnapshots.endSave(base, "fB")
+            assertEquals(commit, failure == null)
+            assertEquals(commit, used.exists())
+            if (!commit) {
+                assertEquals(origin, SessionSnapshots.saved(app, "fA"))
+                assertEquals("gpu", File(base, "vk/buffer").readText())
+                assertFalse(File(base, "fB").exists())
+            }
+        }
+        SessionSnapshots.held = null
+        SessionSnapshots.sessionEnded(app, origin)
+        assertFalse(File(base, "fA").exists())
+        assertFalse(used.exists())
+        assertEquals("gpu", File(base, "fB/vk/buffer").readText())
+    }
+
     @Test fun aThawedSessionThatEndsWithoutASaveTakesItsSlotAndNoOther() {
         slot("fA", 1L)
         slot("fB", 2L)
@@ -293,6 +326,61 @@ class SessionSnapshotsTest {
             assertEquals(if (success) "K" else "A", File(base, "reply").readText())
             if (success) assertNull(failure) else assertTrue(failure!!.untouched)
         }
+    }
+
+    @Test fun cancellationDuringPlacementSendsAbort() {
+        val process = ProcessBuilder("sh", "-c", """
+            echo 'ddsnap: ready'
+            dd bs=1 count=1 of=reply 2>/dev/null
+            exit 75
+        """.trimIndent()).directory(base).start()
+        val control = SessionSnapshots.SaveControl()
+        val failure = SessionSnapshots.awaitDump(process, control, StringBuilder(), dumped("fA"), {}) { commit ->
+            control.cancelActiveSave()
+            assertFalse(commit())
+            null
+        }
+        assertEquals("A", File(base, "reply").readText())
+        assertEquals("save cancelled", failure?.why)
+        assertTrue(failure!!.untouched)
+    }
+
+    @Test fun aBrokenAbortPipePreservesThePlacementFailure() {
+        val process = ProcessBuilder("sh", "-c", "exec 0<&-; echo 'ddsnap: ready'; exit 75").start()
+        val expected = SessionSnapshots.noRoomFailure(0)
+        val failure = SessionSnapshots.awaitDump(process, SessionSnapshots.SaveControl(), StringBuilder(), dumped("fA"), {}) {
+            expected
+        }
+        assertEquals(expected, failure)
+    }
+
+    @Test fun aHungDumperIsTerminatedEvenAfterCommit() {
+        val committed = CountDownLatch(1)
+        val process = object : Process() {
+            var killed = false
+            override fun getInputStream() = "ddsnap: ready\n".byteInputStream()
+            override fun getErrorStream() = "".byteInputStream()
+            override fun getOutputStream() = object : OutputStream() {
+                override fun write(b: Int) { check(b == 'K'.code) }
+            }
+            override fun waitFor(): Int = error("unbounded wait")
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+                check(committed.await(5, TimeUnit.SECONDS))
+                return killed
+            }
+            override fun exitValue(): Int = if (killed) 137 else throw IllegalThreadStateException()
+            override fun destroy() { killed = true }
+            override fun destroyForcibly() = apply { destroy() }
+        }
+        val control = SessionSnapshots.SaveControl()
+        val failure = SessionSnapshots.awaitDump(process, control, StringBuilder(), dumped("fA"), {}) { commit ->
+            check(commit())
+            committed.countDown()
+            null
+        }
+        assertTrue(control.committed)
+        assertTrue(process.killed)
+        assertFalse(failure!!.untouched)
     }
 
     @Test fun aSetAsideOrUnfinishedSlotCannotBeAskedForByName() {

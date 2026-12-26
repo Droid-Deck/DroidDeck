@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Whole Steam sessions saved to storage (tools/snapshot, docs/development/session-snapshots.md): every
@@ -530,7 +531,8 @@ object SessionSnapshots {
         process: Process, control: SaveControl, output: StringBuilder, fresh: File, onProgress: (Float) -> Unit,
         placeSlot: (commit: () -> Boolean) -> Failure?,
     ): Failure? {
-        var placement: Failure? = null
+        val placement = AtomicReference<Failure?>()
+        val log = StringBuffer()
         val reader = Thread({
             val command = process.outputStream
             try {
@@ -544,21 +546,22 @@ object SessionSnapshots {
                         }
                         line == "ddsnap: ready" -> {
                             control.attach(null)
-                            if (!control.cancelled) placement = placeSlot {
+                            if (!control.cancelled) placement.set(placeSlot {
                                 control.commit { command.write('K'.code); command.flush() }
-                            }
-                            if (!control.committed) command.write('A'.code)
+                            })
+                            if (!control.committed) runCatching { command.write('A'.code); command.flush() }
                             command.close()
                         }
                         line.startsWith(PROGRESS) -> {
                             val counts = line.removePrefix(PROGRESS).trim().split(' ').mapNotNull { it.toIntOrNull() }
                             if (counts.size == 2 && counts[1] > 0) onProgress(counts[0].toFloat() / counts[1])
                         }
-                        output.length < 64 * 1024 -> output.append(line).append('\n')
+                        log.length < 64 * 1024 -> log.append(line).append('\n')
                     }
                 }
             } catch (e: Exception) {
-                if (!control.committed && !control.cancelled) placement = Failure("saving the session failed: ${e.message}", untouched = true)
+                if (!control.committed && !control.cancelled)
+                    placement.compareAndSet(null, Failure("saving the session failed: ${e.message}", untouched = true))
             } finally {
                 runCatching { command.close() }
                 control.attach(null)
@@ -567,17 +570,20 @@ object SessionSnapshots {
         try {
             if (!process.waitFor(DUMP_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
                 control.cancelActiveSave()
-                if (!process.waitFor(30, TimeUnit.SECONDS) && !control.committed) process.destroyForcibly()
-                process.waitFor()
+                if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    process.waitFor(5, TimeUnit.SECONDS)
+                }
             }
-            reader.join()
+            reader.join(5_000)
         } finally {
-            if (process.isAlive) control.cancelActiveSave()
+            if (process.isAlive || reader.isAlive) control.cancelActiveSave()
         }
-        val exit = process.exitValue()
+        output.append(log.toString())
+        val exit = if (process.isAlive) null else process.exitValue()
         if (exit == 0 && control.committed) return null
         if (exit == DDSNAP_UNTOUCHED && control.cancelled) return Failure("save cancelled", untouched = true)
-        if (exit == DDSNAP_UNTOUCHED && placement != null) return placement
+        if (exit == DDSNAP_UNTOUCHED) placement.get()?.let { return it }
         return dumpFailure(exit, output.toString(), fresh)
     }
 
@@ -592,7 +598,7 @@ object SessionSnapshots {
         }
         val committed = runCatching { commit() }.getOrDefault(false)
         if (!committed) {
-            if (!current.renameTo(File(base, "$id$FRESH"))) current.deleteRecursively()
+            if (!rename(current, File(base, "$id$FRESH"))) current.deleteRecursively()
             if (kept) rename(replaced, current)
             return false
         }
@@ -617,16 +623,12 @@ object SessionSnapshots {
         try {
             check(File(fresh, "set").isFile) { "missing process set" }
             if (input.isDirectory) check(input.renameTo(File(fresh, INPUT))) { "the controllers could not be saved" }
-            if (linked && staged.parentFile?.name != id) {
-                val origin = checkNotNull(staged.parentFile)
-                read(origin)?.let { File(base, "${origin.name}$USED").writeText(it.savedAt.toString()) }
-            }
             // A hard link preserves the live shim's path without copying gigabytes of GPU memory.
             if (from.isDirectory) {
                 val gpu = File(fresh, STAGE)
                 check(gpu.mkdir()) { "the GPU directory could not be created" }
                 val files = checkNotNull(from.listFiles()) { "the GPU directory could not be read" }
-                for (file in files) if (file.lastModified() >= startedAt - 60_000) {
+                for (file in files) if (file.isFile && file.lastModified() >= startedAt - 60_000) {
                     Files.createLink(File(gpu, file.name).toPath(), file.toPath())
                 }
             }
@@ -649,7 +651,14 @@ object SessionSnapshots {
             fresh.deleteRecursively()
             return Failure(e.message ?: "the snapshot could not be put in place", untouched = true, final = true)
         }
-        if (linked) stage.delete()
+        if (linked) {
+            stage.delete()
+            staged.parentFile?.takeIf { it.name != id }?.let { origin ->
+                runCatching {
+                    read(origin)?.let { File(base, "${origin.name}$USED").writeText(it.savedAt.toString()) }
+                }.onFailure { Log.w(TAG, "could not mark the previous slot as used", it) }
+            }
+        }
         if (!stageReplaced && !linked && !isLink(stage)) stage.deleteRecursively()
         stageAside?.deleteRecursively()
         stageAside = null

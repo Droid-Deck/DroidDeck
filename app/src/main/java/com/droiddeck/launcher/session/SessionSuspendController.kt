@@ -85,7 +85,10 @@ internal class SessionSuspendController(
     @Volatile var rollbackPending = false
         private set
 
-    fun freeze(pageOut: Boolean = false, spill: Boolean = false, completion: (Boolean) -> Unit) {
+    fun freeze(
+        pageOut: Boolean = false, spill: Boolean = false, resumeAudioOnFailure: Boolean = true,
+        completion: (Boolean) -> Unit,
+    ) {
         cancelled = false
         submit({
             guestLost = false
@@ -146,13 +149,13 @@ internal class SessionSuspendController(
                     answeredLate = emptyList()
                     val running = watchLosses()
                     if (restoreSafely(frozen) && awaitRestored(running)) frozen = emptyList()
-                    runAudio(resumeAudio)
+                    if (resumeAudioOnFailure) runAudio(resumeAudio)
                 }
                 rollbackPending = !complete && frozen.isNotEmpty()
                 if (interrupted) Thread.currentThread().interrupt()
             }
             completion(complete)
-            if (!complete && frozen.isEmpty() && !interrupted) readBack()
+            if (!complete && frozen.isEmpty() && !interrupted && resumeAudioOnFailure) readBack()
         }, { completion(false) })
     }
 
