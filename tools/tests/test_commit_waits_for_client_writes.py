@@ -70,9 +70,10 @@ static void client_destroys(struct wl_resource *r) {
     if (r->listener) { struct wl_listener *l = r->listener; r->listener = NULL; l->notify(l, r); }
 }
 
-static int ready[64], dup_of[64], next_dup = 40, closed[64];
+static int ready[64], dup_of[64], next_dup = 40, closed[64], eintr_once[64];
 static int poll(struct pollfd *p, unsigned n, int timeout) {
     if (n != 1 || timeout != 0 || p->events != POLLIN) { puts("FAIL poll args"); exit(1); }
+    if (eintr_once[p->fd] > 0) { eintr_once[p->fd]--; errno = EINTR; return -1; }
     p->revents = ready[p->fd] ? POLLIN : 0;
     return ready[p->fd] ? 1 : 0;
 }
@@ -155,20 +156,7 @@ static struct surface surf;
 static struct wl_list g_surfaces;
 static void feedback_bound_deferred(struct surface *s) { (void)s; }
 static void schedule_render(void) {}
-static int surface_acquire_ready(struct surface *s) {
-    if (!s || !s->acquire_unwaited) return 1;
-    struct dmabuf_buffer *db = s->dmabuf_buf;
-    for (int i = -1; db && i < db->n_planes; i++) {
-        int fd = i < 0 ? dd_frame_acquire_fd(&s->frame_acquire) : db->fd[i];
-        if (fd < 0) continue;
-        struct pollfd p = {.fd = fd, .events = POLLIN};
-        if (poll(&p, 1, 0) <= 0 || !(p.revents & POLLIN)) return 0;
-    }
-    s->acquire_unwaited = 0;
-    s->acquire_unwaited_since_ns = 0;
-    schedule_render();
-    return 1;
-}
+static int surface_acquire_ready(struct surface *s);
 static int on_unwaited_timer(void *data);
 
 STATE_STRUCT
@@ -218,6 +206,14 @@ int main(void) {
     struct wl_resource b1 = {.db = &d1}, b2 = {.db = &d2}, b3 = {.db = &d3}, bz = {.db = &dz};
 
     ready[10] = 1;
+    struct surface acquire_probe = {.dmabuf_buf = &d1, .acquire_unwaited = 1,
+                                    .acquire_unwaited_since_ns = 1};
+    g_unwaited = &acquire_probe;
+    g_unwaited_since_ns = 1;
+    eintr_once[10] = 1;
+    CHECK(surface_acquire_ready(&acquire_probe) && !acquire_probe.acquire_unwaited &&
+          !acquire_probe.acquire_unwaited_since_ns && !g_unwaited && !g_unwaited_since_ns,
+          "production acquire readiness retries EINTR and clears the global mark");
     attach(&b1); frame(); commit();
     CHECK(applies == 1 && applied_buffer == &b1 && applied_frames == 1 && !surf.waiting && n_sources == 0, "ready buffer");
 
@@ -299,6 +295,21 @@ int main(void) {
     clock_ns += 500000000;
     attach(&b2); commit();
     CHECK(applies == 9 && applied_buffer == &b2 && g_perf.commit_wait_limits == 2 && !surf.waiting, "commits past the deadline are applied at once");
+
+    surf.dmabuf_buf = &d3;
+    surf.acquire_unwaited = 1;
+    surf.acquire_unwaited_since_ns = clock_ns;
+    g_unwaited = &surf;
+    g_unwaited_since_ns = clock_ns;
+    ready[12] = 0;
+    g_unwaited_timer = wl_event_loop_add_timer(NULL, on_unwaited_timer, NULL);
+    wl_event_source_timer_update(g_unwaited_timer, 100);
+    CHECK(on_unwaited_timer(NULL) == 0 && g_unwaited == &surf && surf.acquire_unwaited &&
+          g_unwaited_timer->armed_ms == 8 && !g_unwaited_timer->removed,
+          "pending fence keeps the surface unsettled and timer scheduled");
+    ready[12] = 1;
+    CHECK(on_unwaited_timer(NULL) == 0 && !g_unwaited && !surf.acquire_unwaited,
+          "ready fence clears the deferred acquire");
     puts("PASS");
     return 0;
 }
@@ -321,7 +332,8 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
             function(source, name) for name in
             ('note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'state_unfinished_fd',
              'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
-             'on_commit_wait_limit', 'surface_wait_start', 'surface_commit', 'settle_unwaited', 'on_unwaited_timer'))
+             'on_commit_wait_limit', 'surface_wait_start', 'surface_commit', 'settle_unwaited',
+             'surface_acquire_ready', 'on_unwaited_timer'))
         probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)
         probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = &surf; (void)r;')
         with tempfile.TemporaryDirectory(prefix='droiddeck-commit-wait-') as temp:
@@ -401,8 +413,11 @@ int main(void) {
     struct surface s = {&db, {12}};
     g_unwaited = &s;
     if (settle_unwaited() || g_unwaited != &s || elapsed_ms < 101) return 1;
-    ready[12] = ready[10] = ready[11] = 1;
-    if (!settle_unwaited() || g_unwaited != NULL) return 2;
+    ready[12] = ready[10] = 1;
+    ready[11] = 0;
+    if (settle_unwaited() || g_unwaited != &s) return 2;
+    ready[11] = 1;
+    if (!settle_unwaited() || g_unwaited != NULL) return 3;
     puts("PASS");
     return 0;
 }
