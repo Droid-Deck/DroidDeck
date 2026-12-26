@@ -982,7 +982,7 @@ play() {
     [ -z "$notified" ] || echo started >&7
     launching
     mv -fT "$log" "$last" 2>/dev/null
-    [ -z "$shared" ] || : > "$last"
+    [ -z "$shared" ] || : > "/proc/$game/fd/8"
     [ -z "$app" ] || [ -z "$start" ] ||
       echo "$app $game $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
     trap - TERM INT HUP

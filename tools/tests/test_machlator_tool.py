@@ -357,6 +357,20 @@ class MachlatorToolTest(unittest.TestCase):
             log.mkdir()
             self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", play())
             log.rmdir()
+        with self.subTest("a later run puts its log in place first"):
+            tools = self.tmp / "tools"
+            tools.mkdir()
+            shim = tools / "mv"
+            shim.write_text('#!/bin/sh\nfor last; do :; done\necho "a later run" > "$last.new"\n/bin/mv -fT "$last.new" "$last"\nexit 1\n')
+            shim.chmod(0o755)
+            launcher.write_text(text.replace("exec 8>> \"$log\"", "exec 8>> /nonexistent/log"))
+            log.write_text("an earlier run\n")
+            env["PATH"] = str(tools) + ":" + os.environ["PATH"]
+            with log.open() as earlier:
+                self.assertEqual("", play())
+                self.assertEqual("a later run\n", log.read_text())
+                self.assertEqual("playing\n\nmachlator: the game ended with exit code 3\n", earlier.read())
+            env["PATH"] = os.environ["PATH"]
         with self.subTest("the log cannot be put in place"):
             self.assertIn("mv -fT", text)
             launcher.write_text(text.replace("mv -fT", "false"))
