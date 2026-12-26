@@ -720,6 +720,7 @@ fi
 dd_light
 if dd_x86_64_proton "$here"; then
   dd_arm64_store_proton "$here"
+  DD_RUN_PROTON="$here/%s"; export DD_RUN_PROTON
   dd_game_cpus
   dd_store_launch "$@"
   DD_STORE_ARGS=("$@")
@@ -781,7 +782,7 @@ DD_ARM64_STORE_PROTON_SETUP = DD_ARM64_STORE_PROTON_TEMPLATE % " ".join('"%s"' %
 
 
 def extra_wrapper_sh(entry_point):
-    return (EXTRA_WRAPPER_SH % (entry_point, entry_point)).replace(
+    return (EXTRA_WRAPPER_SH % (entry_point, entry_point, entry_point)).replace(
         "here=. ;; esac\n",
         "here=. ;; esac\n" + DD_UNPACK_GAME + DD_ANTICHEAT_SETUP + DD_ARM64_STORE_PROTON_SETUP + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
         + DD_IDTECH3_SETUP + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_LIGHT_SETUP + DD_STORE_SETUP, 1)

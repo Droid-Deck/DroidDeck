@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import io
 import json
+import lzma
 import os
 import re
 import shutil
@@ -7287,6 +7288,51 @@ class UnreadableRegistryTest(unittest.TestCase):
             MODULE["win_components"](str(self.compat), "1")
         self.assertEqual([("wait", False), ("apply", True, "waited")], seen)
         self.assertFalse(locked())
+
+    def test_components_wait_when_the_unfinished_mark_cannot_be_written(self):
+        applied = []
+        module = {"wait_for_pending": lambda _: True, "apply": lambda *a, **k: applied.append(a) or ([], []),
+                  "overrides_value": lambda names: ""}
+        with mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module), \
+                mock.patch.dict(MODULE["win_components"].__globals__, write_synced=mock.Mock(side_effect=OSError("full"))), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(MODULE["win_components"](str(self.compat), "1"))
+        self.assertEqual([], applied)
+
+    def test_a_copy_that_cannot_be_unpacked_is_passed_over(self):
+        self.template()
+        self.hives(self.GOOD)
+        self.guard()
+        self.hives(b"")
+        with mock.patch.object(zipfile.ZipFile, "read", side_effect=lzma.LZMAError("corrupt")), \
+                mock.patch.object(zipfile.ZipFile, "testzip", side_effect=lzma.LZMAError("corrupt")):
+            self.assertIn("user.reg (Proton's own)", self.guard())
+
+    def test_records_from_the_copy_return_only_after_every_hive(self):
+        record = self.pfx / ".droiddeck-ea-registry-game"
+        real = MODULE["write_synced"]
+        self.hives(self.GOOD)
+        record.write_text("done")
+        self.guard()
+        for allowed in range(3):
+            with self.subTest(allowed):
+                self.hives(b"")
+                record.unlink(missing_ok=True)
+                written = []
+
+                def cut_short(path, data, mode):
+                    if len(written) == allowed:
+                        raise OSError("no space")
+                    written.append(path)
+                    real(path, data, mode)
+
+                with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=cut_short):
+                    self.guard()
+                self.assertFalse(record.exists())
+        for name in self.HIVES:
+            (self.pfx / name).write_bytes(b"")
+        self.guard()
+        self.assertEqual("done", record.read_text())
 
     def test_a_repair_cut_short_is_finished_on_the_next_launch(self):
         self.template()

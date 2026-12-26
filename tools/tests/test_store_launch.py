@@ -1881,6 +1881,19 @@ class BattleNetLaunchOptions(unittest.TestCase):
                 self.assertEqual(0, store.main(['/game.exe']))
         self.assertEqual([good], seen)
 
+    def test_the_registry_check_uses_the_proton_that_runs_the_game(self):
+        folder = game(self.root, 'battlenet', 's1')
+        for run, wanted in (('', '/store/proton'), ('/x86/proton', '/x86/proton')):
+            env = {'HOME': str(self.root), 'STEAM_COMPAT_DATA_PATH': str(self.compat_data), 'DD_STORE_PROTON': '/store/proton',
+                   'DD_RUN_PROTON': run, 'DD_LAUNCH_DIR': str(self.root / 'launch')}
+            with self.subTest(run=run), patch.dict(os.environ, env, clear=True), \
+                    patch.object(store, 'check_registry') as check, \
+                    patch.object(store, 'find_store_game', return_value=(folder, dict(self.sidecar))), \
+                    patch.object(store, 'prepare_battlenet', return_value='ready'), patch.object(store, 'cloud_on', return_value=False), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                store.main(['/game.exe'])
+                check.assert_called_once_with(str(self.compat_data), wanted)
+
     def test_every_key_is_published_in_one_replacement_and_an_unchanged_launch_adds_nothing(self):
         answer = {'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]}
         reg = self.compat_data / 'pfx/user.reg'

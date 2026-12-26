@@ -4,6 +4,7 @@ import fnmatch
 import hashlib
 import io
 import json
+import lzma
 import mmap
 import os
 import platform
@@ -1053,7 +1054,8 @@ def win_components(compat, app_id, proton=None, env=None, program=None):
         module = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wincomponents"))
         waited = module["wait_for_pending"](app_id)
         lock = prefix_lock(compat)
-        note_components(compat, False)
+        if not note_components(compat, False):
+            return None
         names, notes = module["apply"](compat.rstrip("/"), app_id, wait=lambda *_: waited, proton=proton, env=env or os.environ,
                                          program=store_game_exe(program) if program else None)
         for note in notes:
@@ -3000,7 +3002,7 @@ def kept_registry(pfx):
     try:
         with zipfile.ZipFile(pfx / HIVE_COPIES) as kept:
             files = {name: kept.read(name) for name in kept.namelist()}
-    except (OSError, EOFError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error):
+    except (OSError, EOFError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error, lzma.LZMAError):
         return {}
     if not all(whole_hive(files.get(name, b"")) for name in HIVES):
         return {}
@@ -3018,6 +3020,7 @@ def hive_records(pfx, kept=()):
 
 def restore_records(prefix_path, kept, replaced):
     pfx = Path(prefix_path) / "pfx"
+    restored = {}
     for record, hives in hive_records(pfx, kept):
         copies = {(kept if from_copy else {}).get(record) for name, from_copy in replaced.items() if name in hives}
         if not copies:
@@ -3026,10 +3029,11 @@ def restore_records(prefix_path, kept, replaced):
         current = read_or_none(pfx / record)
         if data is not None and not replaced.keys() >= set(hives) and not (current or b"").startswith(data):
             data = None
-        if data is None or (current is None and not replaced.keys() >= set(hives)):
-            (pfx / record).unlink(missing_ok=True)
-        elif data != current:
-            write_synced(pfx / record, data, 0o644)
+        if data is not None and data == current:
+            continue
+        (pfx / record).unlink(missing_ok=True)
+        if data is not None and (current is not None or replaced.keys() >= set(hives)):
+            restored[record] = data
     path = Path(prefix_path) / WINCOMPONENTS_STATE
     state, current = component_registry(read_or_none(path))
     earlier = component_registry(kept.get(WINCOMPONENTS_STATE))[1]
@@ -3042,6 +3046,7 @@ def restore_records(prefix_path, kept, replaced):
     if registry != current:
         write_synced(path, json.dumps(dict(state, registry=registry), indent=1, sort_keys=True).encode(), 0o644)
     sync_folder(pfx)
+    return restored
 
 
 def restore_hives(prefix_path, proton, env):
@@ -3065,13 +3070,15 @@ def restore_hives(prefix_path, proton, env):
             contents[name], replaced[name] = data, name in kept
     if not contents:
         return {}
-    restore_records(prefix_path, kept, replaced)
+    restored = restore_records(prefix_path, kept, replaced)
     for name, data in contents.items():
         reg = pfx / name
         mode = stat.S_IMODE(reg.stat().st_mode)
         if damaged[name].strip(b"\0"):
             write_synced(reg.with_name(name + ".damaged"), without_sign_in(damaged[name]), mode)
         write_synced(reg, data, mode)
+    for record, data in restored.items():
+        write_synced(pfx / record, data, 0o644)
     return replaced
 
 
@@ -3095,7 +3102,7 @@ def keep_hives(prefix_path, env):
             if {(item.filename, item.file_size, item.CRC) for item in kept.infolist()} == \
                     {(name, len(data), zlib.crc32(data)) for name, data in files.items()} and kept.testzip() is None:
                 return
-    except (OSError, EOFError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error):
+    except (OSError, EOFError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error, lzma.LZMAError):
         pass
     if _wineserver_running(pfx, env):
         return
@@ -3117,6 +3124,8 @@ def note_components(prefix_path, finished):
             write_synced(note, b"", 0o644)
     except OSError as error:
         print("droiddeck-game-env: component state not noted (%s)" % error, file=sys.stderr)
+        return False
+    return True
 
 
 def guard_registry(prefix_path, proton, env, keep=False):
