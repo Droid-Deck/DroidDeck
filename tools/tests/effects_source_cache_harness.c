@@ -250,15 +250,15 @@ static void check_npu(void) {
     g_pipe[P_EASU] = easu;
     g_pipe[P_RCAS] = rcas;
 
-    /* No graph yet, or the NPU fails: FSR on the game's own picture. */
+    /* No graph yet, or the NPU fails: FSR on the game's own picture, not sharpened either. */
     g_t[0].w = 1920; g_t[0].h = 1080;
     npu_ready = 0;
     assert(npu_frame(1920, 1080, &w, &h) == g_t[0].img && w == 1920 && h == 1080);
-    assert(!npu_steps[0] && npu_asked == 1 && last_bound_pipeline == g_pipe[P_RCAS] && g_scene.img == input);
+    assert(!npu_steps[0] && npu_asked == 1 && last_bound_pipeline == g_pipe[P_EASU] && g_scene.img == input);
     npu_ready = 1;
     npu_ok = 0;
     assert(npu_frame(1920, 1080, &w, &h) == g_t[0].img);
-    assert(!strcmp(npu_steps, "ISX") && g_scene.img == input);
+    assert(!strcmp(npu_steps, "ISX") && last_bound_pipeline == g_pipe[P_EASU] && g_scene.img == input);
     npu_ok = 1;
 
     /* A device that cannot send half a frame gets FSR, not a lost frame. */

@@ -1103,7 +1103,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
     if (s->scaling == SCALING_NPU) {
         const int doubled = npu_upscale(cmd, s, &scene, &scene_w, &scene_h, out_w, out_h, &input_layout);
         if (doubled < 0) return VK_NULL_HANDLE;
-        if (doubled) snapshot.sharp_pct = 0; /* FSR takes a larger output the rest of the way, without sharpening it */
+        snapshot.sharp_pct = 0; /* this filter has no sharpness setting, so FSR adds none, behind the NPU or in its place */
     }
     *res_w = scene_w; *res_h = scene_h;
 
