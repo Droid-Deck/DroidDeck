@@ -157,6 +157,18 @@ int main(int argc, char **argv) {
     fail_finalize = 1;
     assert(compile(pack, bytes, 8, 0) && asks == 2 && asked[1] == DEFAULT && cached());
     free(pack);
+
+    /* Something else in a file's place is no file, and nothing waits for it. */
+    char path[600];
+    size_t size = 0;
+    snprintf(path, sizeof path, "%s/fifo", dir);
+    assert(mkfifo(path, 0600) == 0 && !read_bin_file(path, &size));
+    snprintf(path, sizeof path, "%s/file", dir);
+    FILE *f = fopen(path, "wb");
+    assert(f && fwrite("abc", 1, 3, f) == 3 && fclose(f) == 0);
+    uint8_t *read = read_bin_file(path, &size);
+    assert(read && size == 3 && !memcmp(read, "abc", 3));
+    free(read);
     puts("PASS");
     return 0;
 }
