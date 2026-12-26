@@ -94,6 +94,8 @@ struct inst {
     int active;
     int producer;
 };
+#define NEXT_CACHE 64
+
 struct dev {
     VkDevice handle;
     PFN_vkGetDeviceProcAddr gdpa;
@@ -102,6 +104,8 @@ struct dev {
     int display;
     int producer;
     int quest_images;
+    PFN_vkGetDeviceProcAddr real;
+    struct { char name[48]; PFN_vkVoidFunction fn; } next[NEXT_CACHE];
 };
 
 static int steamvr_running(void) {
@@ -138,13 +142,59 @@ static struct inst *inst_for(const void *obj) {
     pthread_mutex_unlock(&g_lock);
     return r;
 }
+// A session snapshot destroys the device under a running program and makes it again at the same address.
+// In between, the object's first word is not the dispatch pointer and nothing below this layer can be looked
+// up through it, so devices and queues already seen are found by their address alone.
+static struct { const void *obj; struct dev *dev; } g_seen[MAX_OBJS * 2];
+
 static struct dev *dev_for(const void *obj) {
     struct dev *r = NULL;
+    size_t seen = sizeof(g_seen) / sizeof(*g_seen);
     pthread_mutex_lock(&g_lock);
-    for (int i = 0; i < MAX_OBJS; i++)
-        if (g_dev[i].handle && key(g_dev[i].handle) == key(obj)) { r = &g_dev[i]; break; }
+    for (int i = 0; i < MAX_OBJS && !r; i++)
+        if (g_dev[i].handle && g_dev[i].handle == (VkDevice)obj) r = &g_dev[i];
+    for (size_t i = 0; i < seen && !r; i++)
+        if (g_seen[i].obj == obj) r = g_seen[i].dev;
+    for (int i = 0; i < MAX_OBJS && !r; i++)
+        if (g_dev[i].handle && key(g_dev[i].handle) == key(obj)) {
+            r = &g_dev[i];
+            for (size_t j = 0; j < seen; j++)
+                if (!g_seen[j].obj) { g_seen[j].obj = obj; g_seen[j].dev = r; break; }
+        }
     pthread_mutex_unlock(&g_lock);
     return r;
+}
+
+// The next layer's functions, asked for once while the device is whole.
+static PFN_vkVoidFunction VKAPI_CALL cached_gdpa(VkDevice device, const char *name) {
+    struct dev *d = dev_for(device);
+    int i = 0;
+    pthread_mutex_lock(&g_lock);
+    for (; i < NEXT_CACHE && d->next[i].name[0]; i++)
+        if (!strcmp(d->next[i].name, name)) {
+            PFN_vkVoidFunction fn = d->next[i].fn;
+            pthread_mutex_unlock(&g_lock);
+            return fn;
+        }
+    pthread_mutex_unlock(&g_lock);
+    PFN_vkVoidFunction fn = d->real(device, name);
+    pthread_mutex_lock(&g_lock);
+    while (i < NEXT_CACHE && d->next[i].name[0] && strcmp(d->next[i].name, name)) i++;
+    if (i < NEXT_CACHE && strlen(name) < sizeof(d->next[i].name)) {
+        d->next[i].fn = fn;
+        strcpy(d->next[i].name, name);
+    }
+    pthread_mutex_unlock(&g_lock);
+    return fn;
+}
+
+// What a program's own threads may call at any moment, under either of its names.
+static void cache_waits_and_submits(VkDevice device) {
+    static const char *const names[] = {
+        "vkWaitSemaphores", "vkWaitSemaphoresKHR", "vkGetSemaphoreCounterValue", "vkGetSemaphoreCounterValueKHR",
+        "vkQueueSubmit", "vkQueueSubmit2", "vkQueueSubmit2KHR", "vkQueueWaitIdle", "vkDeviceWaitIdle",
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) cached_gdpa(device, names[i]);
 }
 
 #define NEXT(dev, fn) ((PFN_vk##fn)dev_for(dev)->gdpa(dev, "vk" #fn))
@@ -277,12 +327,15 @@ static VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceCreat
     pthread_mutex_lock(&g_lock);
     for (int i = 0; i < MAX_OBJS; i++) {
         if (!g_dev[i].handle) {
-            g_dev[i] = (struct dev){*out, next_gdpa, (PFN_vkDestroyDevice)next_gdpa(*out, "vkDestroyDevice"), active, display,
-                                   in && in->producer, active && access("/run/droiddeck/droiddeck-xr-frames", F_OK) == 0};
+            g_dev[i] = (struct dev){.handle = *out, .gdpa = cached_gdpa, .destroy = (PFN_vkDestroyDevice)next_gdpa(*out, "vkDestroyDevice"),
+                                   .active = active, .display = display, .real = next_gdpa,
+                                   .producer = in && in->producer,
+                                   .quest_images = active && access("/run/droiddeck/droiddeck-xr-frames", F_OK) == 0};
             break;
         }
     }
     pthread_mutex_unlock(&g_lock);
+    if (active) cache_waits_and_submits(*out);
 #ifdef DROIDDECK_WSI_CAPTURE
     if (in) droiddeck_wsi_device(*out, pd, in->handle, in->gipa, next_gdpa, &mine);
 #endif
@@ -308,6 +361,8 @@ static void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCallback
     track_forget_device(device);
     PFN_vkDestroyDevice f = d->destroy;
     pthread_mutex_lock(&g_lock);
+    for (size_t i = 0; i < sizeof(g_seen) / sizeof(*g_seen); i++)
+        if (g_seen[i].dev == d) g_seen[i].obj = NULL;
     memset(d, 0, sizeof(*d));
     pthread_mutex_unlock(&g_lock);
     if (f) f(device, alloc);
@@ -1572,7 +1627,7 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL DroidDeckVr_GetDeviceProcAddr(Vk
     HOOK(DestroyDevice)
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)DroidDeckVr_GetDeviceProcAddr;
     struct dev *d = dev_for(device);
-    if (d && !d->active) return d->gdpa(device, name);
+    if (d && !d->active) return d->real(device, name);
     if (d && d->display) {
         PFN_vkVoidFunction f = display_device_hook(name);
         if (f) return f;
@@ -1582,7 +1637,7 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL DroidDeckVr_GetDeviceProcAddr(Vk
         if (!mine) mine = semaphore_hook(name);
         if (mine && d->gdpa(device, name)) return mine;
     }
-    return d ? d->gdpa(device, name) : NULL;
+    return d ? d->real(device, name) : NULL;
 }
 
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL DroidDeckVr_NegotiateLoaderLayerInterfaceVersion(VkNegotiateLayerInterface *v) {

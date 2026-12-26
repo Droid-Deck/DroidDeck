@@ -174,7 +174,34 @@ static PFN_vkVoidFunction VKAPI_CALL mock_proc(VkDevice device, const char *name
     return NULL;
 }
 
+static void *wait_device_seen;
+static VkResult VKAPI_CALL wait_next(VkDevice device, const VkSemaphoreWaitInfo *info, uint64_t timeout) {
+    (void)info; (void)timeout;
+    wait_device_seen = device;
+    return VK_SUCCESS;
+}
+static int rebuilding;
+static PFN_vkVoidFunction VKAPI_CALL gone_proc(VkDevice device, const char *name) {
+    (void)device;
+    // the layers below cannot find a device whose first word is gone
+    return !rebuilding && !strcmp(name, "vkWaitSemaphores") ? (PFN_vkVoidFunction)wait_next : NULL;
+}
+
+static void check_wait_while_the_device_is_rebuilt(void) {
+    static void *object;
+    object = &object;
+    VkDevice device = (VkDevice)&object;
+    g_dev[1] = (struct dev){.handle = device, .gdpa = cached_gdpa, .active = 1, .real = gone_proc};
+    cache_waits_and_submits(device);
+    PFN_vkWaitSemaphores wait = (PFN_vkWaitSemaphores)semaphore_hook("vkWaitSemaphores");
+    object = NULL;
+    rebuilding = 1;
+    assert(wait(device, NULL, 0) == VK_SUCCESS && wait_device_seen == device);
+    memset(&g_dev[1], 0, sizeof(g_dev[1]));
+}
+
 int main(void) {
+    check_wait_while_the_device_is_rebuilt();
     setenv("DROIDDECK_VR_LAYER_QUIET", "1", 1);
     void *dispatch = &dispatch;
     VkDevice device = (VkDevice)&dispatch;
