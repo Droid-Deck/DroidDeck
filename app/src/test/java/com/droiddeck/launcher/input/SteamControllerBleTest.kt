@@ -405,6 +405,42 @@ class SteamControllerBleTest {
         assertEquals(0, (last[23].toInt() and 0xFF) or ((last[24].toInt() and 0xFF) shl 8))
     }
 
+    @Test fun bleDoesNotOverwriteActiveUsbTritonOwner() {
+        val usbOwner = Any()
+        assertTrue(TritonSlot.acquire(usbOwner, TritonSlot.Transport.USB))
+        try {
+            val reportsBefore = Writer.reports.size
+            val connectionsBefore = Writer.connections.size
+            subscribe(controller)
+            state(ByteArray(45).apply { this[1] = 1 })
+            controller.stop()
+            assertEquals(reportsBefore, Writer.reports.size)
+            assertEquals(connectionsBefore, Writer.connections.size)
+            assertTrue(TritonSlot.isOwnedBy(usbOwner))
+        } finally {
+            TritonSlot.release(usbOwner)
+        }
+    }
+
+    @Test fun usbTakeoverReleasesHeldBleRoutedKeys() {
+        subscribe(controller)
+        state(ByteArray(45).apply { this[1] = 1 })
+        assertEquals(listOf(57 to true), keys)
+        val usbOwner = Any()
+        try {
+            val reportsBefore = Writer.reports.size
+            val connectionsBefore = Writer.connections.size
+            assertTrue(TritonSlot.acquire(usbOwner, TritonSlot.Transport.USB))
+            shadowOf(handler.looper).idle()
+            assertEquals(listOf(57 to true, 57 to false), keys)
+            assertEquals(reportsBefore, Writer.reports.size)
+            assertEquals(connectionsBefore, Writer.connections.size)
+            assertTrue(TritonSlot.isOwnedBy(usbOwner))
+        } finally {
+            TritonSlot.release(usbOwner)
+        }
+    }
+
     private fun connect2015() {
         val device = BluetoothAdapter.getDefaultAdapter().getRemoteDevice("00:11:22:33:44:66")
         val gatt = ShadowBluetoothGatt.newInstance(device)

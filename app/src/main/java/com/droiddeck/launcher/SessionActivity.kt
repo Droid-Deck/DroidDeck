@@ -104,6 +104,7 @@ import com.droiddeck.launcher.input.PhysicalShortcutRouter
 import com.droiddeck.launcher.input.PadMouse
 import com.droiddeck.launcher.input.PadState
 import com.droiddeck.launcher.input.SteamControllerBle
+import com.droiddeck.launcher.input.SteamControllerUsb
 import com.droiddeck.launcher.input.DirectTouchHold
 import com.droiddeck.launcher.input.GestureTouchStreamGate
 import com.droiddeck.launcher.input.PalmFilter
@@ -347,10 +348,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun updatePadMotion() {
-        if (resumed && !pipUi && SessionState.deckPad && !SteamControllerBle.connected) padMotion?.start()
+        if (resumed && !pipUi && SessionState.deckPad && !SteamControllerBle.connected && !SteamControllerUsb.connected) padMotion?.start()
         else padMotion?.stop()
     }
+    private val tritonPadListener: () -> Unit = {
+        steamControllerUsb?.onRouteChanged()
+    }
     private var steamController: SteamControllerBle? = null
+    private var steamControllerUsb: SteamControllerUsb? = null
     private var onScreenControls: OnScreenControls? = null
     private var bottomInputControls: OnScreenControls? = null
     private var primaryInputLayout: com.droiddeck.launcher.input.SavedInputLayout? = null
@@ -1272,9 +1277,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             joyConVr = vr
         }
         SteamControllerBle.listener = steamControllerListener
+        SteamControllerUsb.listener = steamControllerListener
         steamController = SteamControllerBle(this, inputRouter).also { it.start() }
+        steamControllerUsb = SteamControllerUsb(this, inputRouter).also { it.start() }
         padMotion = com.droiddeck.launcher.input.PadMotion(this, ::displayRotation)
         SessionState.deckPadListener = deckPadListener
+        SessionState.tritonPadListener = tritonPadListener
         openDeckRing("activity created")
         bridge.setOnPlayerInput(::onPadInput)
         onScreenControls = OnScreenControls(this, bridge).also { controls ->
@@ -7378,7 +7386,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             SessionPrefs.OSC_NEVER -> false
             SessionPrefs.OSC_STEAM_TOUCH -> SessionState.mode == SessionService.MODE_STEAM ||
                 (!PadBridge.anyControllerConnected() && SessionState.mode != SessionService.MODE_DESKTOP && !desktopHostAutoHide)
-            else -> !PadBridge.anyControllerConnected() && !SteamControllerBle.connected &&
+            else -> !PadBridge.anyControllerConnected() && !SteamControllerBle.connected && !SteamControllerUsb.connected &&
                 SessionState.mode != SessionService.MODE_DESKTOP && !desktopHostAutoHide
         }
         onScreenButtonsVisible = show
@@ -8878,6 +8886,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.agent.AgentDrawer.detach(agentDrawerHost)
         com.droiddeck.launcher.power.PowerManager.clearTargetListener(fpsTargetListener)
         if (SteamControllerBle.listener === steamControllerListener) SteamControllerBle.listener = null
+        if (SteamControllerUsb.listener === steamControllerListener) SteamControllerUsb.listener = null
         releasePictureHolds()
         releaseFreezeHold()
         com.droiddeck.launcher.session.xr.XrPanels.clearMenuHost(this)
@@ -8935,9 +8944,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         clearHeldKeys()
         heldButtons.clear()
         steamController?.stop()
+        steamControllerUsb?.stop()
         if (SessionState.padBridge === padBridge) SessionState.padBridge = null
         padMotion?.stop()
         if (SessionState.deckPadListener === deckPadListener) SessionState.deckPadListener = null
+        if (SessionState.tritonPadListener === tritonPadListener) SessionState.tritonPadListener = null
         if (SessionState.endListener === endListener) SessionState.endListener = null
         if (SessionState.closeEndedScreen === closeEndedScreen) SessionState.closeEndedScreen = null
         WaylandCompositor.clearFirstFrameListener(firstFrameListener)
