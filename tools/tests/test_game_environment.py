@@ -1507,16 +1507,33 @@ class LegacySteamLoaderTest(unittest.TestCase):
           self.assertCountEqual([self.program, self.target], self.target.parent.iterdir())
         self.target.unlink(missing_ok=True)
 
-  def test_the_loader_payload_is_checked_even_if_the_client_replaces_the_source(self):
-    read = Path.read_bytes
+  def test_an_invalid_loader_header_never_triggers_a_full_read(self):
+    self.source.write_bytes(b"not a DLL")
+    original = Path.open
 
-    def update_before_read(path):
+    def bounded_open(path, *args, **kwargs):
+      stream = original(path, *args, **kwargs)
       if path == self.source:
-        path.write_bytes(pe_image(0x8664))
-      return read(path)
+        read = stream.read
+        def bounded_read(size=-1):
+          self.assertTrue(0 < size <= 64)
+          return read(size)
+        stream.read = bounded_read
+      return stream
 
-    with patch.object(Path, "read_bytes", update_before_read), MODULE["legacy_steam_dll"](self.command, self.env) as locked:
-      self.assertTrue(locked)
+    with patch.object(Path, "open", bounded_open), MODULE["legacy_steam_dll"](self.command, self.env):
+      self.assertFalse(self.target.exists())
+
+  def test_the_loader_payload_is_checked_even_if_the_client_updates_after_preflight(self):
+    original = MODULE["PE"]["read_pe_machine"]
+
+    def update_after_header(image):
+      machine = original(image)
+      if getattr(image, "name", None) == str(self.source):
+        self.source.write_bytes(pe_image(0x8664))
+      return machine
+
+    with patch.dict(MODULE["PE"], read_pe_machine=update_after_header), MODULE["legacy_steam_dll"](self.command, self.env):
       self.assertFalse(self.target.exists())
     self.assertEqual(pe_image(0x8664), self.source.read_bytes())
 

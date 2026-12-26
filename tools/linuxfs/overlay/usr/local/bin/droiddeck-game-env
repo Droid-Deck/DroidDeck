@@ -3251,6 +3251,7 @@ def diagnostic_game_exit(app_id, raw_code, source=None, wrapper_status=None):
 
 
 COD4_APP_ID = "7940"
+COD4_MACHINE = 0x14C
 
 
 def legacy_steam_program(program):
@@ -3258,7 +3259,7 @@ def legacy_steam_program(program):
   common = folder.parent
   if (program.name.lower() != "iw3sp.exe" or not program.is_absolute() or ".." in program.parts
       or common.name.lower() != "common" or common.parent.name.lower() != "steamapps"
-      or program.is_symlink() or not program.is_file() or folder.is_symlink() or pe_machine(program) != 0x14C):
+      or program.is_symlink() or not program.is_file() or folder.is_symlink() or pe_machine(program) != COD4_MACHINE):
     return False
   try:
     manifest = common.parent / f"appmanifest_{COD4_APP_ID}.acf"
@@ -3395,12 +3396,15 @@ def legacy_steam_dll(launch, env):
 def staged_steam_dll(target, client):
   source = Path(client) / "legacycompat/Steam.dll"
   try:
-    data = source.read_bytes()
+    with source.open("rb", buffering=0) as image:
+      machine = PE["read_pe_machine"](image)
+      image.seek(0)
+      data = image.read() if machine == COD4_MACHINE else b""
   except OSError as error:
     print(f"droiddeck-game-env: could not read Steam.dll: {error}", file=sys.stderr)
     yield
     return
-  if PE["read_pe_machine"](io.BytesIO(data)) != 0x14C:
+  if not data or PE["read_pe_machine"](io.BytesIO(data)) != COD4_MACHINE:
     yield
     return
   scratch = None
