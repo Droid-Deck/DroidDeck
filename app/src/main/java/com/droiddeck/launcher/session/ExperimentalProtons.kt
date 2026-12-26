@@ -37,6 +37,7 @@ object ExperimentalProtons {
     internal val FOREIGN_ARCH = Regex("(?i)(^|[^a-z0-9])(x86|x64|amd64|i[3-6]86)([^a-z0-9]|$)")
     private val DOWNLOAD_PREFIX = "droiddeck-"
     internal val filesLock = java.util.concurrent.locks.ReentrantLock()
+    private val archivesInUse = mutableSetOf<File>()
 
     data class Installed(val dir: String, val label: String, val source: String, val releaseTag: String? = null)
     data class Release(val tag: String, val asset: String, val url: String, val sha512: String?, val size: Long, val name: String = tag)
@@ -127,9 +128,10 @@ object ExperimentalProtons {
 
     internal fun removeStaleDownloads(context: Context, availableTags: Set<String>) {
         val downloads = File(context.filesDir, "proton-downloads")
-        downloads.listFiles()?.filter { file ->
+        val unlisted = downloads.listFiles()?.filter { file ->
             file.isFile && file.name.startsWith(DOWNLOAD_PREFIX) && availableTags.none { tag -> file.name.startsWith("$DOWNLOAD_PREFIX${ComponentsManager.safeName(tag)}-") }
-        }?.forEach { it.delete() }
+        } ?: return
+        synchronized(archivesInUse) { unlisted.filterNot { it in archivesInUse }.forEach { it.delete() } }
     }
 
     internal fun available(releases: List<Release>, installed: List<Installed>): List<Release> =
@@ -184,7 +186,17 @@ object ExperimentalProtons {
     fun installRelease(context: Context, release: Release, onProgress: (String, Int) -> Unit): String? {
         preflight(context)?.let { return it }
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
-        val archive = File(downloads, "droiddeck-${ComponentsManager.safeName(release.tag)}-${release.asset}")
+        val archive = File(downloads, "$DOWNLOAD_PREFIX${ComponentsManager.safeName(release.tag)}-${release.asset}")
+        return keepingArchive(archive) { downloadAndInstall(context, release, archive, onProgress) }
+    }
+
+    internal fun <T> keepingArchive(archive: File, block: () -> T): T {
+        synchronized(archivesInUse) { archivesInUse += archive }
+        return try { block() }
+        finally { synchronized(archivesInUse) { archivesInUse -= archive } }
+    }
+
+    private fun downloadAndInstall(context: Context, release: Release, archive: File, onProgress: (String, Int) -> Unit): String? {
         if (release.size > 0 && archive.length() > release.size) archive.delete()
         val missing = (release.size - archive.length()).coerceAtLeast(0L)
         val copyBytes = if (sameFileStore(archive, toolsDir(context))) 0L else release.size

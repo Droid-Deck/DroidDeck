@@ -525,6 +525,18 @@ class ExperimentalProtonsTest {
     }
 
     @Test
+    fun staleDownloadCleanupLeavesTheArchiveBeingInstalled() {
+        val downloads = File(activity.filesDir, "proton-downloads").apply { mkdirs() }
+        val archive = File(downloads, "droiddeck-gone-archive.tar.xz").apply { writeText("partial") }
+        ExperimentalProtons.keepingArchive(archive) {
+            ExperimentalProtons.removeStaleDownloads(activity, emptySet())
+            assertTrue(archive.exists())
+        }
+        ExperimentalProtons.removeStaleDownloads(activity, emptySet())
+        assertFalse(archive.exists())
+    }
+
+    @Test
     fun checksumFileWithoutADigestIsRejected() {
         assertNull(ExperimentalProtons.checksumIn("not a checksum\n"))
         val digest = "a".repeat(128)
