@@ -223,7 +223,8 @@ object ProtonExtras {
                     return@synchronized null
                 }
                 if (latest != null && compareVersions(fresh.tag, latest) < 0) {
-                    return@synchronized assetFromCache(cache.optJSONObject(tool.id) ?: return@synchronized null, latest)
+                    val saved = cache.optJSONObject(tool.id) ?: return@synchronized null
+                    return@synchronized assetFromCache(saved, latest)
                 }
                 cache.put(tool.id, JSONObject()
                     .put("tag", fresh.tag).put("name", fresh.name).put("url", fresh.url)
