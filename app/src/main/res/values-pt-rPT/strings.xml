@@ -1643,6 +1643,7 @@
     <string name="pip_not_ready">O ecrã no ecrã fica disponível quando a sessão estiver pronta.</string>
     <string name="pip_permission">Permita o ecrã no ecrã para o DroidDeck nas definições do Android.</string>
     <string name="pip_unavailable">O Android não conseguiu abrir o ecrã no ecrã.</string>
+    <string name="split_open_beside">Abrir em ecrã dividido</string>
     <string name="game_more">Mais</string>
     <string name="game_edit_art">Editar imagens</string>
     <string name="game_unhide">Remover dos ocultos</string>

@@ -1644,6 +1644,7 @@
     <string name="pip_not_ready">Kuva kuvassa -tila on käytettävissä, kun istunto on valmis.</string>
     <string name="pip_permission">Salli kuva kuvassa -tila DroidDeckille Android-asetuksissa.</string>
     <string name="pip_unavailable">Android ei pystynyt avaamaan kuva kuvassa -tilaa.</string>
+    <string name="split_open_beside">Avaa jaetussa näytössä</string>
     <string name="game_more">Lisää</string>
     <string name="game_edit_art">Muokkaa kuvitusta</string>
     <string name="game_unhide">Poista piilotetuista</string>

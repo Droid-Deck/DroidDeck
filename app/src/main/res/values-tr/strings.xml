@@ -1636,6 +1636,7 @@
     <string name="pip_not_ready">Pencere içinde pencere, oturum hazır olduğunda kullanılabilir.</string>
     <string name="pip_permission">Android ayarlarında DroidDeck için pencere içinde pencereye izin verin.</string>
     <string name="pip_unavailable">Android, pencere içinde pencereyi açamadı.</string>
+    <string name="split_open_beside">Bölünmüş ekranda aç</string>
     <string name="game_more">Diğer</string>
     <string name="game_edit_art">Görseli düzenle</string>
     <string name="game_unhide">Gizlilikten çıkar</string>

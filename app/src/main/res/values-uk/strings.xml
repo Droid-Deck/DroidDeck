@@ -1662,6 +1662,7 @@
     <string name="pip_not_ready">Режим «Картинка в картинці» стане доступним, щойно сеанс буде готовий.</string>
     <string name="pip_permission">Дозвольте DroidDeck режим «Картинка в картинці» в налаштуваннях Android.</string>
     <string name="pip_unavailable">Android не вдалося відкрити режим «Картинка в картинці».</string>
+    <string name="split_open_beside">Відкрити в режимі розділеного екрана</string>
     <string name="game_more">Більше</string>
     <string name="game_edit_art">Змінити обкладинку</string>
     <string name="game_unhide">Прибрати з прихованих</string>

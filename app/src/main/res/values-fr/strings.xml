@@ -1652,6 +1652,7 @@
     <string name="pip_not_ready">Le mode PiP sera disponible une fois la session prête.</string>
     <string name="pip_permission">Veuillez autoriser DroidDeck à utiliser le mode PiP dans les paramètres Android.</string>
     <string name="pip_unavailable">Android ne peut pas ouvrir le mode PiP.</string>
+    <string name="split_open_beside">Ouvrir en écran partagé</string>
     <string name="game_more">Plus</string>
     <string name="game_edit_art">Modifier les illustrations</string>
     <string name="game_unhide">Ne plus masquer</string>

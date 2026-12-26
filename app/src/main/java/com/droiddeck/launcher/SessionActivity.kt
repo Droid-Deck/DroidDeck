@@ -1073,6 +1073,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     private var isHomeApp by mutableStateOf(false)
     private var androidApps by mutableStateOf<List<HomeApp.LaunchableApp>>(emptyList())
+    private var besideApps by mutableStateOf<List<HomeApp.LaunchableApp>>(emptyList())
     private var padConnected by mutableStateOf(false)
 
     private val deviceListener = object : InputManager.InputDeviceListener {
@@ -1949,6 +1950,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    private fun openBeside(app: HomeApp.LaunchableApp) {
+        drawerOpen = false
+        cancelFocusReclaim()
+        menuAppLaunchedAt = SystemClock.uptimeMillis()
+        // Android 12 and later would float the session as the other app comes up.
+        pip.background()
+        runCatching { HomeApp.launchBeside(this, app) }.onFailure {
+            Log.w(TAG, "could not open ${app.packageName} in split screen", it)
+            menuAppLaunchedAt = 0L
+            pip.resumed()
+            Toast.makeText(this, getString(R.string.android_app_open_failed_primary, app.label), Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private val menuOnHud: (Boolean) -> Unit = { on -> SessionPrefs.setHudEnabled(this@SessionActivity, on); hudOn = on; hud.refresh() }
     private val menuOnHudOnlyDuringGame: (Boolean) -> Unit = { on ->
         SessionPrefs.setHudOnlyDuringGame(this@SessionActivity, on)
@@ -2439,6 +2454,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             },
             onSecondScreenDisplay = ::selectSecondScreenDisplay,
             onLaunchAndroidApp = ::launchAndroidApp,
+            besideApps = besideApps,
+            onOpenBeside = ::openBeside,
             pipSupported = com.droiddeck.launcher.session.SessionPipController.supported(this@SessionActivity),
             pipAutoEnter = pipAutoEnter,
             onPip = { pip.enter() },
@@ -2657,6 +2674,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun refreshHomeApp() {
         isHomeApp = HomeApp.isDefault(this)
         androidApps = if (isHomeApp) HomeApp.launchableApps(this) else emptyList()
+        refreshBesideApps()
+    }
+
+    private fun refreshBesideApps() {
+        if (!com.droiddeck.launcher.session.SplitScreen.available(gameOnMonitor())) {
+            besideApps = emptyList()
+            return
+        }
+        val known = androidApps
+        Thread {
+            // Another profile's app can only be started through LauncherApps, which takes no launch flags.
+            val apps = runCatching { known.ifEmpty { HomeApp.launchableApps(applicationContext) } }
+                .getOrDefault(emptyList()).filterNot { it.work }
+            runOnUiThread { if (!isDestroyed) besideApps = apps }
+        }.start()
     }
 
     private fun sendSteamGuide() {
@@ -7114,6 +7146,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: android.content.res.Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         updatePointerCapture()
+        if (::pip.isInitialized && !isInPictureInPictureMode) pip.splitScreenChanged(isInMultiWindowMode)
     }
 
     private var platformPointerShown: Boolean? = null

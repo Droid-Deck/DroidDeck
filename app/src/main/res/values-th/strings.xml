@@ -1636,6 +1636,7 @@
     <string name="pip_not_ready">ภาพซ้อนภาพจะพร้อมใช้งานเมื่อเซสชันพร้อม</string>
     <string name="pip_permission">อนุญาตภาพซ้อนภาพสำหรับ DroidDeck ในการตั้งค่า Android</string>
     <string name="pip_unavailable">Android ไม่สามารถเปิดภาพซ้อนภาพได้</string>
+    <string name="split_open_beside">เปิดในโหมดแยกหน้าจอ</string>
     <string name="game_more">เพิ่มเติม</string>
     <string name="game_edit_art">แก้ไขภาพปก</string>
     <string name="game_unhide">นำออกจากที่ซ่อนไว้</string>

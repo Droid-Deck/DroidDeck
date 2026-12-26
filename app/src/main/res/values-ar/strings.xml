@@ -1680,6 +1680,7 @@
     <string name="pip_not_ready">تتوفّر ميزة نافذة ضمن النافذة عندما تصبح الجلسة جاهزة.</string>
     <string name="pip_permission">اسمح بميزة نافذة ضمن النافذة لتطبيق DroidDeck في إعدادات Android.</string>
     <string name="pip_unavailable">تعذّر على Android فتح نافذة ضمن النافذة.</string>
+    <string name="split_open_beside">فتح في وضع تقسيم الشاشة</string>
     <string name="game_more">المزيد</string>
     <string name="game_edit_art">تعديل الصور</string>
     <string name="game_unhide">إزالة من المخفية</string>

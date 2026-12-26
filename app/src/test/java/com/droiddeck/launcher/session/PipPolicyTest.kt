@@ -28,6 +28,10 @@ class PipPolicyTest {
         assertFalse(PipPolicy.autoEnter(enabled = true, launchedByAnotherApp = false, gameOnMonitor = true))
     }
 
+    @Test fun aSessionInSplitScreenNeverFloatsByItself() {
+        assertFalse(PipPolicy.autoEnter(enabled = true, launchedByAnotherApp = false, splitScreen = true))
+    }
+
     @Test fun aspectRatiosStayWithinAndroidLimitsWithoutChangingNormalContent() {
         assertEquals(1920 to 1080, PipPolicy.aspect(1920, 1080))
         assertEquals(239 to 100, PipPolicy.aspect(5760, 1080))

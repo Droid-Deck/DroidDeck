@@ -1644,6 +1644,7 @@
     <string name="pip_not_ready">Scherm-in-scherm is beschikbaar zodra de sessie klaar is.</string>
     <string name="pip_permission">Sta scherm-in-scherm toe voor DroidDeck in de Android-instellingen.</string>
     <string name="pip_unavailable">Android kon scherm-in-scherm niet openen.</string>
+    <string name="split_open_beside">Openen in gesplitst scherm</string>
     <string name="game_more">Meer</string>
     <string name="game_edit_art">Afbeeldingen bewerken</string>
     <string name="game_unhide">Niet meer verbergen</string>

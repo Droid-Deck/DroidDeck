@@ -1652,6 +1652,7 @@
     <string name="pip_not_ready">O picture-in-picture fica disponível quando a sessão estiver pronta.</string>
     <string name="pip_permission">Permita o picture-in-picture para o DroidDeck nas configurações do Android.</string>
     <string name="pip_unavailable">O Android não conseguiu abrir o picture-in-picture.</string>
+    <string name="split_open_beside">Abrir em tela dividida</string>
     <string name="game_more">Mais</string>
     <string name="game_edit_art">Editar artes</string>
     <string name="game_unhide">Remover dos ocultos</string>

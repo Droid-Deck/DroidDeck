@@ -1631,6 +1631,7 @@
     <string name="pip_not_ready">工作階段準備就緒後即可使用子母畫面。</string>
     <string name="pip_permission">請在 Android 設定中允許 DroidDeck 使用子母畫面。</string>
     <string name="pip_unavailable">Android 無法開啟子母畫面。</string>
+    <string name="split_open_beside">在分割畫面中開啟</string>
     <string name="game_more">更多</string>
     <string name="game_edit_art">編輯圖片</string>
     <string name="game_unhide">取消隱藏</string>
