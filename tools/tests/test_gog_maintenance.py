@@ -330,6 +330,35 @@ class GogMaintenance(unittest.TestCase):
         self.assertEqual("done", G["read"](self.control / "patch-status.json")["state"])
         self.assertEqual("updating", G["read"](self.folder / ".droiddeck-store.json")["state"])
 
+    def test_a_preparation_that_fails_before_the_installer_leaves_the_game_as_it_was(self):
+        download = self.control / "downloads"; download.mkdir()
+        patch = download / "patch.exe"; patch.write_bytes(b"MZtest")
+        prefix = self.folder / "prefix"
+        system32 = prefix / "pfx/drive_c/windows/system32"
+        system32.mkdir(parents=True)
+        (prefix / "pfx/system.reg").write_text("registry")
+        installed = {"id": "1", "build": "2", "verified": True, "manifest": {"depots": [1]}, "files": ["game.exe"]}
+        G["write"](self.control / "installed.json", installed)
+        sidecar = (self.folder / ".droiddeck-store.json").read_text()
+        setup_main = lambda: None
+        spawn = mock.Mock()
+        for reason in ("the prefix setup", "the registry"):
+            with self.subTest(reason):
+                if reason == "the registry":
+                    (system32 / "reg.exe").write_bytes(b"MZreg")
+                G["write"](self.control / "operation.json", {"phase": "patch-starting"})
+                with mock.patch.dict(setup_main.__globals__, {"apply_gog_registry": lambda *a, **k: "failed", "check_registry": lambda *a: True}), \
+                     mock.patch.dict(G, {"runner": lambda *a: ("/proton", {}, str(prefix)), "active": lambda *a: []}), \
+                     mock.patch.object(G["runpy"], "run_path", return_value={"main": setup_main}), \
+                     mock.patch.object(G["subprocess"], "run", side_effect=subprocess.TimeoutExpired("wineboot", 90)), \
+                     mock.patch.object(G["subprocess"], "Popen", spawn):
+                    self.assertEqual(1, G["run_patch"](str(self.folder), "2147483666", str(patch), "game.exe"))
+                spawn.assert_not_called()
+                self.assertEqual("patch-ready", G["read"](self.control / "operation.json")["phase"])
+                self.assertEqual("failed", G["read"](self.control / "patch-status.json")["state"])
+                self.assertEqual(installed, G["read"](self.control / "installed.json"))
+                self.assertEqual(sidecar, (self.folder / ".droiddeck-store.json").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
