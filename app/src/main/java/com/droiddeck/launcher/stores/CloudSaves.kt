@@ -26,6 +26,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -408,6 +409,19 @@ object CloudSaves {
         }
     }
 
+    private fun safeBackupTarget(root: File, relPath: String): File? {
+        val base = root.toPath().normalize()
+        val path = File(root, relPath).toPath().normalize()
+        if (!path.startsWith(base) || path == base) return null
+        if (Files.isSymbolicLink(base)) return null
+        var current = base
+        for (part in base.relativize(path)) {
+            current = current.resolve(part)
+            if (Files.isSymbolicLink(current)) return null
+        }
+        return current.toFile()
+    }
+
     private fun backupEpicMigration(context: Context, store: Store, id: String, root: File, files: List<Pair<File, String>>): Boolean {
         if (files.isEmpty()) return true
         val base = root.path + File.separator
@@ -415,8 +429,8 @@ object CloudSaves {
         return runCatching {
             for ((file, expectedMd5) in files) {
                 check(file.canonicalPath.startsWith(base))
-                val target = File(dest, file.relativeTo(root).path)
-                if (target.isFile && md5(target) == expectedMd5) continue
+                val target = safeBackupTarget(dest, file.relativeTo(root).path) ?: return false
+                if (Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS) && md5(target) == expectedMd5) continue
                 val parent = target.parentFile ?: return false
                 parent.mkdirs()
                 val tmp = Files.createTempFile(parent.toPath(), ".epic-migrate-", ".tmp").toFile()
@@ -468,8 +482,10 @@ object CloudSaves {
         val migrateBackup = File(backupRoot(context, store, id), "epic-migrate")
         val alreadyGone = tracked.filter { (name, file, entry) ->
             if (file.exists()) return@filter false
-            val backup = File(migrateBackup, file.relativeTo(root).path)
-            backup.isFile && isConfirmedEpicMechanical(name, backup) && md5(backup) == entry.localMd5
+            val backup = safeBackupTarget(migrateBackup, file.relativeTo(root).path) ?: return@filter false
+            Files.isRegularFile(backup.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                isConfirmedEpicMechanical(name, backup) &&
+                md5(backup) == entry.localMd5
         }
         if (obsolete.isNotEmpty() || alreadyGone.isNotEmpty()) {
             if (!claim()) return Result("skipped", 0, 0, "launch-moved-on")

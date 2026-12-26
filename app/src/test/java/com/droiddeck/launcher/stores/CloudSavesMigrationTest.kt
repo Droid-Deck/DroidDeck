@@ -273,4 +273,49 @@ class CloudSavesMigrationTest {
         assertEquals(1, EpicPrefs.get(app).getInt("cloud_epic_layout_$gameId", 0))
         assertTrue(CloudSaves.baseline(app, Store.EPIC, gameId)!!.isEmpty())
     }
+
+    @Test fun epicMigrationRejectsSymlinkedBackupsAndParentDirectories() {
+        val fileGameId = "g${System.nanoTime()}"
+        val chunk = chunkBytes("link-file")
+        val original = nestedBytes("Chunks", "a.chunk", chunk)
+        val fileBase = epicBaselineBytes("Chunks/a.chunk" to chunk)
+        EpicPrefs.get(app).edit().putString("cloud_baseline_$fileGameId", CloudPlan.toJson(fileBase)).apply()
+        val fileBackup = File(app.filesDir, "stores/cloud-backups/epic-$fileGameId/epic-migrate/Chunks/a.chunk")
+        fileBackup.parentFile!!.mkdirs()
+        java.nio.file.Files.createSymbolicLink(fileBackup.toPath(), original.toPath())
+        val fileRes = CloudSaves.migrateEpicManifest(app, Store.EPIC, fileGameId, dir, stubCloud())
+        assertEquals("failed", fileRes?.result)
+        assertEquals("backup-failed", fileRes?.reason)
+        assertTrue(original.isFile)
+        assertEquals(0, EpicPrefs.get(app).getInt("cloud_epic_layout_$fileGameId", 0))
+        assertEquals(fileBase, CloudSaves.baseline(app, Store.EPIC, fileGameId))
+
+        val dirGameId = "g${System.nanoTime()}"
+        val dirChunk = chunkBytes("link-dir")
+        val dirOriginal = nestedBytes("ChunksV4", "b.chunk", dirChunk)
+        val dirBase = epicBaselineBytes("ChunksV4/b.chunk" to dirChunk)
+        EpicPrefs.get(app).edit().putString("cloud_baseline_$dirGameId", CloudPlan.toJson(dirBase)).apply()
+        val dirBackupRoot = File(app.filesDir, "stores/cloud-backups/epic-$dirGameId/epic-migrate")
+        dirBackupRoot.mkdirs()
+        java.nio.file.Files.createSymbolicLink(File(dirBackupRoot, "ChunksV4").toPath(), dirOriginal.parentFile!!.toPath())
+        val dirRes = CloudSaves.migrateEpicManifest(app, Store.EPIC, dirGameId, dir, stubCloud())
+        assertEquals("failed", dirRes?.result)
+        assertEquals("backup-failed", dirRes?.reason)
+        assertTrue(dirOriginal.isFile)
+        assertEquals(0, EpicPrefs.get(app).getInt("cloud_epic_layout_$dirGameId", 0))
+        assertEquals(dirBase, CloudSaves.baseline(app, Store.EPIC, dirGameId))
+
+        val goneGameId = "g${System.nanoTime()}"
+        val goneChunk = chunkBytes("gone-link")
+        val copyOutside = File(app.filesDir, "outside-$goneGameId.chunk").apply { writeBytes(goneChunk) }
+        val goneDir = File(dir, "Saves").apply { mkdirs() }
+        val goneBase = epicBaselineBytes("Saves/slot.chunk" to goneChunk)
+        EpicPrefs.get(app).edit().putString("cloud_baseline_$goneGameId", CloudPlan.toJson(goneBase)).apply()
+        val goneBackup = File(app.filesDir, "stores/cloud-backups/epic-$goneGameId/epic-migrate/Saves/slot.chunk")
+        goneBackup.parentFile!!.mkdirs()
+        java.nio.file.Files.createSymbolicLink(goneBackup.toPath(), copyOutside.toPath())
+        assertNull(CloudSaves.migrateEpicManifest(app, Store.EPIC, goneGameId, dir, stubCloud()))
+        assertTrue(goneDir.isDirectory)
+        assertEquals(goneBase, CloudSaves.baseline(app, Store.EPIC, goneGameId))
+    }
 }
