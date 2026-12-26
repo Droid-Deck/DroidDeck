@@ -132,6 +132,14 @@ const change = async next => { rates = next; notify.forEach(callback => callback
   await change([36, 48, 144]);
   await fire();
   assert.deepStrictEqual(writes, [...writesBeforeManual, 144], 'an unset limit takes the panel rate, not the lowest one');
+  for (const [wanted, offered, expected] of [[60, [24, 36, 48, 72, 144], 72], [30, [24, 36, 48, 72, 144], 36],
+                                             [40, [30, 45, 90], 45], [60, [30, 45, 90], 45], [40, [20, 30, 60], 30],
+                                             [20, [20, 24, 30, 60, 120], 20]]) {
+    settingsStore.clientSettings.gamescope_app_target_framerate = wanted;
+    await change(offered);
+    await fire();
+    assert.strictEqual(settingsStore.clientSettings.gamescope_app_target_framerate, expected, `${wanted} at ${offered}`);
+  }
   delete window.__droiddeckFrameLimit;
   webpackChunksteamui.push = ([, , callback]) => callback(webpack({ 1: modules[1], 2: modules[2] }));
   assert.strictEqual(eval(script), 'unavailable');
@@ -140,7 +148,7 @@ const change = async next => { rates = next; notify.forEach(callback => callback
 
 
 class FrameLimitSyncTest(unittest.TestCase):
-    def test_limit_is_kept_when_offered_and_lowered_to_the_nearest_offered_rate_otherwise(self):
+    def test_limit_is_kept_when_offered_and_moved_to_a_near_offered_rate_otherwise(self):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / "frame_limit.js"
             script.write_text(LIVE["FRAME_LIMIT_JS"])

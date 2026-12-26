@@ -493,7 +493,10 @@ FRAME_LIMIT_JS = r"""
       self.written = null;
     }
     if (!current.gamescope_enable_app_target_framerate) return;
-    const fitting = rates.filter(rate => rate <= self.wanted);
+    // Below 60, a panel at 144 Hz offers 48: a game made for 60 would lose every fifth frame, so 72 is closer to what
+    // was asked for. The panel's own rate would be no limit at all.
+    const most = rates.includes(self.wanted) ? self.wanted : Math.min(self.wanted * 1.2, Math.max(self.wanted, Math.max(...rates) - 1));
+    const fitting = rates.filter(rate => rate <= most);
     const next = fitting.length ? Math.max(...fitting) : Math.min(...rates);
     if (next === value) return;
     try {
