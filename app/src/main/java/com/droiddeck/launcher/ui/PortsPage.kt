@@ -669,7 +669,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     }
     val portTarget = portFolder?.let { PortData.defaultTarget(p, need) }
     val portWritable = portTarget != null && PortData.canWrite(portTarget, ownerInstalled = ownerInstalled)
-    val zipFits = need == null || need.zipOk || need.delivery == PortCatalog.Delivery.IN_APP_PICKER
+    val zipFits = need == null || need.zipOk || (need.delivery == PortCatalog.Delivery.IN_APP_PICKER && !need.wholeFolder)
     // Picked again when the folder or whether it can be written changes (another build picked, its app installed).
     var dest by remember(key, portTarget?.path, portWritable, zipImport) {
         mutableStateOf(when {
@@ -688,7 +688,7 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
     val sourceStore = local.firstOrNull { it.copy.folder == source }?.copy?.store
     LaunchedEffect(key, source) {
         val from = source
-        present = if (from == null || need == null || need.fileName != null || need.names.isEmpty()) emptyList()
+        present = if (from == null || need == null || need.fileName != null || need.wholeFolder || need.names.isEmpty()) emptyList()
             else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PortData.present(from, need.names) }
     }
     var customDest by remember(key) { mutableStateOf<File?>(null) }

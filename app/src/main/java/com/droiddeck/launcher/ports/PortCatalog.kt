@@ -54,13 +54,14 @@ object PortCatalog {
         val id: String, val label: String, val instructions: String, val delivery: Delivery, val path: String?,
         val fileName: String?, val zipOk: Boolean, val pathSource: PathSource = PathSource.CATALOG,
         val wantsZip: Boolean = false, val names: List<String> = emptyList(), val os: String? = null, val hint: String = "",
+        val wholeFolder: Boolean = false,
     ) {
         // [hint]: another catalog's words for the same need ("macOS game folder (version 2.5)"), kept for the version and OS.
         // Another catalog's words can name the build when this one doesn't ("macOS version"); this one's own stays first.
         fun withPath(path: String, source: PathSource, hint: String = this.hint) =
-            DataNeed(id, label, instructions, delivery, path, fileName, zipOk, source, wantsZip, names, osWith(hint), hint)
+            DataNeed(id, label, instructions, delivery, path, fileName, zipOk, source, wantsZip, names, osWith(hint), hint, wholeFolder)
 
-        fun withHint(hint: String) = DataNeed(id, label, instructions, delivery, path, fileName, zipOk, pathSource, wantsZip, names, osWith(hint), hint)
+        fun withHint(hint: String) = DataNeed(id, label, instructions, delivery, path, fileName, zipOk, pathSource, wantsZip, names, osWith(hint), hint, wholeFolder)
 
         // A build this catalog names, Windows included, outranks the other catalog's.
         private fun osWith(hint: String) = os ?: if (WINDOWS_NEEDED.containsMatchIn("$label\n$instructions")) null else osIn(hint)
@@ -275,15 +276,43 @@ object PortCatalog {
         .filter { FILE_LIKE.matches(it) && !it.contains("  ") && it.split(' ').size <= 3 && !it.startsWith(".") }
         .distinct().toList()
 
+    // Recompa still describes the disc importer. Zandatsu added a separate Steam importer in v1.5.
+    private fun supportsZandatsuPc(tag: String): Boolean {
+        val (major, minor) = Regex("^v?(\\d{1,4})\\.(\\d{1,4})").find(tag)?.destructured ?: return false
+        return major.toInt() > 1 || major.toInt() == 1 && minor.toInt() >= 5
+    }
+
+    private fun zandatsuPc(port: Port): Port {
+        val need = DataNeed(
+            id = "steam", label = "Metal Gear Rising: Revengeance (Steam)",
+            instructions = """
+                1. Pick PC Version in Zandatsu. Home is for Xbox 360 discs.
+                2. Copy the full Steam game folder to shared storage. Keep GameData beside METAL GEAR RISING REVENGEANCE.exe.
+                3. Grant All Files Access and choose Import folder. If detection fails, enter the full path to the EXE.
+                4. Under PC Version → Vulkan driver, start with System. On supported Adreno devices, you can install Turnip in Manage drivers, then return here and select it.
+                5. Check the driver name and Steam build verification, then tap Play PC Version. Relaunch after changing drivers.
+            """.trimIndent(),
+            delivery = Delivery.IN_APP_PICKER, path = null, fileName = null, zipOk = false,
+            names = listOf("METAL GEAR RISING REVENGEANCE.exe", "GameData"), wholeFolder = true,
+        )
+        return port.copy(
+            description = "Experimental PC support for the Steam build of Metal Gear Rising: Revengeance.",
+            steamAppIds = setOf("235460"), needs = listOf(need),
+        )
+    }
+
     internal fun fromRecompa(root: JSONObject, device: List<String> = android.os.Build.SUPPORTED_ABIS.toList()): List<Port> =
         root.optJSONArray("ports").objects().mapNotNull { p ->
-        val origin = p.optString("original_platform")
+        val platform = p.optString("original_platform")
+        val zandatsu = platform == "xbox360" && p.optString("id") == "zandatsu"
+        val origin = if (zandatsu) "pc" else platform
         if (origin !in PC_ORIGINS) return@mapNotNull null
         val apks = p.optJSONArray("forks").objects().mapNotNull { f ->
             val release = f.optJSONObject("release") ?: return@mapNotNull null
             val asset = pickAsset(release, device) ?: return@mapNotNull null
             val url = asset.str("url") ?: return@mapNotNull null
             val repo = f.str("repo") ?: return@mapNotNull null
+            if (zandatsu && (repo != "dfdx047/Zandatsu" || !supportsZandatsuPc(release.optString("tag")))) return@mapNotNull null
             val signers = (listOfNotNull(f.str("signer_sha256")) +
                 f.optJSONArray("signers").objects().filter { it.optString("decision", "accept") == "accept" }.mapNotNull { it.str("sha256") })
                 .map { it.lowercase() }.toSet()
@@ -321,7 +350,7 @@ object PortCatalog {
         val art = p.optJSONObject("art")
         val text = needs.joinToString("\n") { it.label + "\n" + it.instructions }
         val steamAppId = p.optJSONObject("steam")?.str("appid")?.toUIntOrNull()?.takeIf { it != 0u }
-        Port(
+        val port = Port(
             id = p.optString("id"), name = p.optString("name"), game = p.optString("game"), aliases = p.optJSONArray("aliases").strings(),
             origin = origin, type = p.optString("type"), description = p.optString("description"), cover = art?.str("cover"),
             screenshots = art?.optJSONArray("screenshots").strings(), apks = apks, needs = needs, abis = req.optJSONArray("abi").strings(),
@@ -330,6 +359,7 @@ object PortCatalog {
             downloads = p.optLong("downloads"), added = p.optString("added_at"),
             homepage = p.str("upstream") ?: "https://github.com/${apks.first().repo}",
         )
+        if (zandatsu) zandatsuPc(port) else port
     }
 
     private fun allReleases(fork: JSONObject): List<JSONObject> =
