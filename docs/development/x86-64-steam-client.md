@@ -423,6 +423,60 @@ alone would then read as an installed client.
   say. Under the app's data folder that path passed the 108 bytes a socket path may have (Half-Life:
   136), FEXServer never listened and the game ended at once. FEX's data folder in the runtime directory
   is short enough; the one under HOME is not, so `/tmp/fex` stands in for it.
+- For the arm64 client, `droiddeck-fex` fills missing library names from the
+  Scout runtime in the primary Steam library, then the client's runtime
+  directory and archive. The shared runtime does not import Scout from
+  secondary game libraries or follow library links outside the source.
+  If Scout is installed only on a card, use the client's copy or install
+  Scout in the primary Steam library. Game files can stay on the card.
+  The archive reader skips absolute links and links with a parent component.
+  A directory or file access error keeps a compatible root. Without one,
+  the launcher can publish a partial root and retry on the next start.
+  If staging or promotion fails, the launcher can still use a root
+  with the same layout, base and graphics provider, even if it has no
+  Scout libraries. The next start retries the build.
+  Before the launcher replaces the root, it installs the preloads,
+  Vulkan loader and font rules, and writes the FEX configuration
+  for the final path. If there is no compatible root and the Scout
+  copies leave too little space to finish setup, the launcher retries
+  once with only the base and graphics provider.
+  The launch fails if that runtime does not fit.
+  If only the status file does not fit, the prepared runtime can start.
+  The app can show stale status until the next successful write.
+  Each start checks the metadata of candidate files, including link
+  targets, so an in-place repair can refresh the root even if the version
+  did not change. An unchanged start does not read the Scout ELF headers.
+  When the primary Steam manifest for app 1070560 reports an incomplete
+  install, running or paused update, or uninstall, the launcher skips
+  that source, even if the client directory links to it. A separate
+  client copy remains eligible.
+  A pending update alone does not exclude a fully installed build.
+  Files without a manifest can still supply Scout. Finish manual repairs
+  before launch: stable file metadata cannot show that a writer paused
+  between files.
+  A later source can supply the target of an earlier compatibility link,
+  including through another compatibility link.
+  Its own file at the link name wins only if the link cannot resolve.
+  Scout never replaces a base library. A rebuild checks the source stamps
+  again before it publishes the root. If the stamps change or cannot be
+  checked, the launcher discards the candidate. With no compatible root,
+  it builds from the base and graphics provider alone and retries Scout
+  on the next start. While the layout, base and graphics
+  provider match, a refresh must keep the previous library names for each
+  architecture, including names from a partial build. The client copy can
+  replace a removed installation if it supplies those names. Removing
+  the source alone does not remove the copied libraries. The launch log
+  reports a retained, partial or refreshed Scout overlay. To verify a
+  replacement, check the source paths on the `scout` lines in
+  `~/.local/share/droiddeck-fex/rootfs/.droiddeck-fex`. If a stable
+  fallback lacks names, the launcher waits for an input change before it
+  rebuilds again. If the install rename fails, the launcher restores
+  the saved root immediately. It can use a compatible root for that launch.
+  If the swap stops between renames or the restore fails, the next launch
+  tries to restore the saved compatible root. A cleanup error after a
+  successful swap does not prevent the new runtime from starting.
+  The Vulkan loader check takes a shared lock when it needs libraries
+  from the root. A Scout refresh cannot move them during that check.
 
 ## Libraries, SD card and sharing between clients
 

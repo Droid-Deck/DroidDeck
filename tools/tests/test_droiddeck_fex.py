@@ -1,7 +1,10 @@
 import contextlib
+import fcntl
+import errno
 import gzip
 import io
 import json
+import lzma
 import os
 import runpy
 import shutil
@@ -9,6 +12,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,10 +26,42 @@ G = FEX["main"].__globals__
 def elf(machine, data=1, size=64):
     head = bytearray(size)
     head[0:4] = b"\x7fELF"
-    head[4] = 2
+    head[4] = 1 if machine == 3 else 2
     head[5] = data
     struct.pack_into("<H" if data == 1 else ">H", head, 18, machine)
     return bytes(head)
+
+
+def elf_with_soname(machine, soname):
+    cls = 1 if machine == 3 else 2
+    strs = b"\0" + soname.encode("utf-8") + b"\0"
+    if cls == 1:
+        head = bytearray(52)
+        str_off = 52
+        dyn = struct.pack("<iIiI", 14, 1, 0, 0)
+        dyn_off = (str_off + len(strs) + 7) & ~7
+        shoff = dyn_off + len(dyn)
+        head[0:6] = b"\x7fELF\x01\x01"
+        struct.pack_into("<H", head, 18, machine)
+        struct.pack_into("<I", head, 32, shoff)
+        struct.pack_into("<HH", head, 46, 40, 3)
+        shdrs = (b"\0" * 40
+                 + struct.pack("<10I", 0, 3, 0, 0, str_off, len(strs), 0, 0, 1, 0)
+                 + struct.pack("<10I", 0, 6, 0, 0, dyn_off, len(dyn), 1, 0, 4, 8))
+    else:
+        head = bytearray(64)
+        str_off = 64
+        dyn = struct.pack("<qQqQ", 14, 1, 0, 0)
+        dyn_off = (str_off + len(strs) + 7) & ~7
+        shoff = dyn_off + len(dyn)
+        head[0:6] = b"\x7fELF\x02\x01"
+        struct.pack_into("<H", head, 18, machine)
+        struct.pack_into("<Q", head, 40, shoff)
+        struct.pack_into("<HH", head, 58, 64, 3)
+        shdrs = (b"\0" * 64
+                 + struct.pack("<IIQQQQIIQQ", 0, 3, 0, 0, str_off, len(strs), 0, 0, 1, 0)
+                 + struct.pack("<IIQQQQIIQQ", 0, 6, 0, 0, dyn_off, len(dyn), 1, 0, 8, 16))
+    return bytes(head) + strs + b"\0" * (dyn_off - str_off - len(strs)) + dyn + shdrs
 
 
 class FexTestCase(unittest.TestCase):
@@ -1056,6 +1092,951 @@ class PrepareTest(FexTestCase):
         self.assertIsNone(fex)
         self.assertIn("FEXServer beside", said)
 
+    def test_scout_directory_overlays_only_missing_sonames_and_compat_aliases(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        self.write(sniper / "files/lib/i386-linux-gnu/libcurl.so.4", b"sniper-curl")
+
+        scout = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+        self.write(self.steam / "steamapps/appmanifest_1070560.acf",
+                   '"AppState" { "installdir" "Steam Linux Runtime 1.0 (scout)" }')
+        self.write(scout / "version.txt", "steam-runtime_1.0.1\n")
+        png_bytes = elf_with_soname(3, "libpng12.so.0")
+        gtk_bytes = elf_with_soname(62, "libgtk-x11-2.0.so.0")
+        curl_bytes = elf_with_soname(3, "libcurl.so.4")
+        self.write(scout / "lib/i386-linux-gnu/libpng12.so.0.46.0", png_bytes)
+        os.symlink("libpng12.so.0.46.0", scout / "lib/i386-linux-gnu/libpng12.so.0")
+        self.write(scout / "usr/lib/x86_64-linux-gnu/libgtk-x11-2.0.so.0.2400.10", gtk_bytes)
+        os.symlink("libgtk-x11-2.0.so.0.2400.10", scout / "usr/lib/x86_64-linux-gnu/libgtk-x11-2.0.so.0")
+        self.write(scout / "usr/lib/i386-linux-gnu/libcurl.so.4.2.0", curl_bytes)
+        os.symlink("libcurl.so.4.2.0", scout / "usr/lib/i386-linux-gnu/libcurl.so.4")
+        os.symlink("libcurl.so.4", scout / "usr/lib/i386-linux-gnu/libcurl.so.3")
+        self.write(scout / "lib/i386-linux-gnu/libc.so.6", elf_with_soname(3, "libc.so.6"))
+        self.write(scout / "lib/x86_64-linux-gnu/libGL.so.1", elf_with_soname(62, "libGL.so.1"))
+        self.write(scout / "usr/lib/i386-linux-gnu/libsteam-runtime-fake.so.0",
+                   elf_with_soname(3, "libsteam-runtime-fake.so.0"))
+
+        fex, said = self.quiet(FEX["prepare"])
+        rootfs = Path(fex["rootfs"])
+        i386 = rootfs / "lib/i386-linux-gnu"
+        x64 = rootfs / "lib/x86_64-linux-gnu"
+        self.assertEqual((i386 / "libpng12.so.0").read_bytes(), png_bytes)
+        self.assertFalse((i386 / "libpng12.so.0.46.0").exists())
+        self.assertEqual((x64 / "libgtk-x11-2.0.so.0").read_bytes(), gtk_bytes)
+        self.assertEqual((i386 / "libcurl.so.4").read_bytes(), b"sniper-curl")
+        self.assertTrue((i386 / "libcurl.so.3").is_symlink())
+        self.assertEqual(os.readlink(i386 / "libcurl.so.3"), "libcurl.so.4")
+        self.assertEqual((i386 / "libc.so.6").read_bytes(), b"GLIBC_2.41")
+        self.assertFalse((x64 / "libGL.so.1").exists())
+        self.assertFalse((i386 / "libsteam-runtime-fake.so.0").exists())
+        self.assertIn("built the x86 runtime", said)
+        _, second = self.quiet(FEX["prepare"])
+        self.assertNotIn("built the x86 runtime", second)
+
+    def test_partial_scout_sources_fill_gaps_in_priority_order_and_invalidate_the_cache(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        primary = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+        fallback = self.steam / "ubuntu12_32/steam-runtime"
+        arch = "lib/i386-linux-gnu"
+        png = elf_with_soname(3, "libpng12.so.0")
+        gtk = elf_with_soname(3, "libgtk-x11-2.0.so.0")
+        self.write(primary / arch / "libpng12.so.0", png)
+        self.write(fallback / arch / "libpng12.so.0", png + b"fallback")
+        self.write(fallback / arch / "libgtk-x11-2.0.so.0", gtk)
+        fex, _ = self.quiet(FEX["prepare"])
+        installed = Path(fex["rootfs"]) / arch
+        self.assertEqual(png, (installed / "libpng12.so.0").read_bytes())
+        self.assertEqual(gtk, (installed / "libgtk-x11-2.0.so.0").read_bytes())
+
+        self.write(fallback / "version.txt", "updated")
+        self.write(fallback / arch / "libgtk-x11-2.0.so.0", gtk + b"updated")
+        self.quiet(FEX["prepare"])
+        self.assertEqual(gtk + b"updated", (installed / "libgtk-x11-2.0.so.0").read_bytes())
+        self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
+
+    def test_scout_waits_for_steam_to_finish_a_paused_in_place_repair(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      manifest = self.steam / "steamapps/appmanifest_1070560.acf"
+      installed = self.steam / "steamapps/common/SteamLinuxRuntime/steam-runtime"
+      arch = "lib/i386-linux-gnu"
+      libraries = ("libfirst.so.1", "libsecond.so.1")
+
+      def state(flags):
+        self.write(manifest, f'"AppState" {{ "installdir" "SteamLinuxRuntime" "StateFlags" "{flags}" }}')
+
+      state(4)
+      for name in libraries:
+        self.write(installed / arch / name, elf_with_soname(3, name) + b"old")
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"]) / arch
+      client = self.steam / "ubuntu12_32/steam-runtime"
+      client.parent.mkdir()
+      client.symlink_to(installed)
+      first, second = libraries
+      self.write(installed / arch / first, elf_with_soname(3, first) + b"new")
+
+      def start_update(*args):
+        copied = FEX["overlay_scout"](*args)
+        state(4 | 256)
+        return copied
+
+      with mock.patch.dict(G, overlay_scout=start_update):
+        self.quiet(FEX["prepare"])
+      self.assertEqual([b"old", b"old"], [(root / name).read_bytes()[-3:] for name in libraries])
+      for flags in (2, 4 | 256, 4 | 512, 4 | 1024, 4 | 2048):
+        with self.subTest(flags=flags):
+          state(flags)
+          self.quiet(FEX["prepare"])
+          self.assertEqual([b"old", b"old"], [(root / name).read_bytes()[-3:] for name in libraries])
+      self.write(installed / arch / second, elf_with_soname(3, second) + b"new")
+      state(4)
+      self.quiet(FEX["prepare"])
+      self.assertEqual([b"new", b"new"], [(root / name).read_bytes()[-3:] for name in libraries])
+
+    def test_scout_pending_install_allows_an_independent_client_fallback(self):
+      installed = self.steam / "steamapps/common/SteamLinuxRuntime/steam-runtime"
+      client = self.steam / "ubuntu12_32/steam-runtime"
+      for source in (client, installed):
+        (source / "lib/i386-linux-gnu").mkdir(parents=True)
+      manifest = self.steam / "steamapps/appmanifest_1070560.acf"
+      self.write(manifest, '"AppState" { "installdir" "SteamLinuxRuntime" "StateFlags" "260" }')
+      self.assertEqual([("dir", str(client))], list(FEX["scout_sources"]()))
+      self.write(manifest, '"AppState" { "installdir" "SteamLinuxRuntime" "StateFlags" "6" }')
+      self.assertEqual([("dir", str(installed)), ("dir", str(client))], list(FEX["scout_sources"]()))
+
+    def test_scout_in_place_repair_refreshes_a_link_target_without_reading_unchanged_elfs(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      scout = self.steam / "ubuntu12_32/steam-runtime"
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      payload = elf_with_soname(3, "libpng12.so.0")
+      source = self.write(scout / "lib/i386-linux-gnu/versions/png", payload + b"old")
+      (scout / library).symlink_to("versions/png")
+      fex, _ = self.quiet(FEX["prepare"])
+      source.write_bytes(payload + b"new")
+      os.utime(source, (1, 1))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload + b"new", (Path(fex["rootfs"]) / library).read_bytes())
+      with mock.patch.dict(G, elf_soname=mock.Mock(side_effect=AssertionError("unexpected ELF read"))):
+        self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
+
+    def test_scout_in_place_repair_retries_a_deferred_fallback(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      installed = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      payload = elf_with_soname(3, "libpng12.so.0")
+      self.write(installed / library, payload)
+      client = self.write(self.steam / "ubuntu12_32/steam-runtime" / library, b"incomplete")
+      fex, _ = self.quiet(FEX["prepare"])
+      target = Path(fex["rootfs"]) / library
+      installed.rename(installed.with_name("removed"))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload, target.read_bytes())
+      client.write_bytes(payload + b"fixed")
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload + b"fixed", target.read_bytes())
+
+    def test_scout_aliases_wait_for_other_sources_and_keep_priority(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      arch = "lib/i386-linux-gnu"
+      primary = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime" / arch
+      fallback = self.steam / "ubuntu12_32/steam-runtime" / arch
+      library = elf_with_soname(3, "libexample.so.1")
+      self.write(primary / "libexample.so.1.2", library)
+      (primary / "libexample.so.0").symlink_to("libexample.so.1.2")
+      (primary / "libcompat.so.0").symlink_to("libexample.so.1.2")
+      self.write(primary / "liblost.so.1.2", elf_with_soname(3, "liblost.so.1"))
+      (primary / "libfallback.so.0").symlink_to("liblost.so.1.2")
+      (primary / "libexisting.so.0").symlink_to("libexample.so.1.2")
+      self.write(sniper / "files" / arch / "libexisting.so.0", b"base")
+      self.write(fallback / "libexample.so.1", library + b"client")
+      self.write(fallback / "libexample.so.2", elf_with_soname(3, "libexample.so.2"))
+      (fallback / "libexample.so.0").symlink_to("libexample.so.2")
+      self.write(fallback / "libcompat.so.0", elf_with_soname(3, "libcompat.so.0"))
+      canonical = elf_with_soname(3, "libfallback.so.0")
+      self.write(fallback / "libfallback.so.0", canonical)
+
+      fex, _ = self.quiet(FEX["prepare"])
+      installed = Path(fex["rootfs"]) / arch
+      self.assertEqual("libexample.so.1", os.readlink(installed / "libexample.so.0"))
+      self.assertEqual("libexample.so.1", os.readlink(installed / "libcompat.so.0"))
+      self.assertEqual(canonical, (installed / "libfallback.so.0").read_bytes())
+      self.assertEqual(library + b"client", (installed / "libexample.so.0").read_bytes())
+      self.assertEqual(b"base", (installed / "libexisting.so.0").read_bytes())
+      self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
+
+    def test_scout_alias_chain_beats_a_lower_priority_direct_alias(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      arch = "lib/i386-linux-gnu"
+      primary = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime" / arch
+      client = self.steam / "ubuntu12_32/steam-runtime" / arch
+      self.write(primary / "libmiddle.so.1.2", elf_with_soname(3, "libmiddle.so.1"))
+      (primary / "libfirst.so.1").symlink_to("libmiddle.so.1.2")
+      (primary / "libcompat.so.1").symlink_to("libmiddle.so.1.2")
+      preferred = elf_with_soname(3, "libcurrent.so.1")
+      self.write(client / "libcurrent.so.1", preferred)
+      (client / "libmiddle.so.1").symlink_to("libcurrent.so.1")
+      self.write(client / "libother.so.1", elf_with_soname(3, "libother.so.1"))
+      (client / "libcompat.so.1").symlink_to("libother.so.1")
+
+      fex, _ = self.quiet(FEX["prepare"])
+      folder = Path(fex["rootfs"]) / arch
+      self.assertEqual(preferred, (folder / "libfirst.so.1").read_bytes())
+      self.assertEqual(preferred, (folder / "libcompat.so.1").read_bytes())
+
+    def test_scout_cyclic_aliases_preserve_the_only_canonical_fallback(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      arch = "lib/i386-linux-gnu"
+      primary = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime" / arch
+      client = self.steam / "ubuntu12_32/steam-runtime" / arch
+      self.write(primary / "libold.so.1.2", elf_with_soname(3, "libnew.so.1"))
+      (primary / "libold.so.1").symlink_to("libold.so.1.2")
+      library = elf_with_soname(3, "libold.so.1")
+      self.write(client / "libold.so.1", library)
+      (client / "libnew.so.1").symlink_to("libold.so.1")
+      fex, _ = self.quiet(FEX["prepare"])
+      folder = Path(fex["rootfs"]) / arch
+      self.assertEqual(library, (folder / "libold.so.1").read_bytes())
+      self.assertEqual(library, (folder / "libnew.so.1").read_bytes())
+
+    def test_shared_scout_overlay_uses_client_files_not_secondary_library_files(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      runtime = "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+      arch = "lib/i386-linux-gnu"
+      card = self.tmp / "sd" / runtime / arch
+      client = self.steam / "ubuntu12_32/steam-runtime" / arch
+      png = elf_with_soname(3, "libpng12.so.0")
+      self.write(card / "libpng12.so.0", png + b"card")
+      self.write(client / "libpng12.so.0", png)
+      self.write(card / "libextra.so.0", elf_with_soname(3, "libextra.so.0"))
+      (client / "libextra.so.0").symlink_to(card / "libextra.so.0")
+      fex, _ = self.quiet(FEX["prepare"])
+      installed = Path(fex["rootfs"]) / arch
+      self.assertEqual(png, (installed / "libpng12.so.0").read_bytes())
+      self.assertFalse((installed / "libextra.so.0").exists())
+      (self.steam / runtime).parent.mkdir()
+      (self.steam / runtime).symlink_to(self.tmp / "sd" / runtime)
+      self.assertEqual([("dir", str(client.parent.parent))], list(FEX["scout_sources"]()))
+
+    def test_incomplete_source_set_keeps_a_compatible_scout_root_without_repeated_walks(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      installed = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+      client = self.steam / "ubuntu12_32/steam-runtime"
+      png = "lib/i386-linux-gnu/libpng12.so.0"
+      gtk = "lib/i386-linux-gnu/libgtk.so.0"
+      self.write(installed / png, elf_with_soname(3, "libpng12.so.0"))
+      self.write(client / gtk, elf_with_soname(3, "libgtk.so.0"))
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      marker = root / ".droiddeck-fex"
+      original = marker.read_text()
+      offline = installed.rename(installed.with_name("offline"))
+      self.write(client / "version.txt", "updated")
+      self.assertIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
+      with mock.patch.dict(G, overlay_scout=mock.Mock(side_effect=AssertionError("unexpected rebuild"))):
+        self.assertIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
+      self.assertEqual(original, marker.read_text())
+      self.assertTrue((root / png).is_file() and (root / gtk).is_file())
+      offline.rename(installed)
+      self.assertIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
+      self.assertNotEqual(original, marker.read_text())
+
+    def test_scout_subtree_loss_does_not_drop_libraries_from_the_other_architecture(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      scout = self.steam / "ubuntu12_32/steam-runtime"
+      png32 = "lib/i386-linux-gnu/libpng12.so.0"
+      png64 = "lib/x86_64-linux-gnu/libpng12.so.0"
+      original = elf_with_soname(3, "libpng12.so.0")
+      self.write(scout / png32, original)
+      self.write(scout / png64, elf_with_soname(62, "libpng12.so.0"))
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      folder = (scout / png32).parent
+      offline = folder.rename(folder.with_name("offline"))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(original, (root / png32).read_bytes())
+      self.assertTrue((root / png64).is_file())
+      self.write(offline / "libpng12.so.0", original + b"updated")
+      offline.rename(folder)
+      self.quiet(FEX["prepare"])
+      self.assertEqual(original + b"updated", (root / png32).read_bytes())
+
+    def test_scout_complete_client_fallback_replaces_a_removed_install(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      installed = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+      client = self.steam / "ubuntu12_32/steam-runtime"
+      png = "lib/i386-linux-gnu/libpng12.so.0"
+      library = elf_with_soname(3, "libpng12.so.0")
+      self.write(installed / png, library)
+      self.write(client / png, library + b"fallback")
+      self.write(Path(G["PRELOADS"]) / "i386/libddsession.so", b"preload")
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      self.assertEqual(library, (root / png).read_bytes())
+      installed.rename(installed.with_name("removed"))
+      self.assertIn("refreshed the Scout", self.quiet(FEX["prepare"])[1])
+      self.assertEqual(library + b"fallback", (root / png).read_bytes())
+      self.assertNotIn(str(installed), (root / ".droiddeck-fex").read_text())
+      with mock.patch.dict(G, overlay_scout=mock.Mock(side_effect=AssertionError("unexpected rebuild"))):
+        self.quiet(FEX["prepare"])
+
+    def test_scout_partial_root_survives_a_missing_source_and_an_interrupted_retry(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      installed = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+      client = self.steam / "ubuntu12_32/steam-runtime"
+      png = "lib/i386-linux-gnu/libpng12.so.0"
+      library = elf_with_soname(3, "libpng12.so.0")
+      self.write(installed / png, library)
+      archive = self.write(client.with_suffix(".tar.xz"), b"not a runtime")
+      fex, status = self.quiet(FEX["prepare"])
+      self.assertIn("partial Scout", status)
+      root = Path(fex["rootfs"])
+      self.assertIn("scout incomplete", (root / ".droiddeck-fex").read_text())
+      archive.unlink()
+      installed.rename(installed.with_name("removed"))
+      self.write(client / "lib/i386-linux-gnu/libgtk.so.0", elf_with_soname(3, "libgtk.so.0"))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(library, (root / png).read_bytes())
+      root.rename(root.with_name("rootfs.42.old"))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(library, (root / png).read_bytes())
+      self.write(client / png, library + b"repaired")
+      self.quiet(FEX["prepare"])
+      self.assertEqual(library + b"repaired", (root / png).read_bytes())
+      self.assertNotIn("scout incomplete", (root / ".droiddeck-fex").read_text())
+
+    def test_scout_source_lost_after_discovery_does_not_replace_a_working_root(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      scout = self.steam / "ubuntu12_32/steam-runtime"
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      png = elf_with_soname(3, "libpng12.so.0")
+      self.write(scout / library, png)
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      marker = root / ".droiddeck-fex"
+      previous = marker.read_bytes()
+      self.write(scout / "version.txt", "refresh")
+
+      def disconnect(*args):
+        scout.rename(scout.with_name("offline"))
+        return FEX["overlay_scout"](*args)
+
+      with mock.patch.dict(G, overlay_scout=disconnect):
+        self.assertIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
+      self.assertEqual(previous, marker.read_bytes())
+      self.assertEqual(png, (root / library).read_bytes())
+      self.assertFalse(list(root.parent.glob("rootfs.*")))
+
+    def test_scout_tarball_fallback_overlays_missing_sonames(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        png_bytes = elf_with_soname(3, "libpng12.so.0")
+        archive = self.steam / "ubuntu12_32/steam-runtime.tar.xz"
+        (archive.parent / "steam-runtime/lib/x86_64-linux-gnu").mkdir(parents=True)
+        with tarfile.open(archive, "w:xz") as tf:
+            real = tarfile.TarInfo("steam-runtime/lib/i386-linux-gnu/libpng12.so.0.46.0")
+            real.size = len(png_bytes)
+            real.mode = 0o755
+            tf.addfile(real, io.BytesIO(png_bytes))
+            link = tarfile.TarInfo("steam-runtime/lib/i386-linux-gnu/libpng12.so.0")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "libpng12.so.0.46.0"
+            tf.addfile(link)
+        fex, _ = self.quiet(FEX["prepare"])
+        root = Path(fex["rootfs"])
+        self.assertEqual((root / "lib/i386-linux-gnu/libpng12.so.0").read_bytes(), png_bytes)
+        self.assertFalse(list(root.parent.glob("rootfs.*")))
+
+    def test_scout_tarball_rejects_absolute_and_parent_links(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      outside = self.write(self.tmp / "outside.so", elf_with_soname(3, "liboutside.so.0"))
+      archive = self.steam / "ubuntu12_32/steam-runtime.tar.xz"
+      archive.parent.mkdir(parents=True)
+      folder = "steam-runtime/lib/i386-linux-gnu/"
+      with tarfile.open(archive, "w:xz") as tar:
+        for top in ("lib", "usr/lib"):
+          for arch in G["ARCH_DIRS"]:
+            directory = tarfile.TarInfo(f"steam-runtime/{top}/{arch}")
+            directory.type = tarfile.DIRTYPE
+            directory.mode = 0o755
+            tar.addfile(directory)
+        valid = elf_with_soname(3, "libvalid.so.0")
+        library = tarfile.TarInfo(folder + "libvalid.so.0")
+        library.size = len(valid)
+        tar.addfile(library, io.BytesIO(valid))
+        body = elf_with_soname(3, "libparent.so.0")
+        library = tarfile.TarInfo(folder + "libparent.so.0.1")
+        library.size = len(body)
+        tar.addfile(library, io.BytesIO(body))
+        for name, target in (("liboutside.so.0", str(outside)), ("libparent.so.0", "../i386-linux-gnu/libparent.so.0.1")):
+          link = tarfile.TarInfo(folder + name)
+          link.type = tarfile.SYMTYPE
+          link.linkname = target
+          tar.addfile(link)
+
+      fex, _ = self.quiet(FEX["prepare"])
+      installed = Path(fex["rootfs"]) / "lib/i386-linux-gnu"
+      self.assertEqual(valid, (installed / "libvalid.so.0").read_bytes())
+      self.assertFalse((installed / "liboutside.so.0").exists())
+      self.assertFalse((installed / "libparent.so.0").exists())
+
+    def test_scout_tarball_failure_marks_rootfs_incomplete_and_retries(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        png_bytes = elf_with_soname(3, "libpng12.so.0")
+        archive = self.steam / "ubuntu12_32/steam-runtime.tar.xz"
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(archive, "w:xz") as tf:
+            real = tarfile.TarInfo("steam-runtime/lib/i386-linux-gnu/libpng12.so.0")
+            real.size = len(png_bytes)
+            real.mode = 0o755
+            tf.addfile(real, io.BytesIO(png_bytes))
+
+        with mock.patch("tarfile.open", side_effect=OSError("no space left on device")):
+            fex, said = self.quiet(FEX["prepare"])
+        rootfs = Path(fex["rootfs"])
+        self.assertIn("could not read Steam Linux Runtime 1.0 (scout) libraries", said)
+        self.assertIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
+        self.assertFalse((rootfs / "lib/i386-linux-gnu/libpng12.so.0").exists())
+
+        fex, retry = self.quiet(FEX["prepare"])
+        self.assertIn("built the x86 runtime", retry)
+        self.assertNotIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
+        self.assertEqual((rootfs / "lib/i386-linux-gnu/libpng12.so.0").read_bytes(), png_bytes)
+        _, steady = self.quiet(FEX["prepare"])
+        self.assertNotIn("built the x86 runtime", steady)
+
+    def test_scout_refresh_failure_keeps_a_compatible_rootfs_until_retry(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        scout = self.steam / "ubuntu12_32/steam-runtime"
+        library = "lib/i386-linux-gnu/libpng12.so.0"
+        original = elf_with_soname(3, "libpng12.so.0")
+        self.write(scout / library, original)
+        fex, _ = self.quiet(FEX["prepare"])
+        rootfs = Path(fex["rootfs"])
+        marker = rootfs / ".droiddeck-fex"
+        good = marker.read_text()
+
+        offline = scout.rename(scout.with_name("offline"))
+        self.quiet(FEX["prepare"])
+        self.assertEqual(good, marker.read_text())
+        offline.rename(scout)
+        self.write(scout / "version.txt", "updated")
+        self.write(scout / library, original + b"new")
+        with mock.patch.dict(G, elf_soname=mock.Mock(side_effect=PermissionError("unreadable"))):
+            self.quiet(FEX["prepare"])
+        self.assertEqual(original, (rootfs / library).read_bytes())
+        self.assertEqual(good, marker.read_text())
+        self.assertFalse(list(rootfs.parent.glob("rootfs.*")))
+        self.quiet(FEX["prepare"])
+        self.assertEqual(original + b"new", (rootfs / library).read_bytes())
+
+        with mock.patch.dict(G, ROOTFS_LAYOUT=G["ROOTFS_LAYOUT"] + 1,
+                             elf_soname=mock.Mock(side_effect=PermissionError("unreadable"))):
+            self.quiet(FEX["prepare"])
+        self.assertIn("scout incomplete", marker.read_text())
+        self.assertFalse((rootfs / library).exists())
+
+    def scout_refresh(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      payload = elf_with_soname(3, "libpng12.so.0")
+      source = self.write(self.steam / "ubuntu12_32/steam-runtime" / library, payload)
+      fex, _ = self.quiet(FEX["prepare"])
+      source.write_bytes(payload + b"updated")
+      return Path(fex["rootfs"]), library, payload
+
+    def test_scout_refresh_can_fall_back_to_a_compatible_base_only_root(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      marker = root / G["MARKER"]
+      missing = marker.read_text()
+      self.assertTrue(missing.endswith("\nscout missing"))
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      payload = elf_with_soname(3, "libpng12.so.0")
+      self.write(self.steam / "ubuntu12_32/steam-runtime" / library, payload)
+      rename = os.rename
+
+      def refuse_promotion(source, destination):
+        if str(source).endswith(".tmp") and Path(destination) == root:
+          raise OSError(errno.ENOSPC, "cannot promote")
+        rename(source, destination)
+
+      for suffix in ("missing", "unavailable\nscout incomplete"):
+        original = missing.removesuffix("missing") + suffix
+        marker.write_text(original)
+        for failure in ("stage", "promote", "interrupted"):
+          if failure == "interrupted":
+            root.rename(root.with_name("rootfs.42.old"))
+          fault = mock.patch("os.rename", side_effect=refuse_promotion) if failure == "promote" else \
+            mock.patch.dict(G, stage_base=mock.Mock(side_effect=OSError(errno.ENOSPC, "cannot stage")))
+          with self.subTest(marker=suffix, failure=failure), fault:
+            self.assertIn("retained the previous base", self.quiet(FEX["prepare"])[1])
+            self.assertEqual(original, marker.read_text())
+            self.assertTrue((root / "lib/i386-linux-gnu/libc.so.6").is_file())
+            self.assertFalse(list(root.parent.glob("rootfs.*")))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload, (root / library).read_bytes())
+
+    def test_scout_rename_failure_restores_the_current_launch_and_retries(self):
+      root, library, payload = self.scout_refresh()
+      rename = os.rename
+      for failed_step in ("backup", "install"):
+        def fail_step(source, target):
+          if (Path(source) == root and failed_step == "backup") or (
+              str(source).endswith(".tmp") and Path(target) == root and failed_step == "install"):
+            raise OSError("cannot promote")
+          rename(source, target)
+
+        with self.subTest(step=failed_step), mock.patch("os.rename", side_effect=fail_step):
+          self.assertIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
+          self.assertEqual(payload, (root / library).read_bytes())
+          self.assertFalse(list(root.parent.glob("rootfs.*")))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload + b"updated", (root / library).read_bytes())
+
+    def test_scout_failed_rollback_does_not_claim_a_missing_root_is_live(self):
+      root, library, payload = self.scout_refresh()
+      rename = os.rename
+
+      def fail_restore(source, target):
+        if Path(target) == root:
+          raise OSError("cannot restore")
+        rename(source, target)
+
+      with mock.patch("os.rename", side_effect=fail_restore), self.assertRaisesRegex(OSError, "cannot restore"):
+        self.quiet(FEX["prepare"])
+      self.assertFalse(root.exists())
+      (self.steam / "ubuntu12_32/steam-runtime").rename(self.steam / "offline")
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload, (root / library).read_bytes())
+
+    def test_scout_old_cleanup_error_does_not_abort_the_new_launch(self):
+      root, library, payload = self.scout_refresh()
+      def fail_cleanup(path):
+        if str(path).endswith(".old"):
+          raise PermissionError("old tree busy")
+        FEX["remove_tree"](path)
+
+      with mock.patch.dict(G, remove_tree=fail_cleanup):
+        self.assertIn("old tree busy", self.quiet(FEX["prepare"])[1])
+      self.assertEqual(payload + b"updated", (root / library).read_bytes())
+
+    def test_interrupted_scout_promotion_recovers_the_last_compatible_root_before_cleanup(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      scout = self.steam / "ubuntu12_32/steam-runtime"
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      original = elf_with_soname(3, "libpng12.so.0")
+      self.write(scout / library, original)
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      rename = os.rename
+
+      def stop_after_backup(source, destination):
+        rename(source, destination)
+        if Path(source) == root:
+          raise SystemExit("interrupted")
+
+      self.write(scout / "version.txt", "updated")
+      self.write(scout / library, original + b"unpublished")
+      with mock.patch("os.rename", side_effect=stop_after_backup), self.assertRaises(SystemExit):
+        self.quiet(FEX["prepare"])
+      self.assertFalse(root.exists())
+      scout.rename(scout.with_name("offline"))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(original, (root / library).read_bytes())
+      self.assertFalse(list(root.parent.glob("rootfs.*")))
+
+      root.rename(root.with_name("rootfs.42.old"))
+      with mock.patch.dict(G, ROOTFS_LAYOUT=G["ROOTFS_LAYOUT"] + 1):
+        self.quiet(FEX["prepare"])
+      self.assertFalse((root / library).exists())
+
+    def test_scout_corrupt_tarball_xz_errors_are_best_effort(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        archive = self.steam / "ubuntu12_32/steam-runtime.tar.xz"
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:xz") as tf:
+            payload = elf_with_soname(3, "libpng12.so.0") + (b"\x01\x02\x03\x04" * 4096)
+            real = tarfile.TarInfo("steam-runtime/lib/i386-linux-gnu/libpng12.so.0")
+            real.size = len(payload)
+            real.mode = 0o755
+            tf.addfile(real, io.BytesIO(payload))
+        full = buf.getvalue()
+        archive.write_bytes(full[:len(full) // 2])
+
+        for label, patch_cm, expected in (
+            ("truncated", contextlib.nullcontext(), "end-of-stream"),
+            ("lzma", mock.patch("tarfile.open", side_effect=lzma.LZMAError("corrupt input")), "corrupt input"),
+        ):
+            with self.subTest(label=label):
+                state_rootfs = self.home / ".local/share/droiddeck-fex/rootfs"
+                if state_rootfs.exists():
+                    shutil.rmtree(state_rootfs)
+                with patch_cm:
+                    fex, said = self.quiet(FEX["prepare"])
+                self.assertIsNotNone(fex)
+                self.assertIn("could not read Steam Linux Runtime 1.0 (scout) libraries", said)
+                self.assertIn(expected, said)
+                self.assertIn("scout incomplete", (Path(fex["rootfs"]) / ".droiddeck-fex").read_text())
+
+    def test_scout_candidate_failure_keeps_a_compatible_root_and_retries(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      original = elf_with_soname(3, "libpng12.so.0")
+      source = self.write(self.steam / "ubuntu12_32/steam-runtime" / library, original)
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      previous = (root / ".droiddeck-fex").read_bytes()
+      source.write_bytes(original + b"new")
+
+      def full_on_marker(path, *args):
+        if Path(path).name == ".droiddeck-fex":
+          raise OSError("disk full")
+        return FEX["write_if_changed"](path, *args)
+
+      for operation in ("clone", "mirror", "write_if_changed"):
+        failure = full_on_marker if operation == "write_if_changed" else OSError("disk full")
+        with self.subTest(operation=operation), mock.patch.dict(G, {operation: mock.Mock(side_effect=failure)}):
+          self.assertIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
+          self.assertEqual(previous, (root / ".droiddeck-fex").read_bytes())
+          self.assertEqual(original, (root / library).read_bytes())
+          self.assertFalse(list(root.parent.glob("rootfs.*")))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(original + b"new", (root / library).read_bytes())
+      with mock.patch.dict(G, ROOTFS_LAYOUT=G["ROOTFS_LAYOUT"] + 1, clone=mock.Mock(side_effect=OSError("disk full"))):
+        with self.assertRaisesRegex(OSError, "disk full"):
+          self.quiet(FEX["prepare"])
+
+    def test_scout_marker_out_of_space_retries_base_only_on_first_build_and_upgrade(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      payload = elf_with_soname(3, "libpng12.so.0")
+      self.write(self.steam / "ubuntu12_32/steam-runtime" / library, payload)
+
+      def limited_space(path, *args):
+        marker = Path(path)
+        if marker.name == ".droiddeck-fex" and (marker.parent / library).exists():
+          raise OSError(code, os.strerror(code))
+        return FEX["write_if_changed"](path, *args)
+
+      for revision, code in enumerate((errno.ENOSPC, errno.EDQUOT), start=G["ROOTFS_LAYOUT"]):
+        with self.subTest(code=code), mock.patch.dict(G, ROOTFS_LAYOUT=revision):
+          with mock.patch.dict(G, write_if_changed=limited_space):
+            fex, status = self.quiet(FEX["prepare"])
+          root = Path(fex["rootfs"])
+          self.assertIn("without Scout", status)
+          self.assertFalse((root / library).exists())
+          self.assertIn("scout unavailable", (root / ".droiddeck-fex").read_text())
+          self.assertEqual(b"GLIBC_2.41", (root / "lib/i386-linux-gnu/libc.so.6").read_bytes())
+          self.quiet(FEX["prepare"])
+          self.assertEqual(payload, (root / library).read_bytes())
+
+    def test_scout_must_leave_room_for_the_vulkan_pin_before_promotion(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      payload = elf_with_soname(3, "libpng12.so.0")
+      source = self.write(self.steam / "ubuntu12_32/steam-runtime" / library, payload)
+      pin = self.write(Path(G["PRELOADS"]) / "x86_64" / G["VULKAN_PIN"], b"pin")
+      loader = Path(G["VULKAN_PIN_DIR"]) / "libvulkan.so.1"
+      root = Path(G["STATE"]) / "rootfs"
+
+      def limited_space(source_file, destination):
+        if Path(source_file) == pin and not Path(destination).exists():
+          candidate = Path(destination).parents[len(loader.parts) - 1]
+          if (candidate / library).exists():
+            raise OSError(errno.ENOSPC, "no room for Vulkan")
+        return FEX["copy_if_changed"](source_file, destination)
+
+      with mock.patch.dict(G, copy_if_changed=limited_space):
+        self.quiet(FEX["prepare"])
+      self.assertFalse((root / library).exists())
+      self.assertEqual(b"pin", (root / loader).read_bytes())
+      self.assertIn("scout unavailable", (root / G["MARKER"]).read_text())
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload, (root / library).read_bytes())
+      previous = (root / G["MARKER"]).read_bytes()
+      source.write_bytes(payload + b"updated")
+      with mock.patch.dict(G, copy_if_changed=limited_space):
+        self.assertIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
+      self.assertEqual(previous, (root / G["MARKER"]).read_bytes())
+      self.assertEqual(payload, (root / library).read_bytes())
+      self.assertEqual(b"pin", (root / loader).read_bytes())
+      self.assertFalse(list(root.parent.glob("rootfs.*")))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(payload + b"updated", (root / library).read_bytes())
+      pin.write_bytes(b"updated pin")
+      self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
+      self.assertEqual(b"updated pin", (root / loader).read_bytes())
+
+    def test_scout_does_not_replace_a_working_root_if_required_setup_fails(self):
+      root, library, payload = self.scout_refresh()
+      previous = root.stat()
+
+      def fail_setup(candidate):
+        if (Path(candidate) / library).read_bytes() != payload:
+          raise PermissionError("cannot install font rules")
+        FEX["install_fonts"](candidate)
+
+      with mock.patch.dict(G, install_fonts=fail_setup):
+        self.assertIn("cannot install font rules", self.quiet(FEX["prepare"])[1])
+      self.assertTrue(os.path.samestat(previous, root.stat()))
+      self.assertFalse(list(root.parent.glob("rootfs.*")))
+      with mock.patch.dict(G, ROOTFS_LAYOUT=G["ROOTFS_LAYOUT"] + 1, install_fonts=fail_setup):
+        with self.assertRaisesRegex(PermissionError, "cannot install font rules"):
+          self.quiet(FEX["prepare"])
+      self.assertTrue(os.path.samestat(previous, root.stat()))
+      self.assertFalse(list(root.parent.glob("rootfs.*")))
+
+    def test_scout_full_status_file_does_not_block_a_prepared_runtime(self):
+      root, library, payload = self.scout_refresh()
+      status = Path(G["STATUS_FILE"])
+      status.unlink()
+      replace = os.replace
+
+      def no_space(source, destination):
+        if Path(destination) == status:
+          raise OSError(errno.EDQUOT, "status quota")
+        replace(source, destination)
+
+      with mock.patch("os.replace", side_effect=no_space):
+        fex, log = self.quiet(FEX["prepare"])
+      self.assertIn("status quota", log)
+      self.assertFalse(list(status.parent.glob("status.json.*.tmp")))
+      self.assertEqual(str(root), fex["rootfs"])
+      self.assertEqual(payload + b"updated", (root / library).read_bytes())
+      self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
+      self.assertTrue(json.loads(status.read_text())["ready"])
+
+    def test_scout_rejected_after_copy_is_absent_on_first_build_and_upgrade(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      installed = self.steam / "steamapps/common/SteamLinuxRuntime/steam-runtime"
+      manifest = self.steam / "steamapps/appmanifest_1070560.acf"
+      arch = "lib/i386-linux-gnu"
+      library = "libpng12.so.0"
+      alias = "libpng12.so.1"
+      payload = elf_with_soname(3, library)
+      source = self.write(installed / arch / library, payload)
+      (source.parent / alias).symlink_to(library)
+      ready = '"AppState" { "installdir" "SteamLinuxRuntime" "StateFlags" "4" }'
+
+      def invalidate(*args):
+        self.assertTrue(FEX["overlay_scout"](*args))
+        if upgrade:
+          source.write_bytes(payload + b"changed")
+          return False
+        self.write(manifest, ready.replace('"4"', '"260"'))
+        return True
+
+      for upgrade in (False, True):
+        with self.subTest(upgrade=upgrade), mock.patch.dict(G, ROOTFS_LAYOUT=G["ROOTFS_LAYOUT"] + int(upgrade)):
+          self.write(manifest, ready)
+          with mock.patch.dict(G, overlay_scout=invalidate):
+            fex, _ = self.quiet(FEX["prepare"])
+          root = Path(fex["rootfs"])
+          self.assertFalse(os.path.lexists(root / arch / library))
+          self.assertFalse(os.path.lexists(root / arch / alias))
+          self.assertEqual(b"GLIBC_2.41", (root / arch / "libc.so.6").read_bytes())
+          self.assertIn("scout unavailable", (root / ".droiddeck-fex").read_text())
+          self.write(manifest, ready)
+          self.quiet(FEX["prepare"])
+          self.assertEqual(source.read_bytes(), (root / arch / alias).read_bytes())
+
+    def test_scout_unavailable_marker_is_not_a_retained_overlay(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      scout = self.steam / "ubuntu12_32/steam-runtime"
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      self.write(scout / library, elf_with_soname(3, "libpng12.so.0"))
+      with mock.patch.dict(G, scout_stamps=mock.Mock(side_effect=PermissionError("no stat"))):
+        fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      self.assertFalse((root / library).exists())
+      self.assertIn("scout unavailable", (root / ".droiddeck-fex").read_text())
+      scout.rename(scout.with_name("offline"))
+      self.assertNotIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
+
+    def test_scout_child_stat_failure_preserves_the_root_and_retries_without_another_update(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      scout = self.steam / "ubuntu12_32/steam-runtime"
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      original = elf_with_soname(3, "libpng12.so.0")
+      source = self.write(scout / library, original)
+      (source.parent / "libfolder.so.1").mkdir()
+      (source.parent / "libbroken.so.1").symlink_to("absent")
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      marker = root / ".droiddeck-fex"
+      previous = marker.read_bytes()
+      self.assertNotIn(b"scout incomplete", previous)
+      self.write(scout / "version.txt", "refresh")
+      self.write(source, original + b"new")
+      inspect = os.stat
+
+      def denied(path, *args, **options):
+        if path == str(source):
+          raise PermissionError("directory search denied")
+        return inspect(path, *args, **options)
+
+      with mock.patch("os.stat", side_effect=denied):
+        _, said = self.quiet(FEX["prepare"])
+      self.assertIn("directory search denied", said)
+      self.assertEqual(previous, marker.read_bytes())
+      self.assertEqual(original, (root / library).read_bytes())
+      self.quiet(FEX["prepare"])
+      self.assertEqual(original + b"new", (root / library).read_bytes())
+
+    def test_scout_directory_error_is_best_effort_and_retries(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        scout = self.steam / "ubuntu12_32/steam-runtime"
+        png_bytes = elf_with_soname(3, "libpng12.so.0")
+        self.write(scout / "lib/i386-linux-gnu/libpng12.so.0", png_bytes)
+
+        copy = shutil.copy2
+
+        def failing_copy(source, target):
+            if str(source).startswith(str(scout)):
+                Path(target).write_bytes(b"partial")
+                raise OSError("simulated read error")
+            return copy(source, target)
+
+        with mock.patch("shutil.copy2", side_effect=failing_copy):
+            fex, said = self.quiet(FEX["prepare"])
+        rootfs = Path(fex["rootfs"])
+        self.assertIn("could not read Steam Linux Runtime 1.0 (scout) libraries", said)
+        self.assertIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
+        self.assertFalse((rootfs / "lib/i386-linux-gnu/libpng12.so.0").exists())
+
+        fex, retry = self.quiet(FEX["prepare"])
+        self.assertIn("built the x86 runtime", retry)
+        self.assertNotIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
+        self.assertEqual((rootfs / "lib/i386-linux-gnu/libpng12.so.0").read_bytes(), png_bytes)
+        _, steady = self.quiet(FEX["prepare"])
+        self.assertNotIn("built the x86 runtime", steady)
+
+    def test_scout_truncated_section_table_identifies_the_skipped_library(self):
+      source = self.write(self.tmp / "libbroken.so.1", elf_with_soname(3, "libbroken.so.1")[:-1])
+      soname, diagnostic = self.quiet(FEX["elf_soname"], source)
+      self.assertIsNone(soname)
+      self.assertIn("truncated section table", diagnostic)
+      self.assertIn(source.name, diagnostic)
+
+    def test_scout_unreadable_library_marks_rootfs_incomplete_and_retries(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        scout = self.steam / "ubuntu12_32/steam-runtime"
+        png_bytes = elf_with_soname(3, "libpng12.so.0")
+        png = self.write(scout / "lib/i386-linux-gnu/libpng12.so.0", png_bytes)
+        self.write(scout / "lib/i386-linux-gnu/libmalformed.so.0", elf(62, size=56))
+
+        real_open = open
+
+        def denied_open(file, *args, **kwargs):
+            if str(file) == str(png):
+                raise PermissionError("permission denied")
+            return real_open(file, *args, **kwargs)
+
+        with mock.patch("builtins.open", side_effect=denied_open):
+            fex, said = self.quiet(FEX["prepare"])
+        rootfs = Path(fex["rootfs"])
+        self.assertIn("could not read Steam Linux Runtime 1.0 (scout) libraries", said)
+        self.assertIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
+        self.assertFalse((rootfs / "lib/i386-linux-gnu/libpng12.so.0").exists())
+
+        fex, retry = self.quiet(FEX["prepare"])
+        self.assertIn("built the x86 runtime", retry)
+        self.assertNotIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
+        self.assertEqual((rootfs / "lib/i386-linux-gnu/libpng12.so.0").read_bytes(), png_bytes)
+        self.assertFalse((rootfs / "lib/i386-linux-gnu/libmalformed.so.0").exists())
+        _, steady = self.quiet(FEX["prepare"])
+        self.assertNotIn("built the x86 runtime", steady)
+
 
 class ExtractTest(FexTestCase):
     def setUp(self):
@@ -1356,6 +2337,24 @@ class LaunchTest(FexTestCase):
         own = FEX["guest_environment"]({"portable": True}, {"GCONV_PATH": "/opt/gconv"})
         self.assertEqual(own["GCONV_PATH"], "/opt/gconv")
 
+    def test_ld_library_path_preserves_spaces(self):
+        guest = FEX["guest_environment"](
+            {"portable": True},
+            {"LD_LIBRARY_PATH": "/games/Left 4 Dead 2/bin:/usr/lib/aarch64-linux-gnu:/opt/my libs"},
+        )
+        self.assertEqual(guest["LD_LIBRARY_PATH"], "/games/Left 4 Dead 2/bin:/opt/my libs")
+        tool = self.fex_tool()
+        self.runtime()
+        self.write(tool / "usr/share/fex-emu/GuestThunks/libvulkan-guest.so",
+                   elf(62) + b"\0libc.so.6\0GLIBC_2.2.5\0")
+        self.write(self.tmp / "preloads/x86_64/libvulkan-thunk.so", elf(62) + b"\0libc.so.6\0GLIBC_2.2.5\0")
+        run = self.write(self.tmp / "My Game/game.x86_64", elf(62), 0o755)
+        self.write(self.tmp / "My Game/libc.so.6", elf(62) + b"\0GLIBC_2.2.5\0")
+        with mock.patch("os.execve") as emulated:
+            self.quiet(FEX["launch"], [str(run)], {"LD_LIBRARY_PATH": "/games/Left 4 Dead 2/bin:/opt/lib"}, "auto")
+        self.assertEqual(emulated.call_args[0][2]["LD_LIBRARY_PATH"],
+                         "/usr/lib/x86_64-linux-gnu/droiddeck/vulkan:/games/Left 4 Dead 2/bin:/opt/lib")
+
     def test_proton_runs_in_the_runtime_its_manifest_requires(self):
         self.fex_tool()
         self.runtime()
@@ -1422,6 +2421,30 @@ class LaunchTest(FexTestCase):
             self.quiet(FEX["launch"], [str(program)], {}, "off")
         native.assert_called_once()
         emulated.assert_not_called()
+
+    def test_scout_refresh_cannot_move_the_root_during_vulkan_version_checks(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      fex, _ = self.quiet(FEX["prepare"])
+      self.write(Path(fex["guest_thunks"]) / G["VULKAN_THUNK"], b"GLIBC_2.34 GLIBCXX_3.4.33")
+      folder = self.tmp / "game"
+      folder.mkdir()
+      checked = []
+
+      def versions(path):
+        if Path(fex["rootfs"]) in Path(path).parents:
+          with open(Path(G["STATE"]) / "lock") as writer, self.assertRaises(BlockingIOError):
+            fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+          checked.append(Path(path).name)
+        return FEX["version_names"](path)
+
+      with mock.patch.dict(G, version_names=versions):
+        self.assertTrue(FEX["vulkan_thunk_loads"](fex, str(folder)))
+      self.assertEqual(["libc.so.6", "libstdc++.so.6"], checked)
+      with open(Path(G["STATE"]) / "lock") as writer:
+        fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_programs_that_bring_a_new_enough_runtime_get_the_vulkan_thunk(self):
         tool = self.fex_tool()
@@ -1986,6 +3009,43 @@ class GameEnvironmentTest(FexTestCase):
             started = G["game_environment"]({"SteamAppId": "1229490"}, proton[2:], proton[:1] + ["run"] + proton[2:])
         self.assertEqual(launched["FEX_SMCCHECKS"], "mtrack")
         self.assertEqual(started["FEX_SMCCHECKS"], "none")
+
+    def test_steam_launch_applies_extra_args_from_game_fixes_for_waitforexitandrun_only(self):
+        self.fex_tool()
+        self.runtime()
+        l4d = self.tmp / "Left 4 Dead 2"
+        hl2 = self.write(l4d / "hl2.sh", "#!/bin/sh\n", 0o755)
+        self.write(l4d / "hl2_linux", elf(3), 0o755)
+        self.write(l4d / "bin/libdxvk_d3d9.so", elf(3))
+        self.write(l4d / "left4dead2/steam.inf", "appID=550\n")
+        config = self.write(self.tmp / "game-environment.json", json.dumps({"version": 1}))
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, {"SteamAppId": "550"}, clear=False):
+            with mock.patch("os.execve") as emulated:
+                self.quiet(FEX["main"], ["steam", "waitforexitandrun", str(hl2), "-game", "left4dead2", "-steam"])
+            self.assertEqual(emulated.call_args[0][1][1:], [str(hl2), "-game", "left4dead2", "-steam", "-vulkan"])
+
+            with mock.patch("os.execve") as emulated:
+                self.quiet(FEX["main"], ["steam", "run", str(hl2), "-game", "left4dead2"])
+            self.assertEqual(emulated.call_args[0][1][1:], [str(hl2), "-game", "left4dead2"])
+
+            with mock.patch("os.execve") as emulated:
+                self.quiet(FEX["main"], ["steam", "waitforexitandrun", str(hl2), "-game", "left4dead2", "-gl"])
+            self.assertEqual(emulated.call_args[0][1][1:], [str(hl2), "-game", "left4dead2", "-gl"])
+
+    def test_proton_game_arguments_do_not_displace_the_prefix_repair_callback(self):
+      game = self.write(self.tmp / "Bomb Rush Cyberfunk.exe")
+      config = self.write(self.tmp / "game-environment.json", json.dumps({"version": 1}))
+      with mock.patch.dict(os.environ, {"SteamAppId": "1353230"}, clear=True):
+        for verb, extra in (("waitforexitandrun", ["-job-worker-count", "1"]), ("run", [])):
+          with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config), "launch": mock.Mock(), "heal_launch_prefix": mock.Mock()}):
+            proton = ["/tool/proton", verb, str(game)]
+            self.quiet(FEX["main"], ["proton", *proton])
+            args, kwargs = G["launch"].call_args
+            self.assertEqual(proton + extra, args[0])
+            G["heal_launch_prefix"].assert_not_called()
+            kwargs["ready"]()
+            G["heal_launch_prefix"].assert_called_once_with(args[1], proton)
 
     def pe(self, machine):
         image = bytearray(0x48)
