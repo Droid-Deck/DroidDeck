@@ -140,10 +140,24 @@ class CloudSavesMigrationTest {
         } finally {
             chunks.setWritable(true)
         }
+        val skipped = CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, stubCloud(), claim = { false })
+        assertEquals("skipped", skipped?.result)
+        assertEquals("launch-moved-on", skipped?.reason)
+        assertTrue(chunks.isDirectory)
+        assertEquals(0, EpicPrefs.get(app).getInt("cloud_epic_layout_$gameId", 0))
+        assertEquals(base, CloudSaves.baseline(app, Store.EPIC, gameId))
         assertNull(CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId, dir, stubCloud()))
         assertFalse(chunks.exists())
         assertEquals(1, EpicPrefs.get(app).getInt("cloud_epic_layout_$gameId", 0))
         assertEquals(setOf("keep.sav"), CloudSaves.baseline(app, Store.EPIC, gameId)?.keys)
+
+        val gameId2 = "g${System.nanoTime()}"
+        val saves = File(dir, "Saves").apply { mkdirs() }
+        val missingBase = epicBaselineBytes("Saves/slot.chunk" to chunkBytes("gone"))
+        EpicPrefs.get(app).edit().putString("cloud_baseline_$gameId2", CloudPlan.toJson(missingBase)).apply()
+        assertNull(CloudSaves.migrateEpicManifest(app, Store.EPIC, gameId2, dir, stubCloud()))
+        assertTrue(saves.isDirectory)
+        assertEquals(missingBase, CloudSaves.baseline(app, Store.EPIC, gameId2))
     }
 
     @Test fun epicMigrationKeepsGameFilesInTheSameDirectoryAsBookkeeping() {

@@ -465,9 +465,16 @@ object CloudSaves {
         val obsolete = tracked.filter { (name, file, entry) ->
             file.isFile && isConfirmedEpicMechanical(name, file) && md5(file) == entry.localMd5
         }
-        val alreadyGone = tracked.filter { (_, file, _) -> !file.exists() }
-        if (obsolete.isNotEmpty()) {
+        val migrateBackup = File(backupRoot(context, store, id), "epic-migrate")
+        val alreadyGone = tracked.filter { (name, file, entry) ->
+            if (file.exists()) return@filter false
+            val backup = File(migrateBackup, file.relativeTo(root).path)
+            backup.isFile && isConfirmedEpicMechanical(name, backup) && md5(backup) == entry.localMd5
+        }
+        if (obsolete.isNotEmpty() || alreadyGone.isNotEmpty()) {
             if (!claim()) return Result("skipped", 0, 0, "launch-moved-on")
+        }
+        if (obsolete.isNotEmpty()) {
             if (!backupEpicMigration(context, store, id, root, obsolete.map { it.second to it.third.localMd5 })) {
                 StoresState.logLine("cloud epic $id migrate result=failed reason=backup-failed")
                 return Result("failed", 0, 0, "backup-failed")
