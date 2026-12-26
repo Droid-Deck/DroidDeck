@@ -489,7 +489,9 @@ object ComponentsManager {
         ?.sortedWith(newestFirst { it.version.ifEmpty { it.file } })
         ?: emptyList()
 
-    private fun installFiles(dir: File, comp: String, wcp: File, original: Boolean = false): Map<String, String> {
+    private fun installFiles(context: Context, p: Proton, comp: String, wcp: File, state: JSONObject,
+                             original: Boolean = false): Map<String, String> {
+        val dir = p.dir
         val payload = linkedMapOf<String, File>()
         val arches = peArches(dir)
         try {
@@ -514,6 +516,17 @@ object ComponentsManager {
                 src.setReadable(true, false)
                 if (bionicTool(dir.name) && comp != "fex" && owned(comp, rel)) src.setWritable(false, false)
                 Hashes.sha256(src)
+            }
+            if (ProtonExtras.x86_64Build(dir) && state.optJSONObject("queued")?.optJSONObject(p.id)?.has(comp) == true) {
+              // A failed drain does not stop session startup. Publish the previous selection before the first rename.
+              state.sub("restoredDefaults").sub(p.id).put(comp, p.version)
+              if (comp in COMP_DIR) {
+                val extras = state.sub("x86PackageTargets").sub(p.id).sub(comp).sub(p.version)
+                for (rel in payload.keys) {
+                  if (owned(comp, rel, arches) && rel.substringAfterLast('/') !in COMP_DLLS.getValue(comp)) extras.put(rel, true)
+                }
+              }
+              saveState(context, state)
             }
             for ((rel, src) in payload) check(src.renameTo(File(dir, rel))) { "could not place $rel" }
             if (comp == "fex" && !bionicTool(dir.name)) FEX_FILES.filter { it.endsWith(".so") && it !in payload }.forEach { File(dir, it).delete() }
@@ -983,7 +996,7 @@ object ComponentsManager {
     private fun applyPackage(context: Context, p: Proton, info: Package, wcp: File, state: JSONObject, auto: Boolean = false) {
         requireFits(p, info)
         ensureOriginal(context, p, info.comp, state)
-        val hashes = installFiles(p.dir, info.comp, wcp)
+        val hashes = installFiles(context, p, info.comp, wcp, state)
         state.sub("active").sub(p.id).put(info.comp, JSONObject()
             .put("file", wcp.name).put("label", info.version).put("protonVersion", p.version)
             .put("files", JSONObject(hashes.filterKeys { owned(info.comp, it) } as Map<*, *>))
@@ -1019,7 +1032,7 @@ object ComponentsManager {
     private fun applyOriginal(context: Context, p: Proton, comp: String, protonVersion: String, wcp: File, state: JSONObject) {
         val current = protonVersion == safeName(p.version)
         if (!current) ensureOriginal(context, p, comp, state)
-        installFiles(p.dir, comp, wcp, original = true)
+        installFiles(context, p, comp, wcp, state, original = true)
         val active = state.sub("active").sub(p.id)
         if (current) {
           active.remove(comp)

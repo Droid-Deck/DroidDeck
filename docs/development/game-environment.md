@@ -185,7 +185,10 @@ If a request is still queued, the next fresh session retries it before
 starting the guest. Android stages each file next to its destination,
 including directories on a memory card. It checks all destinations and
 hashes the staged files before it replaces any files. A failed attempt
-stays queued. Replacement is atomic per file, not per bundle. Apply or cancel the
+stays queued. Replacement is atomic per file, not per bundle. Before the
+first rename of a queued x86 swap, Android publishes the previous selection
+and its cleanup targets. The next game launch can repair a partial swap.
+Apply or cancel the
 request before replacing an experimental tool with a build of the same
 name. This also applies when resuming an interrupted replacement.
 Launches can read the same x86-64 Proton tool concurrently. A launch that

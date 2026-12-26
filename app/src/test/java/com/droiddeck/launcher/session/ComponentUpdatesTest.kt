@@ -1603,6 +1603,19 @@ class ComponentUpdatesTest {
       assertTrue(ComponentsManager.applyQueued(context).isEmpty())
       assertEquals("original", dll.readText())
       assertEquals("user", blocked.resolve("keep").readText())
+      // The first rename succeeds, then the filesystem refuses an overlong final name.
+      val overlong = relative.replace(dll.name, "x".repeat(256) + ".dll")
+      wcp(context, "selected.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "VKD3D-Linux").toString().toByteArray(),
+        relative to "partial".toByteArray(), overlong to "extra".toByteArray(),
+      ))
+      assertTrue(ComponentsManager.applyQueued(context).isEmpty())
+      assertEquals("partial", dll.readText())
+      val launch = File(tool.parentFile!!.parentFile!!.parentFile!!, "droiddeck-components")
+      val rollback = File(launch, "desired.tsv").readLines().map { it.split('\t') }
+      val original = rollback.single { it[0] == "*" && it[4] == relative }
+      assertEquals("original", File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), original[6].removePrefix("/")).readText())
+      assertEquals("-", rollback.single { it[4] == overlong }[6])
       archive.writeBytes(saved)
       assertEquals(1, ComponentsManager.applyQueued(context).size)
       assertEquals("selected", dll.readText())
@@ -1635,6 +1648,7 @@ class ComponentUpdatesTest {
     private fun wcp(context: Context, name: String, dlls: Map<String, ByteArray>) {
         val out = File(context.filesDir, "components/packages/$name").apply { parentFile!!.mkdirs() }
         TarArchiveOutputStream(ZstdOutputStream(out.outputStream())).use { tar ->
+            tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
             for ((path, body) in dlls) {
                 tar.putArchiveEntry(TarArchiveEntry(path).apply { size = body.size.toLong() })
                 tar.write(body)
