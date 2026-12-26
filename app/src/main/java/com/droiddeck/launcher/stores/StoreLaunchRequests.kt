@@ -164,6 +164,7 @@ object StoreLaunchRequests {
                     Log.i(TAG, "open-url: " + StoreLog.redactUrl(url))
                     JSONObject().put("ok", true)
                 } catch (e: Exception) {
+                    com.droiddeck.launcher.session.SessionState.pageOpenedAt = 0L
                     JSONObject().put("ok", false).put("reason", e.javaClass.simpleName)
                 }
             }
@@ -173,6 +174,7 @@ object StoreLaunchRequests {
                     if (com.droiddeck.launcher.stores.epic.EpicClient.signIn(app, url, request.optBoolean("auto"))) JSONObject().put("ok", true)
                     else JSONObject().put("ok", false).put("reason", "not-sign-in")
                 } catch (e: Exception) {
+                    com.droiddeck.launcher.session.SessionState.pageOpenedAt = 0L
                     JSONObject().put("ok", false).put("reason", e.javaClass.simpleName)
                 }
             }
