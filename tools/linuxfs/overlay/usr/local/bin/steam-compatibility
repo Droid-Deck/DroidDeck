@@ -977,8 +977,9 @@ play() {
   (
     trap 'stopped=1' TERM INT HUP
     game=$BASHPID
-    start=$(sed 's/.*) //' "/proc/$game/stat" 2>/dev/null | cut -d' ' -f20)
-    [ -z "$stopped" ] || exit 143
+    read -r -a stat <<< "$(sed 's/.*) //' "/proc/$game/stat" 2>/dev/null)"
+    start=${stat[19]}
+    [ -z "$stopped" ] && [ "${stat[1]:-$$}" = $$ ] || exit 143
     [ -z "$notified" ] || echo started >&7
     launching
     mv -fT "$log" "$last" 2>/dev/null

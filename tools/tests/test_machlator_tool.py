@@ -438,6 +438,35 @@ class MachlatorToolTest(unittest.TestCase):
             self.skipTest("needs bash")
         self.stopped_before_the_game(self.tmp / "compatdata/1562430/machlator/logs", "1562430", DD_MACHLATOR_CLOUD="/nonexistent")
 
+    def test_a_launcher_killed_before_the_game_starts_starts_no_game(self):
+        if shutil.which("bash") is None or os.name == "nt":
+            self.skipTest("needs bash")
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        self.make_runtime('#!/bin/sh\ntouch "$HOME/played"\n')
+        launcher = self.tmp / "machlator-tool"
+        launcher.write_text(COMPAT["MAC_LAUNCHER_SH"].replace(COMPAT["MAC_RUNTIME"], str(self.runtime)))
+        launcher.chmod(0o755)
+        shim = tools / "sed"
+        shim.write_text('#!/bin/sh\ngame=${2#/proc/}\ngame=${game%/stat}\n'
+                        'launcher=$(/bin/sed "s/.*) //" "/proc/$game/stat" | cut -d" " -f2)\n'
+                        'if [ "$game" = "$PPID" ] || grep -q machlator-tool "/proc/$launcher/cmdline"; then\n'
+                        '  kill -KILL "$launcher"; sleep 0.3; touch "$HOME/killed"\nfi\nexec /bin/sed "$@"\n')
+        shim.chmod(0o755)
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.tmp / "compatdata/1562430"), SteamAppId="1562430",
+                   HOME=str(self.tmp), DD_MACHLATOR_APPS=str(self.tmp / "apps"), DD_STORE_LAUNCH="/nonexistent",
+                   DD_MACHLATOR_CLOUD="/nonexistent", PATH=str(tools) + ":" + os.environ["PATH"])
+        result = subprocess.run([str(launcher), "waitforexitandrun", "Game.app"], env=env, timeout=30)
+        self.assertEqual(-9, result.returncode)
+        for _ in range(100):
+            if (self.tmp / "killed").exists():
+                break
+            time.sleep(0.05)
+        time.sleep(0.7)
+        self.assertTrue((self.tmp / "killed").exists())
+        self.assertFalse((self.tmp / "played").exists())
+        self.assertFalse((self.tmp / "apps").exists())
+
     def test_a_stop_before_the_game_starts_leaves_no_saves_to_send(self):
         if shutil.which("bash") is None or os.name == "nt":
             self.skipTest("needs bash")
