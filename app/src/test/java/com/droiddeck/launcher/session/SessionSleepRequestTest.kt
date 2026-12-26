@@ -40,7 +40,16 @@ class SessionSleepRequestTest {
     @Before fun setUp() {
         service = Robolectric.buildService(SessionService::class.java).get()
         SessionState.running = true
+        SessionState.stopRequested = false
         SessionState.suspended = false
+        SessionState.suspending = false
+        SessionState.resuming = false
+        SessionState.resumeFailed = false
+        SessionState.savingSnapshot = false
+        SessionState.automaticSnapshot = false
+        SessionState.firstFrameSeen = false
+        SessionState.snapshotsOn = false
+        SessionState.snapshotFailure = null
         SessionState.mode = SessionService.MODE_RUN
         ReflectionHelpers.setField(service, "suspendPolicy", SessionPrefs.SUSPEND_NEVER)
         ReflectionHelpers.setField(service, "suspendController", SessionSuspendController(
@@ -53,7 +62,11 @@ class SessionSleepRequestTest {
         ReflectionHelpers.getField<ExecutorService>(service, "downloadMonitorExecutor").shutdown()
         SessionPaths.take()
         SessionState.firstFrameSeen = false
+        SessionState.stopRequested = false
         SessionState.suspending = false
+        SessionState.resuming = false
+        SessionState.savingSnapshot = false
+        SessionState.automaticSnapshot = false
         SessionState.snapshotsOn = false
         SessionState.resumeFailed = false
         SessionState.snapshotFailure = null

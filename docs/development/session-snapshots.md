@@ -35,9 +35,11 @@ Retail kernels are GKI: `CHECKPOINT_RESTORE` is off, so pids, tids, `PR_SET_MM_M
 ## Slots
 
 Each frozen session is a directory under `/var/lib/droiddeck-snapshots` with its own id. The user
-manages them: nothing is limited or evicted, and freezing a game twice makes two slots. `meta.json`
-holds the game, when it was frozen and its size. An automatic save has `auto: true`. Older slots
-and manual saves default to false. The last picture is `frame.jpg`, taken from the paused frame
+manages manual saves: manual slots are not limited or evicted, and freezing a game twice makes two
+slots. `meta.json` holds the game, when it was frozen and its size. An automatic save has
+`auto: true` and uses rolling retention: a successful automatic save may prune older eligible
+automatic slots, while manual saves stay untouched until the user deletes them. Older slots and
+manual saves default to `auto: false`. The last picture is `frame.jpg`, taken from the paused frame
 when the save has no picture of its own. `droiddeckctl state`
 lists them under `session.snapshot.slots`, and `start steam --restore --slot <id>` thaws one.
 
