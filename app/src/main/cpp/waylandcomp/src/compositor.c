@@ -1717,6 +1717,7 @@ static void settle_unwaited(void) {
     const int64_t deadline = now_ns() + 100000000LL;
     struct surface *s, *tmp;
     wl_list_for_each_safe(s, tmp, &g_unwaited, unwaited_link) {
+        if (!s->drawn) continue;
         surface_unwaited_clear(s);
         struct dmabuf_buffer *db = s->dmabuf_buf;
         for (int i = -1; db && i < db->n_planes; i++) {
@@ -3414,7 +3415,6 @@ static void render_scene(int64_t scene_clock_ns) {
     if (atomic_load(&g_stream_on)) {
         g_dirty_since_ns = 0;
         g_zero_copy_shown = NULL;
-        settle_unwaited();
         render_stream();
         return;
     }

@@ -342,7 +342,8 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
             self.assertTrue(any('settle_unwaited();' in line for line in body[max(0, i - 3):i]), body[i])
         text = '\n'.join(body)
         self.assertIn('if (hdr_route == 1 || hdr_route == 2) settle_unwaited();', text)
-        self.assertIn('settle_unwaited();\n        render_stream();', text)
+        self.assertNotIn('settle_unwaited();\n        render_stream();', text)
+        self.assertIn('if (!s->drawn) continue;\n        surface_unwaited_clear(s);', text)
         self.assertIn('if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
 
 if __name__ == '__main__':
