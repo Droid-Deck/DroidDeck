@@ -65,33 +65,34 @@ static void close_pass(pass* p) { lnp_spv_free(&p->s); }
 /* ---- where a sample reads: (mul * pixel + 0.5 + d + k * flow) / size(ref) on each axis */
 typedef struct { double c, k; int mul, axis, flow, ref, ok; } line;
 
-static line line_of(const pass* p, int x) {
+static line line_at(const pass* p, int x, int* left) {
     const lnp_node* n = &p->s.node[x];
     const line none = {0, 0, 0, -1, -1, -1, 0};
     line a = none, b;
+    if (--*left < 0) return none;
     a.ok = 1;
     switch (n->op) {
         case OP_CONST: a.c = n->dt <= DT_F32 ? n->fv : (double)n->iv[0]; return a;
         case OP_GID: a.mul = 1; a.axis = (int)n->iv[0]; return a;
-        case OP_U2F: case OP_CVT: case OP_BITCAST: return line_of(p, n->a[0]);
-        case OP_NEG: a = line_of(p, n->a[0]); a.c = -a.c; a.k = -a.k; a.mul = -a.mul; return a;
+        case OP_U2F: case OP_CVT: case OP_BITCAST: return line_at(p, n->a[0], left);
+        case OP_NEG: a = line_at(p, n->a[0], left); a.c = -a.c; a.k = -a.k; a.mul = -a.mul; return a;
         case OP_SAMPLE: a.flow = x; a.k = 1; return a;
         case OP_ADD: case OP_IADD:
-            a = line_of(p, n->a[0]); b = line_of(p, n->a[1]);
+            a = line_at(p, n->a[0], left); b = line_at(p, n->a[1], left);
             if (!a.ok || !b.ok || (a.flow >= 0 && b.flow >= 0) || (a.mul && b.mul) || a.ref != b.ref) return none;
             a.c += b.c; a.k += b.k;
             if (b.mul) { a.mul = b.mul; a.axis = b.axis; }
             if (b.flow >= 0) a.flow = b.flow;
             return a;
         case OP_MUL: case OP_IMUL:
-            a = line_of(p, n->a[0]); b = line_of(p, n->a[1]);
+            a = line_at(p, n->a[0], left); b = line_at(p, n->a[1], left);
             if (a.mul || a.flow >= 0) { const line t = a; a = b; b = t; }
             if (!a.ok || !b.ok || a.mul || a.flow >= 0 || a.ref >= 0 || b.ref >= 0 || (b.mul && a.c != floor(a.c)) || fabs(a.c) > 64) return none;
             b.c *= a.c; b.k *= a.c; b.mul = (int)(b.mul * a.c);
             return b;
         case OP_DIV: {
             int d = n->a[1];
-            a = line_of(p, n->a[0]);
+            a = line_at(p, n->a[0], left);
             while (p->s.node[d].op == OP_U2F) d = p->s.node[d].a[0];
             const lnp_node* z = &p->s.node[d];
             if (!a.ok || a.ref >= 0 || z->op != OP_SIZE || (a.axis >= 0 && z->iv[1] != a.axis)) return none;
@@ -102,6 +103,9 @@ static line line_of(const pass* p, int x) {
         default: return none;
     }
 }
+/* Sums share their operands, so a file made for it could ask for 2^n steps: a position has at most LINE_STEPS. */
+enum { LINE_STEPS = 4096 };
+static line line_of(const pass* p, int x) { int left = LINE_STEPS; return line_at(p, x, &left); }
 
 typedef struct { int img, ch, dx, dy, clamp, mul, ref, flow; double k; } place;   /* flow: an image, or -1 */
 
