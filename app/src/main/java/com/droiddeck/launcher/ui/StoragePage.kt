@@ -143,7 +143,7 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
     LaunchedEffect(view) {
         StorageState.lastFreed = null
         StorageState.lastError = null
-        runCatching { top.bringIntoView() }
+        top.scrollIntoView()
     }
     Box(Modifier.fillMaxWidth().height(1.dp).bringIntoViewRequester(top))
     // Until this run's scan lands, the overview shows the saved summary and an opened section waits under its own header.
