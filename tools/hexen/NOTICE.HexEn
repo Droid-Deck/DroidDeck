@@ -1,0 +1,65 @@
+The numerical reference, packed-weight layouts and geometry in HexEn (Hexagon Neural Visual Enhancer)
+are transcribed/adapted from OpenDLSS-NR by maan, MIT licensed, pinned at
+9d08f4184bbcb9d858e2fb7a7834ec0837a9d2f1.
+Upstream source: https://github.com/frieddeli/opendlss-nr
+The original MIT notice is included in LICENSE.
+
+HexEn independently implements an image-space pipeline for locally supplied
+DLSS Neural Rendering weights. The importer reads nvngx_dlssnr.dll as data.
+HexEn distributes no NVIDIA DLLs, weights or compiled model bundles.
+
+The MIT license in LICENSE covers HexEn's code and documentation. It grants
+no rights to NVIDIA software, model weights or Qualcomm SDK components.
+Obtain, convert and use third-party materials only as authorized under
+the terms that apply to them. Local conversion does not grant permission
+to redistribute the source files or derived model bundles.
+
+NVIDIA and DLSS are trademarks of NVIDIA Corporation. HexEn is independent
+and is not sponsored or endorsed by NVIDIA, Qualcomm or Microsoft.
+
+The online README uses three Kingdom Come: Deliverance II comparisons for
+technical commentary. Warhorse Studios developed the game and Deep Silver
+published it. Game imagery belongs to its respective rights holders and
+is excluded from the MIT license and the portable distribution.
+
+Native JSON parsing uses nlohmann/json (single-header native/third_party/json.hpp),
+MIT licensed (Copyright (c) 2013-2025 Niels Lohmann); the full license text is
+retained in licenses/nlohmann-json-MIT.txt.
+
+The native converter and overlay use Qualcomm QNN. Install the Qualcomm AI
+Runtime SDK (QAIRT) and device drivers separately under their own terms.
+The optional onnxruntime-qnn package supports separate research tools.
+
+Static extraction and independent packing validation use pinned, unmodified
+MIT-licensed tools from SamG-Coder/OpenDLSS-NR-WebCuda (copyright 2026 SamG-Coder)
+and mauri870/DLSSNR-RDNA3 (copyright 2026 mochizuki0323). Their original license
+files remain in the fetched upstream repositories. assets/ and exports/ are ignored.
+
+The optional resident C32 cooperative operand-tile organization is inspired by
+ggml-org/llama.cpp's MIT-licensed floating OpenCL GEMM. The exact pin, changes
+and semantic differences are recorded in docs/research/LLAMA_KERNEL_ASSESSMENT.md. Copyright (c) 2023-2026 The ggml authors; license
+retained in licenses/llama.cpp-MIT.txt. This is not an unmodified ggml kernel.
+
+The separate native dense harness introduced in NATIVE_DENSE.md executes the
+unmodified ggml OpenCL mul_mm_f16_f32_l4_lm.cl kernel at the pinned revision.
+Its new seed/publication kernel is separate from that upstream source. The
+earlier WGSL adaptation above remains a distinct, unchanged experiment.
+
+Native OpenCL builds use Khronos OpenCL-Headers, Apache-2.0 licensed; the full
+notice is retained in licenses/OpenCL-Headers-LICENSE.txt and upstream header
+copyright notices remain intact.
+
+The Windows ARM64 overlay and model compiler are built with LLVM-MinGW.
+The executables statically link MinGW-w64 runtime code, including gdtoa.
+Keep these notices with the binaries when redistributing them:
+
+  licenses/COPYING.MinGW-w64-runtime.txt  MinGW-w64 runtime and component notices
+  licenses/COPYING.winpthreads.txt        MinGW-w64 thread library notices
+  licenses/LLVM-LICENSE.txt               LLVM license and exceptions
+
+HexEn does not distribute the compiler toolchain. See bin/BUILD_INFO.json
+in the portable package for build details.
+
+The contention probe uses the installed rendercanvas 2.7.2 textured cube example,
+BSD-2-Clause licensed. The original license and copyright notice are retained in
+licenses/rendercanvas-BSD-2-Clause.txt.
