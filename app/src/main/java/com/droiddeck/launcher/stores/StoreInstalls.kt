@@ -21,7 +21,9 @@ object StoreInstalls {
 
     @JvmStatic
     fun markUpdating(folder: File) = StoreGameSidecar.withoutUpdates {
-        StoreGameSidecar.read(folder)?.takeIf { it.isInstalled }?.let { writeUpdating(folder, it) } ?: Unit
+        val before = StoreGameSidecar.read(folder)
+        if (before == null && StoreGameSidecar.file(folder).exists()) throw java.io.IOException("the install record in ${folder.name} could not be read")
+        if (before?.isInstalled == true) writeUpdating(folder, before)
     }
 
     /** True once the record says the game is being updated; false when the record cannot be read or is neither installed nor updating. */

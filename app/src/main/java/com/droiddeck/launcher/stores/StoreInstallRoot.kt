@@ -271,13 +271,18 @@ object StoreInstallRoot {
     }
 
     fun folderFor(context: Context, store: Store, id: String, title: String, root: File = installRoot(context)): File =
-        existingFolder(context, store, id, title) ?: File(storeDir(root, store), folderName(title, id))
+        existingFolder(context, store, id, title) ?: File(storeDir(root, store), folderName(title, id)).let { folder ->
+            if (heldByAnother(folder, store, id)) File(folder.path + " " + folderName("", id)) else folder
+        }
+
+    private fun heldByAnother(folder: File, store: Store, id: String): Boolean =
+        StoreGameSidecar.read(folder)?.let { (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING) && (it.store != store || it.id != id) } == true
 
     fun existingFolder(context: Context, store: Store, id: String, title: String): File? {
         val all = roots(context).flatMap { r -> storeDir(r, store).listFiles { f -> f.isDirectory }?.toList().orEmpty() }
         all.firstOrNull { folder -> StoreGameSidecar.read(folder)?.let { it.store == store && it.id == id } == true }?.let { return it }
         val name = folderName(title, id)
-        return all.firstOrNull { it.name == name && StoreGameSidecar.read(it)?.isInstalled != true }
+        return all.firstOrNull { it.name == name && StoreGameSidecar.read(it)?.isInstalled != true && !heldByAnother(it, store, id) }
     }
 
     class Unfinished(val store: Store, val id: String?, val folder: File)

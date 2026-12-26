@@ -394,6 +394,18 @@ class RockstarTest {
         }
     }
 
+    @Test fun onlyTheBytesAFileStillHasToGrowNeedSpace() {
+        val folder = java.nio.file.Files.createTempDirectory("rockstar-space").toFile()
+        try {
+            java.io.File(folder, "part").writeBytes(ByteArray(4))
+            java.io.File(folder, "longer").writeBytes(ByteArray(40))
+            val files = listOf("part", "longer", "new").map { RockstarFile(it, "9", it, 10, "", emptyList()) }
+            assertEquals(16L, RockstarManifest.bytesToAdd(folder, files))
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun aLaterChunkGrowsTheFileInStepsThatStopOnCancel() {
         val folder = java.nio.file.Files.createTempDirectory("rockstar-grow").toFile()
         try {

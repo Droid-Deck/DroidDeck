@@ -219,6 +219,30 @@ class StoreInstallRootTest {
         assertTrue(StoreInstallRoot.unfinished(app).none { it.folder.absolutePath == half.absolutePath })
     }
 
+    @Test fun twoGamesWithOneTitleNeverShareAFolder() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val root = StoreInstallRoot.internalRoot(app)
+        for (state in listOf(StoreGameSidecar.STATE_INSTALLED, StoreGameSidecar.STATE_UPDATING)) {
+            val first = File(StoreInstallRoot.storeDir(root, Store.UBISOFT), "Twin")
+            StoreGameSidecar(Store.UBISOFT, "1", "Twin", "twin.exe", state = state).write(first)
+            assertEquals(first.absolutePath, StoreInstallRoot.folderFor(app, Store.UBISOFT, "1", "Twin", root).absolutePath)
+            val second = StoreInstallRoot.folderFor(app, Store.UBISOFT, "2", "Twin", root)
+            assertEquals(File(first.parentFile, "Twin 2").absolutePath, second.absolutePath)
+            StoreInstalls.begin(second, Store.UBISOFT, "2", "Twin", null, null)
+            assertEquals(second.absolutePath, StoreInstallRoot.folderFor(app, Store.UBISOFT, "2", "Twin", root).absolutePath)
+            assertEquals("1", StoreGameSidecar.read(first)!!.id)
+        }
+    }
+
+    @Test fun anUpdateStopsWhenTheInstallRecordCannotBeRead() {
+        val folder = File(app.filesDir, "unreadable").apply { mkdirs() }
+        StoreInstalls.markUpdating(folder)
+        assertFalse(StoreGameSidecar.file(folder).exists())
+        StoreGameSidecar.file(folder).writeText("{")
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { StoreInstalls.markUpdating(folder) }
+        assertEquals("{", StoreGameSidecar.file(folder).readText())
+    }
+
     @Test fun aGameBeingUpdatedIsNotAnUnfinishedInstallForAnyStore() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         for (store in listOf(Store.EPIC, Store.ITCH, Store.XBOX, Store.AMAZON)) {

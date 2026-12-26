@@ -6,9 +6,11 @@ import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreExe
 import com.droiddeck.launcher.stores.StoreGameSidecar
+import com.droiddeck.launcher.stores.StoreInstallRoot
 import com.droiddeck.launcher.stores.StoreInstalls
 import com.droiddeck.launcher.stores.download.DownloadQueue
 import com.droiddeck.launcher.stores.download.DownloadStage
+import com.droiddeck.launcher.stores.formatBytes
 import org.w3c.dom.Element
 import java.io.File
 import java.io.RandomAccessFile
@@ -100,6 +102,9 @@ internal object RockstarManifest {
 
     fun inOrder(pending: List<Pair<RockstarFile, RockstarChunk>>): List<RockstarChunk> =
         pending.map { it.second }.groupBy { it.fileEntryId }.values.flatMap { chunks -> chunks.sortedBy { it.offset } }
+
+    fun bytesToAdd(folder: File, files: List<RockstarFile>): Long =
+        files.sumOf { (it.size - inside(folder, it.path).length()).coerceAtLeast(0L) }
 
     fun prepare(folder: File, files: List<RockstarFile>, cancelled: () -> Boolean): Map<String, RockstarGrowth>? {
         val change = RockstarChange(folder)
@@ -214,6 +219,11 @@ internal class RockstarInstaller(
             }
         }
         if (cancelled.get()) return null
+        val needed = RockstarManifest.bytesToAdd(folder, build.files)
+        val free = StoreInstallRoot.availableBytes(folder)
+        if (StoreInstallRoot.insufficientSpace(needed, free)) {
+            throw IllegalStateException(app.getString(R.string.stores_storage_insufficient, formatBytes(needed), formatBytes(free)))
+        }
         val growths = RockstarManifest.prepare(folder, build.files, cancelled::get) ?: return null
         val fileOf = pending.associate { (f, c) -> "${c.fileEntryId}:${c.chunkId}" to f }
         val total = build.bytes
