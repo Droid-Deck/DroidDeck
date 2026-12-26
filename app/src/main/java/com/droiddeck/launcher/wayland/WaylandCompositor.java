@@ -259,9 +259,7 @@ public final class WaylandCompositor {
     }
 
     public interface TextInputFallbackListener {
-        default boolean onTextInputFallback(String text, int token) {
-            return onTextInputFallback(text, token, 0, false);
-        }
+        boolean onTextInputFallback(String text, int token);
 
         default boolean onTextInputFallback(String text, int token, int generation, boolean hardware) {
             return onTextInputFallback(text, token);
