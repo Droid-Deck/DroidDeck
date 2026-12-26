@@ -3117,6 +3117,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             onRefresh = {
                 components.refreshComponentCatalog()
                 if (components.compModes.values.any { it == ComponentUpdates.AUTO }) components.checkComponentUpdates(force = true)
+                protons.checkUpdates(force = true)
             },
             compModes = components.compModes,
             compAuto = components.compAuto,
