@@ -115,6 +115,15 @@ static struct { unsigned replaced; } g_pace;
 static struct { unsigned commit_waits, commit_wait_limits; int64_t commit_wait_ns, commit_wait_max_ns; } g_perf;
 static int logged;
 static void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; logged++; }
+static int state_allocations, fail_next_state_malloc;
+static void *test_calloc(size_t n, size_t size) { state_allocations++; return calloc(n, size); }
+static void *test_malloc(size_t size) {
+    state_allocations++;
+    if (fail_next_state_malloc) { fail_next_state_malloc = 0; return NULL; }
+    return malloc(size);
+}
+#define calloc test_calloc
+#define malloc test_malloc
 static void send_buffer_release(struct wl_resource *r) { r->released++; }
 static unsigned feedback_discard_all(struct wl_list *list) {
     unsigned n = 0; struct wl_resource *r, *t; wl_resource_for_each_safe(r, t, list) { wl_resource_destroy(r); n++; } return n;
@@ -136,13 +145,15 @@ struct surface {
     struct damage_list pending_damage_buf, pending_damage_local;
     struct wl_list pending_frames, pending_feedback;
     struct surface_state *waiting;
+    struct wl_list unwaited_link;
     struct wl_event_source *waiting_source, *waiting_timer;
     int waiting_fd;
     int64_t waiting_since_ns;
 };
 static void send_toplevel_configure(struct surface *s) { (void)s; }
 struct wl_client;
-static struct surface surf;
+static struct surface surf, other;
+static struct surface *active_surface = &surf;
 
 STATE_STRUCT
 
@@ -170,31 +181,37 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
 static struct wl_resource frame_res[16];
 static int n_frames;
 static void attach(struct wl_resource *b) {
-    if (surf.pending_buffer) wl_list_remove(&surf.pending_buffer_destroy.link);
-    wl_list_init(&surf.pending_buffer_destroy.link);
-    surf.pending_buffer = b; surf.pending_attach = 1;
+    if (active_surface->pending_buffer) wl_list_remove(&active_surface->pending_buffer_destroy.link);
+    wl_list_init(&active_surface->pending_buffer_destroy.link);
+    active_surface->pending_buffer = b; active_surface->pending_attach = 1;
 }
-static void frame(void) { struct wl_resource *f = &frame_res[n_frames++]; wl_list_insert(surf.pending_frames.prev, &f->link); }
-static void damage(int w) { surf.pending_damage_buf.r[surf.pending_damage_buf.n][2] = w;
-                            surf.pending_damage_buf.r[surf.pending_damage_buf.n][3] = 1; surf.pending_damage_buf.n++; }
+static void frame(void) { struct wl_resource *f = &frame_res[n_frames++]; wl_list_insert(active_surface->pending_frames.prev, &f->link); }
+static void damage(int w) { active_surface->pending_damage_buf.r[active_surface->pending_damage_buf.n][2] = w;
+                            active_surface->pending_damage_buf.r[active_surface->pending_damage_buf.n][3] = 1; active_surface->pending_damage_buf.n++; }
 static void commit(void) { surface_commit(NULL, NULL); }
 #define CHECK(c, what) do { if (!(c)) { printf("FAIL %s (line %d)\n", what, __LINE__); return 1; } } while (0)
 
 int main(void) {
+    wl_list_init(&g_unwaited);
     wl_list_init(&surf.pending_frames); wl_list_init(&surf.pending_feedback);
-    wl_list_init(&surf.pending_buffer_destroy.link);
+    wl_list_init(&surf.pending_buffer_destroy.link); wl_list_init(&surf.unwaited_link);
     surf.waiting_fd = -1;
-    struct dmabuf_buffer d1 = {{10, -1}, 1, 0}, d2 = {{11, -1}, 1, 0}, d3 = {{12, -1}, 1, 0}, dz = {{13, -1}, 1, 1};
-    struct wl_resource b1 = {.db = &d1}, b2 = {.db = &d2}, b3 = {.db = &d3}, bz = {.db = &dz};
+    wl_list_init(&other.pending_frames); wl_list_init(&other.pending_feedback);
+    wl_list_init(&other.pending_buffer_destroy.link); wl_list_init(&other.unwaited_link);
+    other.waiting_fd = -1;
+    struct dmabuf_buffer d1 = {{10, -1}, 1, 0}, d2 = {{11, -1}, 1, 0}, d3 = {{12, -1}, 1, 0}, dz = {{13, -1}, 1, 1}, d4 = {{16, -1}, 1, 0}, d5 = {{17, -1}, 1, 0};
+    struct wl_resource b1 = {.db = &d1}, b2 = {.db = &d2}, b3 = {.db = &d3}, bz = {.db = &dz}, b4 = {.db = &d4}, b5 = {.db = &d5};
 
     ready[10] = 1;
     attach(&b1); frame(); commit();
     CHECK(applies == 1 && applied_buffer == &b1 && applied_frames == 1 && !surf.waiting && n_sources == 0, "ready buffer");
+    CHECK(state_allocations == 0, "ready commits avoid heap allocation");
 
     ready[11] = 0;
     clock_ns = 1000000;
     attach(&b2); frame(); damage(5); commit();
     CHECK(applies == 1 && surf.waiting && surf.waiting_fd >= 40 && dup_of[surf.waiting_fd] == 11, "held");
+    CHECK(state_allocations == 1, "a commit that waits allocates persistent state");
     CHECK(sources[0].armed_ms == 0 && sources[1].armed_ms == 1000, "waits on the buffer with a 1 s limit");
     dispatch(0);
     CHECK(applies == 1, "nothing before the writes end");
@@ -224,26 +241,41 @@ int main(void) {
 
     g_zero_copy_shown = &surf;
     attach(&bz); commit();
-    CHECK(applies == 5 && applied_buffer == &bz && !surf.waiting && g_unwaited == &surf, "zero-copy buffer");
+    CHECK(applies == 5 && applied_buffer == &bz && !surf.waiting && surf.unwaited_link.next != &surf.unwaited_link, "zero-copy buffer");
     g_zero_copy_shown = NULL;
     ready[13] = 0;
     attach(&bz); commit();
     CHECK(applies == 5 && surf.waiting, "a droiddeck-ahb buffer not shown zero-copy waits");
     ready[13] = 1;
     dispatch(0);
-    CHECK(applies == 6 && !g_unwaited, "waited buffer clears the mark");
+    CHECK(applies == 6 && surf.unwaited_link.next == &surf.unwaited_link, "waited buffer clears the mark");
 
     ready[14] = 0;
     attach(&bz); surf.pending_frame_acquire.fd_plus_one = 15; commit();
     CHECK(applies == 6 && surf.waiting && dup_of[surf.waiting_fd] == 14, "the game's own fence holds a frame not on the layer yet");
     ready[14] = 1;
     dispatch(0);
-    CHECK(applies == 7 && !g_unwaited, "applied once the game's fence is done");
+    CHECK(applies == 7 && surf.unwaited_link.next == &surf.unwaited_link, "applied once the game's fence is done");
     ready[14] = 0;
     g_zero_copy_shown = &surf;
     attach(&bz); surf.pending_frame_acquire.fd_plus_one = 15; commit();
-    CHECK(applies == 8 && !surf.waiting && g_unwaited == &surf, "a game on its layer is not held");
-    g_zero_copy_shown = g_unwaited = NULL;
+    CHECK(applies == 8 && !surf.waiting && surf.unwaited_link.next != &surf.unwaited_link, "a game on its layer is not held");
+    g_zero_copy_shown = NULL;
+    surface_unwaited_clear(&surf);
+    ready[16] = 0;
+    fail_next_state_malloc = 1;
+    attach(&b4); commit();
+    CHECK(applies == 9 && applied_buffer == &b4 && !surf.waiting && surf.unwaited_link.next != &surf.unwaited_link,
+          "allocation failure marks the replacement for deferred settling from its own fence");
+    active_surface = &other;
+    ready[17] = 0;
+    fail_next_state_malloc = 1;
+    attach(&b5); commit();
+    CHECK(applies == 10 && surf.unwaited_link.next != &surf.unwaited_link && other.unwaited_link.next != &other.unwaited_link,
+          "a second surface keeps its deferred check without replacing the first");
+    active_surface = &surf;
+    surface_unwaited_clear(&surf);
+    surface_unwaited_clear(&other);
     applies = 6;
     ready[13] = 0;
 
@@ -282,13 +314,15 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
             self.skipTest('A host C compiler is required')
         source = SOURCE.read_text()
         functions = '\n'.join(re.search(pattern, source, re.M).group(0) for pattern in
-                              (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown, \*g_unwaited;$')) + '\n' + '\n'.join(
+                              (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown;$',
+                               r'^static struct wl_list g_unwaited;$')) + '\n' + '\n'.join(
             function(source, name) for name in
-            ('note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'state_unfinished_fd',
+            ('surface_unwaited_add', 'surface_unwaited_clear',
+             'note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'surface_state_move', 'state_unfinished_fd',
              'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
              'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
         probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)
-        probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = &surf; (void)r;')
+        probe = probe.replace('struct surface *s = wl_resource_get_user_data(r);', 'struct surface *s = active_surface; (void)r;')
         with tempfile.TemporaryDirectory(prefix='droiddeck-commit-wait-') as temp:
             folder = Path(temp)
             (folder / 'probe.c').write_text(probe)
@@ -309,8 +343,12 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
             self.assertTrue(any('settle_unwaited();' in line for line in body[max(0, i - 3):i]), body[i])
         text = '\n'.join(body)
         self.assertIn('if (hdr_route == 1 || hdr_route == 2) settle_unwaited();', text)
-        self.assertIn('settle_unwaited();\n        render_stream();', text)
+        self.assertNotIn('settle_unwaited();\n        render_stream();', text)
+        settle_text = function(SOURCE.read_text(), 'settle_unwaited_except_main')
+        self.assertIn('if (s == skip || !s->drawn) continue;\n        surface_unwaited_clear(s);', settle_text)
         self.assertIn('if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
+        self.assertIn('if (over == 1 && !copy_chosen) settle_unwaited();\n                r = sc_layer_present(', text)
+        self.assertIn('if (now.attach) surface_unwaited_clear(s);', function(SOURCE.read_text(), 'surface_commit'))
 
 if __name__ == '__main__':
     unittest.main()

@@ -313,6 +313,7 @@ struct surface {
     struct wl_resource *idle_buffer;
     struct wl_listener idle_buffer_destroy;
     struct surface_state *waiting;
+    struct wl_list unwaited_link;
     struct wl_event_source *waiting_source, *waiting_timer;
     int waiting_fd;
     int64_t waiting_since_ns;
@@ -1012,6 +1013,38 @@ static void surface_state_take(struct surface *s, struct surface_state *st) {
     wl_list_init(&s->pending_feedback);
 }
 
+static void surface_state_move(struct surface_state *dst, struct surface_state *src) {
+    *dst = *src;
+    if (src->buffer) {
+        wl_list_remove(&src->buffer_destroy.link);
+        wl_list_init(&src->buffer_destroy.link);
+        wl_list_init(&dst->buffer_destroy.link);
+        dst->buffer_destroy.notify = on_state_buffer_destroyed;
+        wl_resource_add_destroy_listener(dst->buffer, &dst->buffer_destroy);
+    } else {
+        wl_list_init(&dst->buffer_destroy.link);
+        wl_list_init(&src->buffer_destroy.link);
+    }
+    if (src->frames.next == &src->frames) {
+        wl_list_init(&dst->frames);
+    } else {
+        dst->frames.next->prev = &dst->frames;
+        dst->frames.prev->next = &dst->frames;
+    }
+    if (src->feedback.next == &src->feedback) {
+        wl_list_init(&dst->feedback);
+    } else {
+        dst->feedback.next->prev = &dst->feedback;
+        dst->feedback.prev->next = &dst->feedback;
+    }
+    src->frame_acquire.fd_plus_one = 0;
+    src->buffer = NULL;
+    src->attach = 0;
+    wl_list_init(&src->buffer_destroy.link);
+    wl_list_init(&src->frames);
+    wl_list_init(&src->feedback);
+}
+
 static void fire_frames(struct wl_list *frames) {
     struct wl_resource *cb, *tmp;
     uint32_t t;
@@ -1644,7 +1677,21 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
 
 #define COMMIT_WAIT_LIMIT_MS 1000
 
-static struct surface *g_zero_copy_shown, *g_unwaited;
+static struct surface *g_zero_copy_shown;
+static struct wl_list g_unwaited;
+
+static void surface_unwaited_add(struct surface *s) {
+    if (s->unwaited_link.next == &s->unwaited_link)
+        wl_list_insert(&g_unwaited, &s->unwaited_link);
+}
+
+static void surface_unwaited_clear(struct surface *s) {
+    if (s->unwaited_link.next != &s->unwaited_link) {
+        wl_list_remove(&s->unwaited_link);
+        wl_list_init(&s->unwaited_link);
+    }
+}
+
 
 static int state_unfinished_fd(const struct surface *s, const struct surface_state *st, int *unwaited) {
     struct dmabuf_buffer *db = st->attach ? get_dmabuf(st->buffer) : NULL;
@@ -1665,22 +1712,29 @@ static int state_unfinished_fd(const struct surface *s, const struct surface_sta
     return fd;
 }
 
-static void settle_unwaited(void) {
-    struct surface *s = g_unwaited;
-    if (!s) return;
-    g_unwaited = NULL;
-    struct dmabuf_buffer *db = s->dmabuf_buf;
+static void settle_unwaited_except_main(const struct surface *skip) {
+    if (g_unwaited.next == &g_unwaited) return;
     const int64_t deadline = now_ns() + 100000000LL;
-    for (int i = -1; db && i < db->n_planes; i++) {
-        const int fd = i < 0 ? dd_frame_acquire_fd(&s->frame_acquire) : db->fd[i];
-        if (fd < 0) continue;
-        struct pollfd p = {.fd = fd, .events = POLLIN};
-        for (;;) {
-            const int64_t left = deadline - now_ns();
-            const int r = poll(&p, 1, left > 0 ? (int)((left + 999999) / 1000000) : 0);
-            if (r >= 0 || errno != EINTR || left <= 0) break;
+    struct surface *s, *tmp;
+    wl_list_for_each_safe(s, tmp, &g_unwaited, unwaited_link) {
+        if (s == skip || !s->drawn) continue;
+        surface_unwaited_clear(s);
+        struct dmabuf_buffer *db = s->dmabuf_buf;
+        for (int i = -1; db && i < db->n_planes; i++) {
+            const int fd = i < 0 ? dd_frame_acquire_fd(&s->frame_acquire) : db->fd[i];
+            if (fd < 0) continue;
+            struct pollfd p = {.fd = fd, .events = POLLIN};
+            for (;;) {
+                const int64_t left = deadline - now_ns();
+                const int r = poll(&p, 1, left > 0 ? (int)((left + 999999) / 1000000) : 0);
+                if (r >= 0 || errno != EINTR || left <= 0) break;
+            }
         }
     }
+}
+
+static void settle_unwaited(void) {
+    settle_unwaited_except_main(NULL);
 }
 
 static void surface_state_discard(struct surface_state *st) {
@@ -1751,7 +1805,7 @@ static void surface_wait_end(struct surface *s, int over_limit) {
     g_perf.commit_wait_ns += waited;
     if (waited > g_perf.commit_wait_max_ns) g_perf.commit_wait_max_ns = waited;
     if (over_limit) g_perf.commit_wait_limits++;
-    if (st->attach && g_unwaited == s) g_unwaited = NULL;
+    if (st->attach) surface_unwaited_clear(s);
     surface_state_apply(s, st);
     free(st);
 }
@@ -1793,27 +1847,47 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         s->toplevel_committed = 1;
         send_toplevel_configure(s);
     }
-    struct surface_state *st = calloc(1, sizeof(*st));
-    if (!st) {
-        struct surface_state now;
-        surface_state_take(s, &now);
-        surface_state_apply(s, &now);
-        return;
+    const int was_waiting = s->waiting != NULL;
+    struct surface_state local;
+    struct surface_state *st = &local;
+    if (was_waiting) {
+        st = calloc(1, sizeof(*st));
+        if (!st) {
+            struct surface_state now;
+            surface_state_take(s, &now);
+            int unwaited;
+            const int fd = state_unfinished_fd(s, &now, &unwaited);
+            if (now.attach) surface_unwaited_clear(s);
+            surface_state_apply(s, &now);
+            if (unwaited) surface_unwaited_add(s);
+            return;
+        }
     }
     surface_state_take(s, st);
-    const int was_waiting = s->waiting != NULL;
     if (was_waiting) {
         surface_wait_stop(s);
         surface_state_merge(s->waiting, st);
         s->waiting = NULL;
     }
     int unwaited;
-    const int fd = state_unfinished_fd(s, st, &unwaited);
+    int fd = state_unfinished_fd(s, st, &unwaited);
     if (!was_waiting) s->waiting_since_ns = now_ns();
     const int64_t left_ms = COMMIT_WAIT_LIMIT_MS - (now_ns() - s->waiting_since_ns) / 1000000;
-    if (fd >= 0 && left_ms > 0 && surface_wait_start(s, fd, (int)left_ms) == 0) {
-        s->waiting = st;
-        return;
+    if (fd >= 0 && left_ms > 0) {
+        if (!was_waiting) {
+            struct surface_state *heap = malloc(sizeof(*heap));
+            if (heap) {
+                surface_state_move(heap, st);
+                st = heap;
+            } else {
+                fd = -1;
+                unwaited = 1;
+            }
+        }
+        if (fd >= 0 && surface_wait_start(s, fd, (int)left_ms) == 0) {
+            s->waiting = st;
+            return;
+        }
     }
     const int attaches = st->attach;
     if (was_waiting) {
@@ -1821,10 +1895,10 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         surface_wait_end(s, fd >= 0 && left_ms <= 0);
     } else {
         surface_state_apply(s, st);
-        free(st);
+        if (st != &local) free(st);
     }
-    if (unwaited) g_unwaited = s;
-    else if (attaches && g_unwaited == s) g_unwaited = NULL;
+    if (unwaited) surface_unwaited_add(s);
+    else if (attaches) surface_unwaited_clear(s);
 }
 static void surface_set_buffer_transform(struct wl_client *c, struct wl_resource *r, int32_t t) {}
 static void surface_set_buffer_scale(struct wl_client *c, struct wl_resource *r, int32_t s) {}
@@ -2099,7 +2173,7 @@ static void surface_resource_destroy(struct wl_resource *r) {
         s->waiting = NULL;
     }
     if (g_zero_copy_shown == s) g_zero_copy_shown = NULL;
-    if (g_unwaited == s) g_unwaited = NULL;
+    surface_unwaited_clear(s);
     pending_releases_forget_surface(s);
     drop_dmabuf(s, 0);
     ahb_swapchain_surface_gone(s);
@@ -2160,6 +2234,7 @@ static void compositor_create_surface(struct wl_client *c, struct wl_resource *r
     wl_list_init(&s->pending_feedback);
     wl_list_init(&s->feedback);
     wl_list_init(&s->children);
+    wl_list_init(&s->unwaited_link);
     wl_list_init(&s->child_link);
     wl_list_init(&s->toplevel_link);
     wl_list_init(&s->pending_buffer_destroy.link);
@@ -3348,7 +3423,6 @@ static void render_scene(int64_t scene_clock_ns) {
     if (atomic_load(&g_stream_on)) {
         g_dirty_since_ns = 0;
         g_zero_copy_shown = NULL;
-        settle_unwaited();
         render_stream();
         return;
     }
@@ -3569,6 +3643,7 @@ static void render_scene(int64_t scene_clock_ns) {
             if (fx_on) {
                 r = sc_layer_present_pass(&dl.d[li], 1, w, h);
             } else {
+                if (over == 1 && !copy_chosen) settle_unwaited();
                 r = sc_layer_present(dl.d[li].img, copy_chosen ? dd_frame_acquire_fd(&ls->frame_acquire) : -1, w, h, ld,
                                      ls ? droiddeck_surface_color(ls) : NULL,
                                      over == 1 ? &dl.d[li + 1] : NULL, &ov);
@@ -5449,6 +5524,7 @@ static struct wl_listener g_client_created = { .notify = on_client_created };
 
 int droiddeck_wayland_run(void) {
     wl_list_init(&g_surfaces);
+    wl_list_init(&g_unwaited);
     wl_list_init(&g_toplevels);
     wl_list_init(&g_outputs);
     wl_list_init(&g_refresh_clients);
