@@ -1,0 +1,30 @@
+--- a/src/cursor_in_window.h
++++ b/src/cursor_in_window.h
+@@ -14,3 +14,8 @@
+ {
+ 	return cursorInWindow * scale + offset + ( bZoomed ? zoom_shift( size, cursorInWindow, scale ) : 0.0f );
+ }
++
++static inline float cursor_image_origin( float onOutput, int hotspot, float cursorScale )
++{
++	return onOutput - hotspot * cursorScale;
++}
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -2564,13 +2564,9 @@
+ 	scaledX = cursor_on_output( winX, sourceWidth, currentScaleRatio_x, cursorOffsetX, zoomScaleRatio != 1.0 );
+ 	scaledY = cursor_on_output( winY, sourceHeight, currentScaleRatio_y, cursorOffsetY, zoomScaleRatio != 1.0 );
+ 
+-	bool bNested = GetBackend()->GetCurrentMouseConnector() && GetBackend()->GetCurrentMouseConnector()->GetNestedHints();
+-	if ( !bNested )
+-	{
+-		// Apply the cursor offset inside the texture using the display scale
+-		scaledX = scaledX - (m_hotspotX * cursor_scale);
+-		scaledY = scaledY - (m_hotspotY * cursor_scale);
+-	}
++	// Apply the cursor offset inside the texture using the display scale
++	scaledX = cursor_image_origin( scaledX, m_hotspotX, cursor_scale );
++	scaledY = cursor_image_origin( scaledY, m_hotspotY, cursor_scale );
+ 
+ 	FrameInfo_t::Layer_t *layer = frameInfo->layers.push();
+ 	if ( !layer )
