@@ -89,14 +89,19 @@ static struct entry *set_for(unsigned h) {
 
 static struct entry *find(const char *path, size_t key_len, int kind, int mode, int flags, unsigned h) {
   struct entry *set = set_for(h);
-  long long now = now_ns();
+  long long now = 0;
+  int have_now = 0;
   unsigned current = current_generation();
 
   for (int i = 0; i < PATH_CACHE_WAYS; i++) {
     struct entry *e = &set[i];
     if (e->stamp == 0 || e->generation != current || e->hash != h || e->key_len != key_len || e->kind != kind ||
-        e->mode != mode || e->flags != flags) continue;
-    if (now - e->stamp > PATH_CACHE_TTL_NS || memcmp(e->key, path, key_len) != 0) continue;
+        e->mode != mode || e->flags != flags || memcmp(e->key, path, key_len) != 0) continue;
+    if (!have_now) {
+      now = now_ns();
+      have_now = 1;
+    }
+    if (now - e->stamp > PATH_CACHE_TTL_NS) continue;
     return e;
   }
   return NULL;
