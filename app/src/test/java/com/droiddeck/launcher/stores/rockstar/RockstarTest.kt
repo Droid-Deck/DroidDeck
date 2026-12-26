@@ -337,11 +337,64 @@ class RockstarTest {
             target.writeBytes("partial".toByteArray())
             RockstarManifest.open(target, file)
             assertEquals("partial", target.readText())
-            RockstarManifest.close(target, file)
-            assertEquals(12L, target.length())
+            assertTrue(java.io.RandomAccessFile(target, "rw").use { RockstarGrowth(target) { false }.grow(it, file.size) })
+            assertEquals("partial" + "\u0000".repeat(5), target.readText())
             target.writeBytes(ByteArray(40))
             RockstarManifest.open(target, file)
             assertEquals(12L, target.length())
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun aLaterChunkGrowsTheFileInStepsThatStopOnCancel() {
+        val folder = java.nio.file.Files.createTempDirectory("rockstar-grow").toFile()
+        try {
+            val target = java.io.File(folder, "x64a.rpf").apply { createNewFile() }
+            val sizes = ArrayList<Long>()
+            var stopAt = Long.MAX_VALUE
+            val growth = RockstarGrowth(target) { sizes += target.length(); target.length() >= stopAt }
+            val step = RockstarGrowth.STEP
+            java.io.RandomAccessFile(target, "rw").use { out ->
+                assertTrue(growth.write(out, 2 * step + 1, "late".toByteArray(), 4))
+                assertEquals(listOf(0L, step, 2 * step), sizes)
+                assertTrue(growth.write(out, 0, "early".toByteArray(), 5))
+                assertEquals(2 * step + 5, target.length())
+                stopAt = 3 * step
+                assertFalse(growth.write(out, 9 * step, "never".toByteArray(), 5))
+                assertTrue(target.length() in 3 * step..4 * step + 5)
+            }
+            val data = target.readBytes()
+            assertEquals("early", String(data, 0, 5))
+            assertEquals("late", String(data, (2 * step + 1).toInt(), 4))
+            assertEquals(9, data.count { it != 0.toByte() })
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun workersGrowingOneFileKeepEachOthersData() {
+        val folder = java.nio.file.Files.createTempDirectory("rockstar-race").toFile()
+        try {
+            val target = java.io.File(folder, "x64a.rpf").apply { createNewFile() }
+            val growth = RockstarGrowth(target) { false }
+            val block = 64 * 1024
+            val order = (0 until 256).shuffled(java.util.Random(7))
+            val next = java.util.concurrent.atomic.AtomicInteger()
+            val workers = List(4) {
+                kotlin.concurrent.thread {
+                    java.io.RandomAccessFile(target, "rw").use { out ->
+                        while (true) {
+                            val i = order.getOrNull(next.getAndIncrement()) ?: break
+                            growth.write(out, i.toLong() * block, ByteArray(block) { (i % 251 + 1).toByte() }, block)
+                        }
+                    }
+                }
+            }
+            workers.forEach { it.join() }
+            val data = target.readBytes()
+            assertEquals(256 * block, data.size)
+            assertTrue(data.indices.all { data[it] == (it / block % 251 + 1).toByte() })
         } finally {
             folder.deleteRecursively()
         }

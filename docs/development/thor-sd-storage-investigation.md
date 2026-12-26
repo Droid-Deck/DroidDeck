@@ -583,8 +583,9 @@ which closed #3278:
   checks the cancel flag before the next write. Writes within 4 MiB of the
   current end go straight through, and concurrent writers to one file stay
   consistent.
-- Ubisoft downloads use the same bounded growth, and Rockstar downloads create
-  their files empty and fetch each file's chunks from its start. Both used to
+- Ubisoft downloads use the same bounded growth. Rockstar downloads create
+  their files empty, fetch each file's chunks from its start and grow a file
+  over a gap in 4 MiB steps that stop on cancel. Both used to
   set every file to its full size before the first byte arrived, which made the
   card write the whole game as zeros while the app still showed the manifest
   stage.

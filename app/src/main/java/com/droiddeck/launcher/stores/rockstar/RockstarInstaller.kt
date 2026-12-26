@@ -104,10 +104,45 @@ internal object RockstarManifest {
     fun open(target: File, file: RockstarFile) =
         RandomAccessFile(target, "rw").use { if (it.length() > file.size) it.setLength(file.size) }
 
-    fun close(target: File, file: RockstarFile) =
-        RandomAccessFile(target, "rw").use { if (it.length() != file.size) it.setLength(file.size) }
-
     fun key(file: RockstarFile, chunk: RockstarChunk) = "${file.versionId}:${chunk.chunkId}"
+}
+
+internal class RockstarGrowth(target: File, private val cancelled: () -> Boolean) {
+    @Volatile private var size = target.length()
+
+    fun write(out: RandomAccessFile, offset: Long, data: ByteArray, count: Int): Boolean {
+        val end = offset + count
+        if (end <= size) {
+            put(out, offset, data, count)
+            return true
+        }
+        synchronized(this) {
+            if (!grow(out, offset)) return false
+            put(out, offset, data, count)
+            size = maxOf(size, end)
+        }
+        return true
+    }
+
+    @Synchronized fun grow(out: RandomAccessFile, to: Long): Boolean {
+        while (size < to) {
+            if (cancelled()) return false
+            val next = minOf(size + STEP, to)
+            put(out, next - 1, ZERO, 1)
+            size = next
+        }
+        return true
+    }
+
+    private fun put(out: RandomAccessFile, offset: Long, data: ByteArray, count: Int) {
+        out.seek(offset)
+        out.write(data, 0, count)
+    }
+
+    internal companion object {
+        const val STEP = 4L * 1024 * 1024
+        private val ZERO = ByteArray(1)
+    }
 }
 
 internal class RockstarInstaller(
@@ -140,6 +175,7 @@ internal class RockstarInstaller(
         val ledger = RockstarManifest.inside(folder, LEDGER)
         val done = HashSet<String>().apply { if (ledger.isFile) ledger.readLines().filterTo(this) { it.isNotBlank() } }
         val pending = ArrayList<Pair<RockstarFile, RockstarChunk>>()
+        val growths = HashMap<String, RockstarGrowth>()
         var have = 0L
         for (f in build.files) {
             if (cancelled.get()) return null
@@ -151,6 +187,7 @@ internal class RockstarInstaller(
             }
             if (cancelled.get()) return null
             RockstarManifest.open(target, f)
+            growths[f.entryId] = RockstarGrowth(target, cancelled::get)
         }
         val fileOf = pending.associate { (f, c) -> "${c.fileEntryId}:${c.chunkId}" to f }
         val total = build.bytes
@@ -171,7 +208,7 @@ internal class RockstarInstaller(
                         for (c in batch) {
                             if (cancelled.get()) break
                             val f = fileOf.getValue("${c.fileEntryId}:${c.chunkId}")
-                            fetch({ retry -> (if (retry) null else urls[c.chunkId]) ?: chunkUrls(ticket, branch.accessToken, listOf(c)).getValue(c.chunkId) }, RockstarManifest.inside(folder, f.path), c, progress) {
+                            fetch({ retry -> (if (retry) null else urls[c.chunkId]) ?: chunkUrls(ticket, branch.accessToken, listOf(c)).getValue(c.chunkId) }, RockstarManifest.inside(folder, f.path), growths.getValue(f.entryId), c, progress) {
                                 handle.progress(progress.get(), total, "Downloading (${build.files.size} files)")
                             }
                             synchronized(ledgerLock) { ledger.appendText(RockstarManifest.key(f, c) + "\n") }
@@ -188,7 +225,7 @@ internal class RockstarInstaller(
         failure.get()?.let { throw it }
         for (f in build.files) {
             if (cancelled.get()) return null
-            RockstarManifest.close(RockstarManifest.inside(folder, f.path), f)
+            if (!RandomAccessFile(RockstarManifest.inside(folder, f.path), "rw").use { growths.getValue(f.entryId).grow(it, f.size) }) return null
         }
 
         handle.interruptible(false)
@@ -212,7 +249,7 @@ internal class RockstarInstaller(
         return RockstarRos.all(root, "Chunk").mapNotNull { c -> RockstarRos.text(c, "RedirectUrl")?.let { c.getAttribute("FileChunkId") to it } }.toMap()
     }
 
-    private fun fetch(url: (Boolean) -> String, target: File, chunk: RockstarChunk, progress: AtomicLong, report: () -> Unit) {
+    private fun fetch(url: (Boolean) -> String, target: File, growth: RockstarGrowth, chunk: RockstarChunk, progress: AtomicLong, report: () -> Unit) {
         var lastError: Exception? = null
         for (attempt in 0 until 3) {
             if (cancelled.get()) return
@@ -225,7 +262,6 @@ internal class RockstarInstaller(
                     if (c.responseCode != 200) throw java.io.IOException("chunk ${chunk.chunkId}: HTTP ${c.responseCode}")
                     val digest = MessageDigest.getInstance("SHA-256")
                     RandomAccessFile(target, "rw").use { out ->
-                        out.seek(chunk.offset)
                         c.inputStream.use { input ->
                             val buf = ByteArray(256 * 1024)
                             var last = 0L
@@ -234,7 +270,7 @@ internal class RockstarInstaller(
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 if (written.get() + n > chunk.size) throw java.io.IOException("chunk ${chunk.chunkId} is longer than the manifest says")
-                                out.write(buf, 0, n)
+                                if (!growth.write(out, chunk.offset + written.get(), buf, n)) { progress.addAndGet(-written.get()); return }
                                 digest.update(buf, 0, n)
                                 written.addAndGet(n.toLong())
                                 progress.addAndGet(n.toLong())

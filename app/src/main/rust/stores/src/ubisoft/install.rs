@@ -273,7 +273,9 @@ impl Part {
     }
 
     fn finish(self, size: u64, cancel: &AtomicBool) -> std::io::Result<()> {
-        self.front.extend_to(&self.file, size, cancel)?;
+        if self.file.metadata()?.len() < size {
+            self.front.extend_to(&self.file, size, cancel)?;
+        }
         self.file.sync_all()
     }
 }
@@ -537,6 +539,12 @@ mod tests {
         let written = std::fs::metadata(&path).unwrap().len();
         part.finish(9, &cancel).unwrap();
         let data = std::fs::read(&path).unwrap();
+        let kept = [true, false].map(|holes| {
+            let part = Part::create(&path, holes).unwrap();
+            part.write(0, b"longer", &cancel).unwrap();
+            part.finish(3, &cancel).unwrap();
+            std::fs::read(&path).unwrap()
+        });
         let stopped = Part::create(&path, false).unwrap();
         cancel.store(true, Ordering::SeqCst);
         let stop = stopped.finish(1 << 40, &cancel).map_err(|e| unwritten("data", e));
@@ -545,6 +553,7 @@ mod tests {
         std::fs::remove_dir(&dir).unwrap();
         assert_eq!((created, written), (0, 7));
         assert_eq!(data, b"abclate\0\0");
+        assert_eq!(kept, [b"longer", b"longer"]);
         assert_eq!((stop, left), (Err(Stop::Cancelled), 0));
     }
 
