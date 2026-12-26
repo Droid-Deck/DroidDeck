@@ -177,6 +177,12 @@ class SessionService : Service() {
         }
     }
 
+    private fun isXclipseRadvSelection(linuxDriverId: String?): Boolean {
+        if (com.droiddeck.launcher.gpu.DriverPairs.isXclipseRadv(linuxDriverId)) return true
+        val bundleId = linuxDriverId?.let { com.droiddeck.launcher.gpu.DriverBundle.containing(this, it, true)?.id }
+        return com.droiddeck.launcher.gpu.DriverPairs.isXclipseRadv(bundleId)
+    }
+
     private fun readScreenOn(interactive: Boolean? = null): Boolean {
         val id = sessionDisplayId
         val state = if (id == Display.DEFAULT_DISPLAY) null
@@ -1463,9 +1469,13 @@ class SessionService : Service() {
             linuxDriverId,
         )
         val bridge = com.droiddeck.launcher.core.DeviceSupport.vkBridge(this)
-        if (SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId)) {
+        val systemDriverSteamPath = SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId)
+        if (systemDriverSteamPath) {
             SystemVulkanDriver.addEnvironment(this, guest)
             if (SessionPrefs.steamGpuCompositingChosen(this, SessionState.mode)) guest.add("DD_STEAM_GPU_COMPOSITING=1")
+        }
+        if (usesFirefoxSoftwareRender(bridge, venus, systemDriverSteamPath, isXclipseRadvSelection(linuxDriverId))) {
+            guest.add("DD_FIREFOX_SOFTWARE_RENDER=1")
         }
         com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetDisplayBufferDriver(
             !bridge && !venus && LinuxVulkanDriverManager(this).rendersToDisplayBuffers(linuxDriverId),
@@ -3464,6 +3474,9 @@ class SessionService : Service() {
 
     companion object {
         private const val TAG = "SessionService"
+
+        internal fun usesFirefoxSoftwareRender(bridge: Boolean, venus: Boolean, systemDriverSteamPath: Boolean, xclipseRadv: Boolean): Boolean =
+            !bridge && !venus && !systemDriverSteamPath && xclipseRadv
         private const val TRACER_NICE = -6
         private const val MIC_RELEASE_TIMEOUT_MS = 5_000L
         private const val OUTPUT_RELEASE_TIMEOUT_MS = 2_000L

@@ -73,6 +73,7 @@ object EpicCredentialStore {
             expiresAt = result.expiresAt,
         )
         StoreAccounts.write(context.applicationContext, Store.EPIC, toJson(next))
+        if (!merge) EpicClient.forgetFailedSignIn(context)
     }
 
     fun isLoggedIn(context: Context): Boolean = load(context) != null

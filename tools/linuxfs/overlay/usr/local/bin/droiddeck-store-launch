@@ -2487,6 +2487,39 @@ def gog_save_paths(folder, compat_data, proton):
     return "paths=%d%s" % (paths, note)
 
 
+def cloud_down(store, game, sidecar, launch_dir):
+    if not cloud_on(sidecar):
+        if store in CLOUD_STORES:
+            log("cloud %s %s down result=skipped reason=off" % (store, game))
+        return STORE_GAME if store == "ea" else 0
+    if launch_dir:
+        try:
+            answer = ask(Path(launch_dir) / "stores", {"op": "cloud-down", "store": store, "id": game}, timeout=CLOUD_TIMEOUT, claim=True)
+        except OSError as error:
+            log("cloud %s %s down result=failed reason=%s" % (store, game, type(error).__name__))
+            return STORE_GAME
+        if answer is None:
+            log("cloud %s %s down result=timeout" % (store, game))
+        else:
+            log("cloud %s %s down result=%s files=%s reason=%s" % (store, game, answer.get("result", "?"), answer.get("files", 0), answer.get("reason", "")))
+    else:
+        log("cloud %s %s down result=skipped reason=no-channel" % (store, game))
+    return STORE_GAME
+
+
+def epic_code(game, launch_dir, prefix_id):
+    try:
+        answer = ask(Path(launch_dir) / "stores", {"op": "epic-code", "store": "epic", "id": game, "prefix": prefix_id}, claim=True)
+    except OSError as error:
+        log("epic launch id=%s code=no reason=%s" % (game, type(error).__name__))
+        return
+    if answer is None:
+        log("epic launch id=%s code=no reason=timeout" % game)
+    else:
+        got = bool(answer.get("code"))
+        log("epic launch id=%s code=%s reason=%s" % (game, "yes" if got else "no", answer.get("reason", "")))
+
+
 def main(argv):
     if os.environ.get("DROIDDECK_GOG_MAINTENANCE") == "1":
         return 0
@@ -2563,6 +2596,7 @@ def main(argv):
             except OSError:
                 pass
             log("ubisoft %s: not prepared (%s), starting directly" % (game, e))
+    sign_in = False
     if store == "epic":
         try:
             if launch_dir and not EPIC_PARENT.is_file() and wants_epic_parent(folder, epic_parent_switch(sidecar)):
@@ -2602,12 +2636,7 @@ def main(argv):
         elif not launch_dir:
             log("epic launch id=%s code=no reason=no-channel" % game)
         else:
-            answer = ask(Path(launch_dir) / "stores", {"op": "epic-code", "store": store, "id": game, "prefix": prefix_id}, claim=True)
-            if answer is None:
-                log("epic launch id=%s code=no reason=timeout" % game)
-            else:
-                got = bool(answer.get("code"))
-                log("epic launch id=%s code=%s reason=%s" % (game, "yes" if got else "no", answer.get("reason", "")))
+            sign_in = True
         log("epic prefix=%s %s" % (prefix_id or "?", provision_prefix(compat_data)))
     if store == "ea":
         prepare_ea(folder, sidecar, compat_data, launch_dir)
@@ -2621,23 +2650,10 @@ def main(argv):
             # The options of an earlier launch may still be in the prefix: the game does not start with them.
             log("battlenet %s: launch options not written (%s)" % (game, type(e).__name__))
             return RAN_FAILED
-    if not cloud_on(sidecar):
-        if store in CLOUD_STORES:
-            log("cloud %s %s down result=skipped reason=off" % (store, game))
-        return STORE_GAME if store == "ea" else 0
-    if launch_dir:
-        try:
-            answer = ask(Path(launch_dir) / "stores", {"op": "cloud-down", "store": store, "id": game}, timeout=CLOUD_TIMEOUT, claim=True)
-        except OSError as error:
-            log("cloud %s %s down result=failed reason=%s" % (store, game, type(error).__name__))
-            return STORE_GAME
-        if answer is None:
-            log("cloud %s %s down result=timeout" % (store, game))
-        else:
-            log("cloud %s %s down result=%s files=%s reason=%s" % (store, game, answer.get("result", "?"), answer.get("files", 0), answer.get("reason", "")))
-    else:
-        log("cloud %s %s down result=skipped reason=no-channel" % (store, game))
-    return STORE_GAME
+    result = cloud_down(store, game, sidecar, launch_dir)
+    if sign_in:
+        epic_code(game, launch_dir, prefix_id)
+    return result
 
 
 if __name__ == "__main__":

@@ -1,0 +1,83 @@
+--- a/directaudio-relay.c
++++ b/directaudio-relay.c
+@@ -62,6 +62,7 @@
+ #include <aaudio/AAudio.h>
+ #include <android/log.h>
+ 
++#include "da_output_path.h"
+ #include "da_relay_proto.h"
+ 
+ /* ---- logging --------------------------------------------------------------
+@@ -172,6 +173,8 @@ struct client
+     uint64_t last_cb_ns, last_xrun_ns, last_decay_ns, wd_last_tick_ns;
+     int32_t base_buf_frames, decay_floor;
+     unsigned int decay_backoff, cb_count, wd_last_cb;
++    uint32_t cb_frames;
++    struct da_pace pace;
+     int reopen_running, reopen_redo;
+     int32_t ring_max_target;      /* ceiling for the ring's own adaptive step */
+     int consuming;
+@@ -259,6 +262,7 @@ static aaudio_data_callback_result_t out_cb(AAudioStream *aq, void *user,
+         return AAUDIO_CALLBACK_RESULT_CONTINUE;
+     }
+ 
++    __atomic_add_fetch(&c->cb_frames, frames, __ATOMIC_RELAXED);
+     ridx = __atomic_load_n(&r->ridx, __ATOMIC_ACQUIRE);
+     avail = __atomic_load_n(&r->widx, __ATOMIC_ACQUIRE) - ridx;
+     if (!c->primed)
+@@ -569,6 +573,17 @@ static void request_reopen(struct client *c, const char *why)
+     }
+ }
+ 
++static int leave_mmap(struct client *c)
++{
++    int left;
++
++    pthread_mutex_lock(&c->lock);
++    left = da_leave_mmap(c->aq);
++    pthread_mutex_unlock(&c->lock);
++    if (left) REVENT("[%d] leaving Android's shared memory output for its regular low-latency output", c->pid);
++    return left;
++}
++
+ /* Port of mixer_watchdog, driven from the housekeeping thread once a second
+  * (the in-process build ticks it per mmdevapi period; the stall threshold is
+  * one second, so a one-second tick still trips within two). */
+@@ -576,6 +591,7 @@ static void watchdog(struct client *c)
+ {
+     uint64_t now = now_ns(), last_cb, prev_tick;
+     unsigned int cb;
++    uint32_t frames;
+ 
+     if (!c->watchdog) return;
+     if (!__atomic_load_n(&c->aq, __ATOMIC_SEQ_CST)) return;
+@@ -584,19 +600,28 @@ static void watchdog(struct client *c)
+     prev_tick = c->wd_last_tick_ns;
+     c->wd_last_tick_ns = now;
+     cb = __atomic_load_n(&c->cb_count, __ATOMIC_SEQ_CST);
++    frames = __atomic_load_n(&c->cb_frames, __ATOMIC_RELAXED);
+ 
+     if (!prev_tick || now - prev_tick > 2 * DA_FREEZE_GAP_NS + 1000000000ull)
+     {
+         c->wd_last_cb = cb;
++        da_pace_restart(&c->pace, frames, now);
+         __atomic_store_n(&c->last_cb_ns, now, __ATOMIC_SEQ_CST);
+         return;
+     }
+-    if (cb != c->wd_last_cb) { c->wd_last_cb = cb; return; }
++    if (cb != c->wd_last_cb)
++    {
++        c->wd_last_cb = cb;
++        if (da_pace_too_slow(&c->pace, frames, DA_RING_RATE, now) && leave_mmap(c))
++            request_reopen(c, "output far behind real time");
++        return;
++    }
+ 
+     last_cb = __atomic_load_n(&c->last_cb_ns, __ATOMIC_SEQ_CST);
+     if (!last_cb || now - last_cb < c->stall_ns) return;
+ 
+     __atomic_store_n(&c->last_cb_ns, now, __ATOMIC_SEQ_CST);
++    leave_mmap(c);
+     request_reopen(c, "data callback stalled");
+ }
+ 
