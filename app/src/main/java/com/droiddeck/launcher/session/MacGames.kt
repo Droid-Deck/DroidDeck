@@ -64,6 +64,12 @@ object MacGames {
             Log.w(TAG, "could not stage the runtime's libraries into $target")
             return false
         }
+        val version = File(target, "version")
+        if (version.exists() && !version.delete()) {
+            libStaged.deleteRecursively()
+            Log.w(TAG, "could not stage the runtime into $target")
+            return false
+        }
         lib.deleteRecursively()
         if (libStaged.exists() && !libStaged.renameTo(lib)) {
             libStaged.deleteRecursively()
@@ -81,7 +87,7 @@ object MacGames {
             Log.w(TAG, "could not stage the runtime into $target", moved.exceptionOrNull())
             return false
         }
-        File(target, "version").writeText(packaged)
+        version.writeText(packaged)
         return true
     }
 }
