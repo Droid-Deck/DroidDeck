@@ -298,10 +298,42 @@ fn on_disk(sizes: impl Iterator<Item = u64>, unit: u64) -> u64 {
     sizes.fold(0, |sum, size| sum.saturating_add(size.div_ceil(unit.max(1)).saturating_mul(unit.max(1))))
 }
 
-fn put_in_place(part: &Path, path: &Path, name: &str, gate: &ReplaceGate, events: &dyn Events) -> Result<(), Stop> {
-    if path.exists() && !gate.allow(events) {
-        return Err(Stop::Failed(format!("Could not finish {name}: the install record could not be updated")));
+struct LeftOut {
+    name: String,
+    path: PathBuf,
+    size: u64,
+}
+
+fn left_out(folder: &Path, names: &[String]) -> Vec<LeftOut> {
+    names
+        .iter()
+        .filter_map(|name| {
+            let path = safe_path(folder, name).ok()?;
+            let size = std::fs::metadata(&path).ok().filter(|md| md.is_file())?.len();
+            Some(LeftOut { name: name.clone(), path, size })
+        })
+        .collect()
+}
+
+fn remove_left_out(files: &[LeftOut], gate: &ReplaceGate, events: &dyn Events) -> Result<(), Stop> {
+    for f in files {
+        allowed(&f.name, gate, events)?;
+        if std::fs::remove_file(&f.path).is_ok() {
+            events.log(&format!("ubisoft: removed {}, which this install leaves out", f.name));
+        }
     }
+    Ok(())
+}
+
+fn allowed(name: &str, gate: &ReplaceGate, events: &dyn Events) -> Result<(), Stop> {
+    if gate.allow(events) {
+        return Ok(());
+    }
+    Err(Stop::Failed(format!("Could not finish {name}: the install record could not be updated")))
+}
+
+fn put_in_place(part: &Path, path: &Path, name: &str, gate: &ReplaceGate, events: &dyn Events) -> Result<(), Stop> {
+    allowed(name, gate, events)?;
     std::fs::rename(part, path).map_err(|e| Stop::Failed(format!("Could not finish {name}: {e}")))
 }
 
@@ -336,13 +368,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
     owned_ids.push(req.product_id);
     let m = manifest::parse_owned(&decoded, language, &owned_ids).map_err(fail)?;
     events.log(&format!("ubisoft: manifest {manifest_id} files={} chunks={} skipped={} compression={}", m.files.len(), m.chunks.len(), m.skipped.len(), m.compression));
-    for name in &m.skipped {
-        if let Ok(path) = safe_path(&req.folder, name) {
-            if path.is_file() && std::fs::remove_file(&path).is_ok() {
-                events.log(&format!("ubisoft: removed {name}, which this install leaves out"));
-            }
-        }
-    }
+    let left_out = left_out(&req.folder, &m.skipped);
 
     std::fs::create_dir_all(&req.folder).map_err(|e| Stop::Failed(format!("Could not create the game folder: {e}")))?;
     let total: u64 = m.files.iter().map(|f| f.size).sum();
@@ -412,11 +438,15 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
     }
 
     if needs_room(probed) {
-        let needed = on_disk(pending.iter().map(|&i| m.files[i].size), allocation_unit(&req.folder));
-        room_for(needed, available_space_bytes(&req.folder)).map_err(fail)?;
+        let unit = allocation_unit(&req.folder);
+        let needed = on_disk(pending.iter().map(|&i| m.files[i].size), unit);
+        let freed = on_disk(left_out.iter().map(|f| f.size), unit);
+        room_for(needed.saturating_sub(freed), available_space_bytes(&req.folder)).map_err(fail)?;
     }
 
     let gate = ReplaceGate::new();
+    cancelled(cancel)?;
+    remove_left_out(&left_out, &gate, events)?;
     let progress = AtomicU64::new(done_bytes);
     let mut finished_files = done_files;
     let mut last_report = Instant::now();
@@ -607,7 +637,7 @@ mod tests {
     }
 
     #[test]
-    fn the_record_changes_before_the_first_file_is_replaced() {
+    fn the_record_changes_before_the_first_file_is_put_in_place_or_removed() {
         struct Record(AtomicU64, bool);
         impl Events for Record {
             fn log(&self, _: &str) {}
@@ -635,8 +665,15 @@ mod tests {
                     let _ = std::fs::remove_file(&new);
                 }
                 let ok = put_in_place(&part, target, "data", &gate, &events).is_ok();
-                seen.push((ok, std::fs::read_to_string(target).unwrap(), events.0.load(Ordering::SeqCst)));
+                seen.push((ok, std::fs::read_to_string(target).unwrap_or_default(), events.0.load(Ordering::SeqCst)));
             }
+            let gate = ReplaceGate::new();
+            let names = ["old".to_string(), "gone".to_string(), "../old".to_string()];
+            let found = left_out(&dir, &names);
+            assert_eq!(vec![("old", 4)], found.iter().map(|f| (f.name.as_str(), f.size)).collect::<Vec<_>>());
+            assert!(remove_left_out(&[], &gate, &events).is_ok());
+            assert_eq!(allowed, remove_left_out(&found, &gate, &events).is_ok());
+            assert_eq!((!allowed, 2), (old.exists(), events.0.load(Ordering::SeqCst)));
         }
         for f in [&part, &old, &new] {
             let _ = std::fs::remove_file(f);
@@ -644,8 +681,8 @@ mod tests {
         std::fs::remove_dir(&dir).unwrap();
         let (next, last) = ("next".to_string(), "last".to_string());
         assert_eq!(seen, [
-            (true, next.clone(), 0), (false, last.clone(), 1), (false, last, 1),
-            (true, next.clone(), 0), (true, next.clone(), 1), (true, next, 1),
+            (false, String::new(), 1), (false, last.clone(), 1), (false, last, 1),
+            (true, next.clone(), 1), (true, next.clone(), 1), (true, next, 1),
         ]);
     }
 

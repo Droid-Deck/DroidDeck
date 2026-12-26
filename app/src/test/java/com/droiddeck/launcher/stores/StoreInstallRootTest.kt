@@ -287,6 +287,38 @@ class StoreInstallRootTest {
         assertFalse(folders[1].exists())
     }
 
+    @Test fun aCancelledJobIsCleanedUpOnceItsWritersAreDoneAndItsFolderStaysTakenUntilThen() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val root = StoreInstallRoot.internalRoot(app)
+        fun job(id: String) = StoreJobFolder(app, CatalogItem(Store.ROCKSTAR, id, "Busy", imageUrl = null), root)
+        val first = job("1")
+        lateinit var folder: File
+        lateinit var cleanup: List<Thread>
+        first.whileWriting {
+            folder = first.claim { false }!!
+            cleanup = StoreInstalls.collectingDiscards { first.discard() }
+            cleanup.single().join(200)
+            assertTrue(cleanup.single().isAlive)
+            assertTrue(folder.isDirectory)
+            assertTrue(StoreGameSidecar.file(folder).delete())
+            assertEquals("Busy 2", job("2").claim { false }!!.name)
+            StoreInstalls.beginOwn(folder, Store.ROCKSTAR, "1", "Busy", null, null)
+            File(folder, "late").writeText("x")
+        }
+        cleanup.single().join()
+        assertFalse(folder.exists())
+    }
+
+    @Test fun aJobFindsItsFolderUnderTheRootItWasGiven() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val earlier = File(app.filesDir, "earlier-root")
+        val folder = File(StoreInstallRoot.storeDir(earlier, Store.UBISOFT), "Moved").apply { mkdirs() }
+        StoreInstalls.beginOwn(folder, Store.UBISOFT, "9", "Moved", null, null)
+        val job = StoreJobFolder(app, CatalogItem(Store.UBISOFT, "9", "Moved", imageUrl = null), earlier)
+        StoreInstalls.collectingDiscards { job.discard() }.single().join()
+        assertFalse(folder.exists())
+    }
+
     @Test fun aFolderWithAnUnreadableRecordIsLeftAlone() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         val root = StoreInstallRoot.internalRoot(app)

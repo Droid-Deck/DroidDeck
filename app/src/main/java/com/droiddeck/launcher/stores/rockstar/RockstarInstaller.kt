@@ -104,8 +104,10 @@ internal object RockstarManifest {
     fun inOrder(pending: List<Pair<RockstarFile, RockstarChunk>>): List<RockstarChunk> =
         pending.map { it.second }.groupBy { it.fileEntryId }.values.flatMap { chunks -> chunks.sortedBy { it.offset } }
 
-    fun bytesToAdd(folder: File, files: List<RockstarFile>): Long =
-        files.sumOf { (it.size - inside(folder, it.path).length()).coerceAtLeast(0L) }
+    fun bytesToAdd(folder: File, files: List<RockstarFile>, unit: Long): Long =
+        files.sumOf { (occupied(it.size, unit) - occupied(inside(folder, it.path).length(), unit)).coerceAtLeast(0L) }
+
+    private fun occupied(size: Long, unit: Long): Long = (size + unit - 1L) / unit * unit
 
     fun bytesToCut(folder: File, files: List<RockstarFile>, unit: Long): Long =
         files.sumOf { f -> (inside(folder, f.path).length() - f.size).takeIf { it > 0L }?.plus(unit - 1L) ?: 0L }
@@ -190,7 +192,9 @@ internal class RockstarInstaller(
     private val cancelled = AtomicBoolean(false)
     private val place = StoreJobFolder(app, item, root)
 
-    override fun run(handle: DownloadQueue.JobHandle): String? {
+    override fun run(handle: DownloadQueue.JobHandle): String? = place.whileWriting { install(handle) }
+
+    private fun install(handle: DownloadQueue.JobHandle): String? {
         if (cancelled.get() || handle.isCancelled) return null
         handle.stage(DownloadStage.MANIFEST, app.getString(R.string.stores_sync_sign_in))
         val ticket = RockstarAuth.ticket(app)?.ticket ?: throw IllegalStateException("Not signed in to Rockstar Games")
@@ -281,7 +285,7 @@ internal class RockstarInstaller(
     }
 
     private fun requireSpace(folder: File, build: RockstarBuild, released: Long) {
-        val needed = RockstarManifest.bytesToAdd(folder, build.files)
+        val needed = RockstarManifest.bytesToAdd(folder, build.files, StoreInstallRoot.allocationUnit(folder))
         val free = StoreInstallRoot.availableBytes(folder)
         if (StoreInstallRoot.insufficientSpace(needed - released, free)) {
             throw IllegalStateException(app.getString(R.string.stores_storage_insufficient, formatBytes(needed), formatBytes(free)))

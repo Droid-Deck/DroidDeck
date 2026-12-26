@@ -25,7 +25,9 @@ internal class UbisoftInstaller(
     private val cancelled = AtomicBoolean(false)
     private val place = StoreJobFolder(app, item, root)
 
-    override fun run(handle: DownloadQueue.JobHandle): String? {
+    override fun run(handle: DownloadQueue.JobHandle): String? = place.whileWriting { install(handle) }
+
+    private fun install(handle: DownloadQueue.JobHandle): String? {
         if (cancelled.get() || handle.isCancelled) return null
         handle.stage(DownloadStage.MANIFEST, app.getString(R.string.stores_sync_sign_in))
         val s = UbisoftAuth.current(app) ?: throw IllegalStateException("Not signed in to Ubisoft")

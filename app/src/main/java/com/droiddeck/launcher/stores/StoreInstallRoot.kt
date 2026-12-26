@@ -282,14 +282,19 @@ object StoreInstallRoot {
 
     private fun heldByAnother(folder: File, store: Store, id: String): Boolean {
         if (store == Store.BATTLENET) return false
+        if (store in CLAIMED && StoreInstalls.isDiscarding(folder)) return true
         val record = StoreGameSidecar.read(folder) ?: return store in CLAIMED && StoreGameSidecar.file(folder).exists()
         return !record.belongsTo(store, id)
     }
 
-    fun recordedFolder(context: Context, store: Store, id: String): File? = recorded(storeFolders(context, store), store, id)
+    fun recordedFolder(context: Context, store: Store, id: String, root: File): File? =
+        recorded(storeFolders(context, store) + foldersIn(root, store), store, id)
 
     private fun storeFolders(context: Context, store: Store): List<File> =
-        roots(context).flatMap { r -> storeDir(r, store).listFiles { f -> f.isDirectory }?.toList().orEmpty() }
+        roots(context).flatMap { foldersIn(it, store) }
+
+    private fun foldersIn(root: File, store: Store): List<File> =
+        storeDir(root, store).listFiles { f -> f.isDirectory }?.toList().orEmpty()
 
     private fun recorded(folders: List<File>, store: Store, id: String): File? =
         folders.firstOrNull { StoreGameSidecar.read(it)?.belongsTo(store, id) == true }

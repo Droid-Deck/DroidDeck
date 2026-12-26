@@ -2,9 +2,14 @@ package com.droiddeck.launcher.stores
 
 import android.content.Context
 import java.io.File
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 internal class StoreJobFolder(private val app: Context, private val item: CatalogItem, private val root: File) {
     private var claimed: File? = null
+    private val writing = ReentrantLock()
+
+    fun <T> whileWriting(block: () -> T): T = writing.withLock(block)
 
     fun claim(cancelled: () -> Boolean): File? = StoreGameSidecar.withoutUpdates {
         if (cancelled()) return@withoutUpdates null
@@ -15,7 +20,7 @@ internal class StoreJobFolder(private val app: Context, private val item: Catalo
     }
 
     fun discard() {
-        val folder = StoreGameSidecar.withoutUpdates { claimed ?: StoreInstallRoot.recordedFolder(app, item.store, item.id) } ?: return
-        StoreInstalls.discard(app, folder, emptyList()) { StoreInstalls.isOwn(folder, item.store, item.id) }
+        val folder = StoreGameSidecar.withoutUpdates { claimed ?: StoreInstallRoot.recordedFolder(app, item.store, item.id, root) } ?: return
+        StoreInstalls.discard(app, folder, emptyList()) { whileWriting { StoreInstalls.isOwn(folder, item.store, item.id) } }
     }
 }
