@@ -351,7 +351,7 @@ class MachlatorToolTest(unittest.TestCase):
     STOP_THE_LAUNCHER = 'launcher=$(/bin/sed "s/.*) //" "/proc/$game/stat" | cut -d" " -f2)\n' \
                         'if grep -q machlator-tool "/proc/$launcher/cmdline"; then kill -TERM "$launcher"; sleep 0.3; fi\n'
     STOPPED_WHILE = {
-        "the log is made": ("rm", '#!/bin/sh\nkill -TERM $PPID\nexec /bin/rm "$@"\n'),
+        "the log is made": ("rm", '#!/bin/sh\ncase "$*" in *last-run*) kill -TERM $PPID ;; esac\nexec /bin/rm "$@"\n'),
         "the game is prepared": ("sed", '#!/bin/sh\ngame=${2#/proc/}\ngame=${game%/stat}\n' + STOP_THE_LAUNCHER + 'exec /bin/sed "$@"\n'),
     }
 
@@ -410,7 +410,7 @@ class MachlatorToolTest(unittest.TestCase):
         self.stopped_before_the_game(data / "logs", "1091500", DD_MACHLATOR_CLOUD=str(cloud), DD_LAUNCH_DIR=str(self.tmp))
         self.assertEqual([], list((data / "logs").glob("windows-cloud.playing.*")))
         self.assertFalse((self.tmp / "machlator-cloud-pending").exists())
-        self.assertEqual(["sync"] * 2, (self.tmp / "syncs").read_text().split())
+        self.assertEqual(["sync"] * 4, (self.tmp / "syncs").read_text().split())
 
     def test_a_stop_after_the_game_ended_is_not_noted(self):
         text = COMPAT["MAC_LAUNCHER_SH"]
