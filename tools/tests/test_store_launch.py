@@ -444,9 +444,12 @@ class CloudHooks(unittest.TestCase):
     def test_store_registry_values_wait_for_an_unfinished_repair_and_the_game_still_starts(self):
         with tempfile.TemporaryDirectory() as root:
             folder = game(root, store_id='gog', ident='1207664643')
-            for settled, ran in ((False, []), (True, ['achievements', 'registry', 'support', 'saves'])):
+            everything = ['achievements', 'registry', 'support', 'saves']
+            for user, settled, ran in ((False, False, []), (False, True, everything), (True, False, ['support', 'saves']), (True, True, everything)):
+                if user:
+                    (Path(root) / 'compat/pfx/drive_c/users/steamuser').mkdir(parents=True, exist_ok=True)
                 calls = []
-                with self.subTest(settled=settled), patch.dict(os.environ, {'STEAM_COMPAT_DATA_PATH': str(Path(root) / 'compat')}), \
+                with self.subTest(settled=settled, user=user), patch.dict(os.environ, {'STEAM_COMPAT_DATA_PATH': str(Path(root) / 'compat')}), \
                         patch.object(store, 'check_registry', return_value=settled), patch.object(store, 'cloud_on', return_value=False), \
                         patch.object(store, 'prepare_gog', side_effect=lambda *a: calls.append('achievements')), \
                         patch.object(store, 'apply_gog_registry', side_effect=lambda *a: calls.append('registry') or 'none'), \

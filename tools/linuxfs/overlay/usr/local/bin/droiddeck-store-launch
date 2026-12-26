@@ -2668,10 +2668,11 @@ def main(argv):
         if settled:
             prepare_gog(sidecar, compat_data, launch_dir)
             log("gog registry: " + apply_gog_registry(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
+        else:
+            log("gog registry: deferred, the registry still needs a repair")
+        if settled or (Path(compat_data) / "pfx/drive_c/users/steamuser").is_dir():
             log("gog support data: " + gog_support_data(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
             log("gog save paths: " + gog_save_paths(folder, compat_data, os.environ.get("DD_STORE_PROTON", "")))
-        else:
-            log("gog setup: deferred, the registry still needs a repair")
     if store == "rockstar":
         if game not in ROCKSTAR_TITLES and not rockstar_sdk(folder, sidecar):
             if compat_data:
