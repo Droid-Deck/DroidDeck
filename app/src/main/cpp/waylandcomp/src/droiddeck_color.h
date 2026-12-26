@@ -47,6 +47,9 @@ float droiddeck_color_screen_headroom(char *why, size_t n);
 
 void droiddeck_color_init(struct wl_display *display);
 int droiddeck_color_hdr_open(void);
+int droiddeck_color_take(struct wl_resource *surface, void **desc_out);
+void droiddeck_color_apply(struct wl_resource *surface, void *desc, int dirty);
+void droiddeck_color_discard(void *desc);
 void droiddeck_color_commit(struct wl_resource *surface);
 const struct droiddeck_color *droiddeck_color_of(struct wl_resource *surface);
 void droiddeck_color_client_gone(struct wl_client *client);
