@@ -339,9 +339,10 @@ class SessionService : Service() {
             }
             ACTION_SIGN_IN_HOLD -> {
                 val hold = intent?.getBooleanExtra(EXTRA_HOLD, false) == true
-                if (hold == signInHold) return START_NOT_STICKY
+                val resumes = hold && intent?.getBooleanExtra(EXTRA_HOLD_RESUMES, true) != false
+                if (hold == signInHold && !resumes) return START_NOT_STICKY
                 signInHold = hold
-                if (hold && intent?.getBooleanExtra(EXTRA_HOLD_RESUMES, true) != false) {
+                if (resumes) {
                     manualPauseRequested = false
                     manualHold = false
                     SessionState.manualPause = false
