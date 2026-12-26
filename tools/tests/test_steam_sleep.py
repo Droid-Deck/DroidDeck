@@ -8,6 +8,7 @@ import unittest
 SESSION = os.path.join(os.path.dirname(__file__), '..', 'linuxfs', 'overlay', 'usr', 'local', 'bin', 'droiddeck-session')
 
 STUBS = r'''
+set -u
 step() { :; }
 nap() { :; }
 dd_game_focused() { [ "$FRONT" = 1 ]; }
@@ -16,7 +17,7 @@ df() { printf 'header\n- - - %s\n' "${FREE:-9000000}"; }
 kill() { case $1 in -0) return "$GONE" ;; *) echo "$*" >> "$DIR/signals" ;; esac; }
 tr() { case $(command cat) in *) echo "--type=$TYPE" ;; esac; }
 DD_STEAM_SLEEP=1 DD_STEAM_CLIENT_ARCH= DD_STEAM_SLEEP_AFTER=0 FRONT=1 GONE=0 TYPE=renderer
-_dd_game=1 _dd_focus=0 _dd_reaper=7 _dd_store_pid= _dd_slept= _dd_sleep_from=0 _dd_quiet=0
+_dd_game=1 _dd_focus=0 _dd_reaper=7 _dd_store_pid= _dd_slept= _dd_sleep_from=0 _dd_quiet=0 _dd_held= _dd_held_at=0 _dd_slow=
 '''
 
 
@@ -145,6 +146,41 @@ dd_steam_sleep
 ls -A "$DIR" | grep -c asleep || :
 ''')
         self.assertEqual(out, ['0', '1'])
+
+    def test_by_default_leaves_them_in_memory_on_slow_storage(self):
+        script = '''
+DD_STEAM_SLEEP=%s SECONDS=100
+dd_steam_sleep
+: > "$DIR/.dd-zram.ack.s101"; : > "$DIR/.dd-zram.ack.s102"
+SECONDS=109; dd_steam_sleep
+ls -A "$DIR" | grep -c asleep || :
+%s
+SECONDS=111; dd_steam_sleep
+SECONDS=120; dd_steam_sleep
+ls -A "$DIR" | grep -c asleep || :
+'''
+        # 360 MB written in this many seconds
+        done = ('echo 60000 > "$DIR/.dd-zram.ack.s101"; echo 300000 > "$DIR/.dd-zram.ack.s102"; '
+                'touch -d @1000 "$DIR/.dd-zram.asleep" "$DIR/.dd-zram.ack.s101"; touch -d @%s "$DIR/.dd-zram.ack.s102"')
+        self.assertEqual(self.run_shell(script % ("auto", "")), ['1', '0'])
+        self.assertEqual(self.run_shell(script % ("auto", done % "1002.4")), ['1', '1'])
+        self.assertEqual(self.run_shell(script % ("auto", done % "1003.6")), ['1', '0'])
+        self.assertEqual(self.run_shell(script % ("1", done % "1003.6")), ['1', '1'])
+        self.assertEqual(self.run_shell(script % ("1", "")), ['1', '1'])
+
+    def test_a_wake_for_slow_storage_that_could_not_be_written_is_repeated(self):
+        out = self.run_shell('''
+DD_STEAM_SLEEP=auto SECONDS=100
+dd_steam_sleep
+mkdir "$DIR/.dd-zram.resume.new"
+: > "$DIR/.dd-zram.ack.s101"; : > "$DIR/.dd-zram.ack.s102"
+SECONDS=111; dd_steam_sleep 2> /dev/null
+ls -A "$DIR" | grep -c asleep || :
+rmdir "$DIR/.dd-zram.resume.new"
+SECONDS=112; dd_steam_sleep
+ls -A "$DIR" | grep -c asleep || :
+''')
+        self.assertEqual(out, ['1', '0'])
 
     def test_stays_out_of_the_way_without_the_setting_or_the_game(self):
         out = self.run_shell('''

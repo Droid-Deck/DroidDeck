@@ -636,7 +636,7 @@
     <string name="perf_game_cores_group">Ядра для ігор</string>
     <string name="perf_game_cores">Ядра для ігор</string>
     <string name="perf_game_cores_hint">Ядра для ігор. Якщо вибрано всі, Android розподіляє навантаження вільно.</string>
-    <string name="perf_steam_sleep">Звільняти пам’ять Steam під час гри (експериментально)</string>
+    <string name="perf_steam_sleep">Звільняти пам’ять Steam під час гри</string>
     <string name="perf_steam_sleep_hint">Через хвилину після початку гри прибирає меню Steam із пам’яті. Після цього меню Steam відкривається трохи пізніше.</string>
     <string name="perf_pace_cores">Заощаджувати енергію в стабільних іграх</string>
     <string name="perf_pace_cores_hint">Запускає гру на повільніших ядрах, поки вона тримає стабільну частоту кадрів, і повертає її на звичні ядра, щойно вона відстає.</string>

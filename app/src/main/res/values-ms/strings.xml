@@ -630,7 +630,7 @@
     <string name="perf_game_cores_group">Teras permainan</string>
     <string name="perf_game_cores">Teras permainan</string>
     <string name="perf_game_cores_hint">Teras untuk permainan. Dengan semua dipilih, Android menjadualkan secara bebas.</string>
-    <string name="perf_steam_sleep">Bebaskan memori Steam semasa bermain (percubaan)</string>
+    <string name="perf_steam_sleep">Bebaskan memori Steam semasa bermain</string>
     <string name="perf_steam_sleep_hint">Menyimpan menu Steam selepas seminit bermain. Menu Steam kemudian dibuka sedikit lewat.</string>
     <string name="perf_pace_cores">Jimat kuasa dalam permainan yang stabil</string>
     <string name="perf_pace_cores_hint">Menjalankan permainan pada teras yang lebih perlahan selagi kadar bingkainya stabil, dan mengembalikannya ke teras biasanya sebaik ia ketinggalan.</string>

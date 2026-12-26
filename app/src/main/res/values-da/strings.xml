@@ -632,7 +632,7 @@
     <string name="perf_game_cores_group">Spilkerner</string>
     <string name="perf_game_cores">Spilkerner</string>
     <string name="perf_game_cores_hint">Kerner til spil. Med alle valgt planlægger Android frit.</string>
-    <string name="perf_steam_sleep">Frigør Steams hukommelse under spil (eksperimentel)</string>
+    <string name="perf_steam_sleep">Frigør Steams hukommelse under spil</string>
     <string name="perf_steam_sleep_hint">Lægger Steams menuer væk et minut inde i et spil. Steam-menuen åbner så lidt senere.</string>
     <string name="perf_pace_cores">Spar strøm i stabile spil</string>
     <string name="perf_pace_cores_hint">Kører et spil på de langsommere kerner, mens det holder en stabil billedfrekvens, og flytter det tilbage til sine vante kerner, når det halter bagefter.</string>

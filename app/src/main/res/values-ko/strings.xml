@@ -630,7 +630,7 @@
     <string name="perf_game_cores_group">게임 코어</string>
     <string name="perf_game_cores">게임 코어</string>
     <string name="perf_game_cores_hint">게임에서 사용하는 코어입니다. 모두 선택하면 Android가 자유롭게 스케줄링합니다.</string>
-    <string name="perf_steam_sleep">게임 중 Steam 메모리 비우기 (실험적)</string>
+    <string name="perf_steam_sleep">게임 중 Steam 메모리 비우기</string>
     <string name="perf_steam_sleep_hint">게임을 시작하고 1분이 지나면 Steam 메뉴를 치워 둡니다. 이후 Steam 메뉴가 조금 늦게 열립니다.</string>
     <string name="perf_pace_cores">안정적인 게임에서 전력 절약</string>
     <string name="perf_pace_cores_hint">게임이 안정적인 프레임 레이트를 유지하는 동안 느린 코어에서 실행하고, 뒤처지면 원래 코어로 되돌립니다.</string>

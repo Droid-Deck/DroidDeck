@@ -1308,7 +1308,9 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("syncFallback", on).apply()
     }
 
-    fun steamSleep(context: Context): Boolean = prefs(context).getBoolean("steamSleep", false)
+    fun steamSleep(context: Context): Boolean = prefs(context).getBoolean("steamSleep", true)
+
+    fun steamSleepChosen(context: Context): Boolean = prefs(context).contains("steamSleep")
 
     fun setSteamSleep(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("steamSleep", on).apply()

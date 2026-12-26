@@ -630,7 +630,7 @@
     <string name="perf_game_cores_group">遊戲核心</string>
     <string name="perf_game_cores">遊戲核心</string>
     <string name="perf_game_cores_hint">供遊戲使用的核心。全選時由 Android 自由排程。</string>
-    <string name="perf_steam_sleep">遊戲時釋放 Steam 的記憶體（實驗性）</string>
+    <string name="perf_steam_sleep">遊戲時釋放 Steam 的記憶體</string>
     <string name="perf_steam_sleep_hint">遊戲開始一分鐘後收起 Steam 的選單。之後開啟 Steam 選單會稍慢一些。</string>
     <string name="perf_pace_cores">穩定的遊戲省電運行</string>
     <string name="perf_pace_cores_hint">遊戲幀率穩定時在較慢的核心上運行，一旦跟不上就回到原來的核心。</string>

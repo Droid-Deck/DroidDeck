@@ -1742,6 +1742,8 @@ case $mode in
           dd_game_windows
           for _p in "${_dd_client[@]}" "${_dd_others[@]}" "${_dd_pids[@]:${#_dd_client[@]}}"; do
             ! dd_of_front "$_p" || continue
+            # dd_steam_sleep() has them in storage already, stopped by a helper of their own.
+            [[ " ${_dd_slept:-} " != *" $_p "* ]] || continue
             { IFS= read -r _name < "/proc/$_p/comm"; } 2>/dev/null || continue
             case $_name in
               steamwebhelper) _helpers+=("$_p") ;;
@@ -1787,7 +1789,7 @@ case $mode in
             _dd_store_apps=$_dd_apps _dd_store_from=$SECONDS _dd_store_step=0
             return 0
           fi
-          [ ! -e /tmp/.dd-zram.hold ] && [ ! -e /tmp/.dd-zram.asleep ] || return 0
+          [ ! -e /tmp/.dd-zram.hold ] || return 0
           if [ -n "$_dd_store_pid" ] && kill -0 "$_dd_store_pid" 2>/dev/null; then
             ! dd_store_strained 2000 30 || dd_store_end "$_dd_store_why"
             return 0
@@ -1878,13 +1880,34 @@ case $mode in
           rm -f /tmp/.dd-zram.asleep
         }
         dd_steam_sleep() {
-          [ "${DD_STEAM_SLEEP:-}" = 1 ] && [ "${DD_STEAM_CLIENT_ARCH:-}" != x86_64 ] || return 0
-          local _p _type _count=0 _ask=()
+          case ${DD_STEAM_SLEEP:-} in 1|auto) ;; *) return 0 ;; esac
+          [ "${DD_STEAM_CLIENT_ARCH:-}" != x86_64 ] || return 0
+          local _p _type= _count=0 _ask=()
           if [ -e /tmp/.dd-zram.asleep ]; then
             if [ "$_dd_game" != 1 ] || [ -e /tmp/.dd-zram.hold ] || [ -e /tmp/.dd-zram.awake ] ||
                ! kill -0 "${_dd_reaper:-0}" 2>/dev/null || ! dd_game_focused 1; then
               step "memory: Steam's web helpers wake: the game is not in front"
               dd_steam_wake
+            elif [ -n "$_dd_slow" ]; then
+              dd_steam_wake
+            elif [ "$DD_STEAM_SLEEP" = auto ] && [ -z "$_dd_held" ]; then
+              # Reading back would keep the Steam menu waiting as well. Whoever turned the setting on has it regardless.
+              _dd_held=1
+              for _p in $_dd_slept; do [ -s "/tmp/.dd-zram.ack.s$_p" ] || ! kill -0 "$_p" 2>/dev/null || _dd_held=; done
+              if [ -n "$_dd_held" ]; then
+                # kB written by all of them, and the time of the last answer.
+                _type=$(for _p in $_dd_slept; do stat -c "%.3Y $(cat "/tmp/.dd-zram.ack.s$_p")" "/tmp/.dd-zram.ack.s$_p"; done 2>/dev/null |
+                  awk -v from="$(stat -c %.3Y /tmp/.dd-zram.asleep 2>/dev/null)" -v least="${DD_STEAM_SLEEP_MBPS:-120}" '
+                    { kb += $2; if ($1 > to) to = $1 }
+                    END { if (from && to - from > 2 && kb / 1000 / (to - from) < least) print "slow" }')
+              elif [ $((SECONDS - _dd_held_at)) -ge 10 ]; then
+                _type=slow
+              fi
+              if [ "$_type" = slow ]; then
+                step "memory: Steam's web helpers stay in memory: this device's storage is slow"
+                _dd_slow=1
+                dd_steam_wake
+              fi
             fi
             return 0
           fi
@@ -1901,6 +1924,7 @@ case $mode in
             for _p in $_dd_slept; do rm -f "/tmp/.dd-zram.hold.s$_p" "/tmp/.dd-zram.ack.s$_p" "/tmp/.dd-zram.restored.s$_p"; done
             _dd_slept= _dd_sleep_from=
           fi
+          [ -z "$_dd_slow" ] || return 0
           if [ "$_dd_game" != 1 ] || [ "$_dd_focus" != 0 ] || [ -e /tmp/.dd-zram.hold ] || [ -e /tmp/.dd-zram.awake ] ||
              ! dd_game_focused 1; then
             _dd_sleep_from=
@@ -1943,6 +1967,7 @@ case $mode in
             rm -f "/tmp/.dd-zram.ack.s$_p" "/tmp/.dd-zram.restored.s$_p"
             echo "4 $_count" > "/tmp/.dd-zram.hold.s$_p"
           done
+          _dd_held= _dd_held_at=$SECONDS
           [ -e /tmp/.dd-zram.asleep ] || return 0
           if [ -e /tmp/.dd-zram.awake ]; then
             # The count moves on as well: another request may already have made one of them read this one.
@@ -2041,7 +2066,7 @@ case $mode in
         _dd_rest=0 _dd_rest_until=0 _dd_rest_available=0
         _dd_game=0 _dd_launch_poll_until=0
         _dd_store_apps= _dd_store_from=0 _dd_store_step=0 _dd_store_pid= _dd_store_asked=-30 _dd_store_by= _dd_store_why= _dd_store_off= _dd_file=-1
-        _dd_slept= _dd_sleep_from= _dd_quiet=
+        _dd_slept= _dd_sleep_from= _dd_quiet= _dd_held= _dd_held_at=0 _dd_slow=
         rm -f /tmp/.dd-zram.asleep /tmp/.dd-zram.loud /tmp/.dd-zram.quiet
         while kill -0 "$dd_session_pid" 2>/dev/null; do
           dd_memory_tick
