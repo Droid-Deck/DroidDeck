@@ -1884,7 +1884,6 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
                 st = heap;
             } else {
                 fd = -1;
-                unwaited = 1;
             }
         }
         if (fd >= 0 && surface_wait_start(s, fd, (int)left_ms) == 0) {
@@ -3646,7 +3645,7 @@ static void render_scene(int64_t scene_clock_ns) {
             if (fx_on) {
                 r = sc_layer_present_pass(&dl.d[li], 1, w, h);
             } else {
-                if (over == 1) settle_unwaited_except_main(copy_chosen ? ls : NULL);
+                if (over == 1 && !copy_chosen) settle_unwaited();
                 r = sc_layer_present(dl.d[li].img, copy_chosen ? dd_frame_acquire_fd(&ls->frame_acquire) : -1, w, h, ld,
                                      ls ? droiddeck_surface_color(ls) : NULL,
                                      over == 1 ? &dl.d[li + 1] : NULL, &ov);
