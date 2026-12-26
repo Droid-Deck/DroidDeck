@@ -1311,6 +1311,21 @@ class LegacySteamLoaderTest(unittest.TestCase):
     self.assertIn(message, errors.getvalue())
     return errors.getvalue()
 
+  def test_post_spawn_failure_waits_for_proton_before_cleaning_up_the_loader(self):
+    start = MODULE["start"]
+    for operation in ("diagnostic_game_event", "wait_forwarding_signals_raw"):
+      def wait_under_lock():
+        self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
+        self.assert_launch_refused("already running")
+      child = mock.Mock()
+      child.wait.side_effect = wait_under_lock
+      failure = mock.Mock(side_effect=OSError("interrupted"))
+      with self.subTest(operation=operation), patch.dict(start.__globals__, {operation: failure}), \
+          patch("subprocess.Popen", return_value=child), self.assertRaisesRegex(OSError, "interrupted"):
+        start(self.command, self.env, None, diagnostic_app_id="7940")
+      child.wait.assert_called_once_with()
+      self.assertFalse(self.target.exists())
+
   def test_lock_errors_refuse_staging_with_a_diagnostic(self):
     for operation in ("os.open", "fcntl.flock"):
       with self.subTest(operation=operation), patch(operation, side_effect=OSError("unavailable")):
@@ -1370,7 +1385,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
     proton.chmod(0o755)
     interrupted = mock.Mock(side_effect=SystemExit)
     spawn = partial(subprocess.Popen, stdin=subprocess.PIPE)
-    with patch.dict(MODULE["start"].__globals__, wait_forwarding_signals_raw=interrupted), \
+    with patch.object(subprocess.Popen, "wait", side_effect=SystemExit), \
+        patch.dict(MODULE["start"].__globals__, wait_forwarding_signals_raw=interrupted), \
         patch("subprocess.Popen", spawn), self.assertRaises(SystemExit):
       MODULE["start"]([str(proton), "run", str(self.program)], self.env, None)
     child = interrupted.call_args.args[0]

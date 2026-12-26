@@ -3490,10 +3490,14 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
             launch_env = cache_env
     if loader_fds or after or diagnostic_app_id is not None or output is not None:
         process = subprocess.Popen(launch, env=launch_env, stderr=output, pass_fds=loader_fds)
-        if diagnostic_app_id is not None:
-            diagnostic_game_event("game_start", diagnostic_app_id)
         try:
+            if diagnostic_app_id is not None:
+                diagnostic_game_event("game_start", diagnostic_app_id)
             raw_code = wait_forwarding_signals_raw(process)
+        except BaseException:
+            # A failed diagnostic or signal handler must not release files still in use.
+            process.wait()
+            raise
         finally:
             if after:
                 try:
