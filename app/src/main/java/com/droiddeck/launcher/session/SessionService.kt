@@ -2098,7 +2098,7 @@ class SessionService : Service() {
                 while (asleep() && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
             }
             // The same holds for Steam's web helpers while their memory is in storage beside a game.
-            com.droiddeck.launcher.core.SteamSleep.keepAwake(true)
+            com.droiddeck.launcher.core.SteamSleep.keepAwake(true, by = "save")
             val steamAwake = com.droiddeck.launcher.core.SteamSleep.awake(SAVE_STEAM_WAKE_MS)
             // A process that ends while it is being saved fails the save; the session goes on (its GPU state
             // built again), so a second attempt usually gets it.
@@ -2123,7 +2123,7 @@ class SessionService : Service() {
                     }
                 }
             }
-            com.droiddeck.launcher.core.SteamSleep.keepAwake(false)
+            com.droiddeck.launcher.core.SteamSleep.keepAwake(false, by = "save")
             // tells the activity and the launcher this session left as a frozen card, for their hand-off
             if (failure == null) com.droiddeck.launcher.ui.FrozenHandoff.frozen(slot) else com.droiddeck.launcher.ui.FrozenHandoff.failed()
             if (failure?.untouched == false) SessionSnapshots.clearFailedStage(this)
@@ -3049,8 +3049,6 @@ class SessionService : Service() {
             Log.i(TAG, "ignoring a stop from session $gen; session $sessionGen is current")
             return
         }
-        // Held processes cannot answer the request to exit.
-        com.droiddeck.launcher.core.SteamSleep.wake()
         completeNativeSleep()
         // The clock shift of a thawed session is for its own programs: what the app runs in the guest afterwards
         // reads the kernel's clocks.
@@ -3060,6 +3058,8 @@ class SessionService : Service() {
         // a stop of an older session that races a newer one's start must not release the newer one's slot
         synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return
+            // Held processes cannot answer the request to exit.
+            com.droiddeck.launcher.core.SteamSleep.wake()
             gameFocusListener = null
             SessionSnapshots.held = null
         }

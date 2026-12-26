@@ -34,7 +34,10 @@ class SteamSleepTest {
         SteamSleep.keepAwake(true)
         assertTrue(file("awake").isFile)
         assertFalse(file("asleep").exists())
+        SteamSleep.keepAwake(true, by = "save")
         SteamSleep.keepAwake(false)
+        assertTrue(file("awake").isFile)
+        SteamSleep.keepAwake(false, by = "save")
         assertFalse(file("awake").exists())
     }
 
@@ -73,6 +76,19 @@ class SteamSleepTest {
         assertTrue(SteamSleep.wake(60))
         assertFalse(file("hold.12").exists())
         assertFalse(SteamSleep.wake(60))
+    }
+
+    @Test fun `a wait also covers a wake by the session, but not a suspend's own requests`() {
+        session()
+        file("hold.12").writeText("4 0\n")
+        file("hold.13").writeText("3 900\n")
+        file("ack.12").writeText("4096")
+        file("ack.13").writeText("4096")
+        assertFalse(SteamSleep.awake(60))
+        file("restored.12").writeText("0")
+        assertTrue(SteamSleep.awake(60))
+        assertFalse(file("hold.12").exists())
+        assertTrue(file("hold.13").exists())
     }
 
     @Test fun `a helper that is still writing is held`() {
