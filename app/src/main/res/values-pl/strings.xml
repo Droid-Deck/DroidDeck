@@ -636,6 +636,8 @@
     <string name="perf_game_cores_group">Rdzenie gier</string>
     <string name="perf_game_cores">Rdzenie gier</string>
     <string name="perf_game_cores_hint">Rdzenie dla gier. Gdy wszystkie są zaznaczone, Android swobodnie przydziela zadania.</string>
+    <string name="perf_steam_sleep">Zwalniaj pamięć Steam podczas gry (eksperymentalne)</string>
+    <string name="perf_steam_sleep_hint">Po minucie gry odkłada menu Steam na bok. Menu Steam otwiera się wtedy trochę później.</string>
     <string name="perf_pace_cores">Oszczędzaj energię w stabilnych grach</string>
     <string name="perf_pace_cores_hint">Uruchamia grę na wolniejszych rdzeniach, dopóki utrzymuje stabilną liczbę klatek, a gdy zaczyna nie nadążać, przywraca jej zwykłe rdzenie.</string>
     <string name="perf_client_ui">Interfejs klienta</string>
