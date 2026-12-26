@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -8,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.w3c.dom.Element
 
 class UpscaleComponentNpuTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -20,6 +22,15 @@ class UpscaleComponentNpuTest {
         val list = tmp.newFile("public.libraries.txt")
         list.writeText("# vendor libraries apps may load\n" + listed.joinToString("\n") { "$it 64" } + "\n")
         return dir to list
+    }
+
+    @Test fun theManifestAsksForEveryPhoneLibraryTheUpscalerOpens() {
+        val manifest = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
+        val application = manifest.getElementsByTagName("application").item(0) as Element
+        val asked = (0 until application.childNodes.length).mapNotNull { application.childNodes.item(it) as? Element }
+            .filter { it.tagName == "uses-native-library" }
+            .associate { it.getAttribute("android:name") to it.getAttribute("android:required") }
+        UpscaleComponent.SYSTEM_QNN.forEach { assertEquals(it, "false", asked[it]) }
     }
 
     @Test fun thePhonesOwnRuntimeNamesItsHtpGeneration() {
