@@ -132,8 +132,12 @@ internal object HumbleAuth {
         cookieHeader?.let { headers["Cookie"] = it }
         userAgent?.let { headers["User-Agent"] = it }
         val answer = HumbleApi.request(context, "${HumbleApi.AUTH}/sessions/whoami", headers = headers)
-        if (answer.code == 0 || answer.code >= 500) return Check(null, false)
-        if (!answer.ok) return Check(null, true)
+        if (!answer.ok && answer.code != 0) StoresState.logLine("Humble answered ${answer.described} for the account check")
+        return read(answer)
+    }
+
+    internal fun read(answer: HumbleApi.Answer): Check {
+        if (!answer.ok) return Check(null, answer.code == 401 && !answer.challenged)
         val o = runCatching { JSONObject(answer.text) }.getOrNull() ?: return Check(null, false)
         if (o.has("active") && !o.optBoolean("active")) return Check(null, true)
         return Check(o.optJSONObject("identity")?.optJSONObject("traits")?.optString("email")?.takeIf { it.isNotBlank() }, true)
