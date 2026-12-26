@@ -311,6 +311,10 @@ available=4000 apps=" 413150" swap=64
         self.assertEqual([self.ASKED] + [m for m in self.MOVED if ' 12 ' not in m],
                          self.store('run 0 200' + chr(10), zygotes=(12,)))
 
+    def test_the_others_move_while_the_web_pages_are_held(self):
+        self.assertEqual([self.ASKED] + [m for m in self.MOVED if ' 12 ' not in m],
+                         self.store('run 0 100; : > /tmp/.dd-zram.asleep; _dd_slept="12 13"; run 101 200' + chr(10)))
+
     def test_a_move_that_ended_early_is_taken_up_again(self):
         # The second is ddspill's status for "later", whatever it says, and the third its status for a failed step.
         for answer in ('echo "moved 1 MB in 5 stops; stopped early; its stops take too long"',

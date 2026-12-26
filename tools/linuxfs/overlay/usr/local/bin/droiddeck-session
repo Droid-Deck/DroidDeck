@@ -1742,6 +1742,8 @@ case $mode in
           dd_game_windows
           for _p in "${_dd_client[@]}" "${_dd_others[@]}" "${_dd_pids[@]:${#_dd_client[@]}}"; do
             ! dd_of_front "$_p" || continue
+            # dd_steam_sleep() has them in storage already, stopped by a helper of their own.
+            [[ " ${_dd_slept:-} " != *" $_p "* ]] || continue
             { IFS= read -r _name < "/proc/$_p/comm"; } 2>/dev/null || continue
             case $_name in
               steamwebhelper) _helpers+=("$_p") ;;
@@ -1787,7 +1789,7 @@ case $mode in
             _dd_store_apps=$_dd_apps _dd_store_from=$SECONDS _dd_store_step=0
             return 0
           fi
-          [ ! -e /tmp/.dd-zram.hold ] && [ ! -e /tmp/.dd-zram.asleep ] || return 0
+          [ ! -e /tmp/.dd-zram.hold ] || return 0
           if [ -n "$_dd_store_pid" ] && kill -0 "$_dd_store_pid" 2>/dev/null; then
             ! dd_store_strained 2000 30 || dd_store_end "$_dd_store_why"
             return 0
