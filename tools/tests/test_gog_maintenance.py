@@ -106,6 +106,17 @@ class GogMaintenance(unittest.TestCase):
         self.assertEqual(installed, G["read"](self.control / "installed.json"))
         self.assertEqual("installed", G["read"](self.folder / ".droiddeck-store.json")["state"])
 
+    def test_only_a_patch_that_may_have_changed_the_game_keeps_it_from_starting(self):
+        G["write"](self.folder / ".droiddeck-store.json", {"state": "installed"})
+        for phase, allowed in (("download", True), ("patch-ready", True), ("patch-starting", False),
+                               ("patch-applying", False), ("patch-uncertain", False), ("applying", False)):
+            with self.subTest(phase):
+                G["write"](self.control / "operation.json", {"phase": phase})
+                lease = subprocess.run([sys.executable, str(BIN / "droiddeck-gog-maintenance"), "lease", str(self.folder), "99999999"],
+                                       capture_output=True, text=True)
+                self.assertEqual(1, lease.returncode)
+                self.assertIn("Game launcher has exited" if allowed else "maintenance is incomplete", lease.stderr)
+
     def test_only_recognized_inno_installers_get_the_gog_ui_compatibility_argument(self):
         path = self.folder / "patch.exe"
         path.write_bytes(b"MZunknown installer")

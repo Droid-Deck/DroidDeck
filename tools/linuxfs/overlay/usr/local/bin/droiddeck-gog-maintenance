@@ -73,7 +73,7 @@ def lease(folder, owner):
         if sidecar.get("state", "installed") != "installed":
             raise ValueError("Resume or recover the GOG update before playing")
         journal = root / "operation.json"
-        if journal.exists() and read(journal).get("phase") != "download":
+        if journal.exists() and read(journal).get("phase") not in ("download", "patch-ready"):
             raise ValueError("GOG maintenance is incomplete")
         start = generation(owner)
         if start is None:
