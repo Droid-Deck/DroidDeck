@@ -30,8 +30,9 @@ internal object HumbleApi {
     private const val ACTION_TTL_MS = 12 * 60 * 60 * 1000L
     private const val PAGE_SIZE = 500
 
-    class Answer(val code: Int, val text: String) {
+    class Answer(val code: Int, val text: String, val challenged: Boolean = false) {
         val ok: Boolean get() = code in 200..299
+        val described: String get() = if (challenged) "$code (browser check)" else code.toString()
     }
 
     class SessionExpired : IllegalStateException("Humble session expired")
@@ -59,7 +60,7 @@ internal object HumbleApi {
             val code = conn.responseCode
             context?.let { HumbleAuth.absorb(it, session, conn.headerFields["Set-Cookie"].orEmpty()) }
             val stream = if (code in 200..399) conn.inputStream else conn.errorStream
-            Answer(code, stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty())
+            Answer(code, stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty(), conn.getHeaderField("cf-mitigated") == "challenge")
         } catch (e: java.io.IOException) {
             if (!quiet && !Thread.currentThread().isInterrupted) StoresState.logLine("Humble: ${method} ${com.droiddeck.launcher.stores.StoreLog.redactUrl(url)} failed: ${e.javaClass.simpleName}")
             Answer(0, "")
@@ -70,9 +71,17 @@ internal object HumbleApi {
 
     private fun text(context: Context?, url: String, quiet: Boolean = false): String {
         val answer = request(context, url, quiet = quiet)
-        if (!answer.ok) throw IllegalStateException("Humble answered ${answer.code} for ${com.droiddeck.launcher.stores.StoreLog.redactUrl(url)}")
+        if (!answer.ok) throw IllegalStateException("Humble answered ${answer.described} for ${com.droiddeck.launcher.stores.StoreLog.redactUrl(url)}")
         return answer.text
     }
+
+    internal fun requireAccepted(answer: Answer, what: String, signedOut: () -> Boolean) {
+        if (answer.ok) return
+        if (answer.code == 401 || (answer.code == 403 && !answer.challenged && signedOut())) throw SessionExpired()
+        if (answer.code == 403) throw IllegalStateException("Humble answered ${answer.described} for $what")
+    }
+
+    private fun signedOut(context: Context): Boolean = HumbleAuth.check(context).let { it.reached && it.email == null }
 
     // ---- server action ids
 
@@ -142,7 +151,7 @@ internal object HumbleApi {
             )
             val payload = withAction(context, FILTER_ACTION, { text(context, LIBRARY) }) { id ->
                 val answer = formAction(context, LIBRARY, id, state, fields)
-                if (answer.code == 401 || answer.code == 403) throw SessionExpired()
+                requireAccepted(answer, "the library") { signedOut(context) }
                 (HumbleFlight.payload(answer.text) as? JSONObject)?.takeIf { it.has("results") }
             }
             val results = payload.optJSONArray("results") ?: break
@@ -159,8 +168,8 @@ internal object HumbleApi {
     /** A library entry's downloads, from its page's server-rendered data. */
     fun downloads(context: Context, itemId: String): Details {
         val answer = request(context, "$LIBRARY/content/$itemId")
-        if (answer.code == 401 || answer.code == 403) throw SessionExpired()
-        if (!answer.ok) throw IllegalStateException("Humble answered ${answer.code} for an item page")
+        requireAccepted(answer, "an item page") { signedOut(context) }
+        if (!answer.ok) throw IllegalStateException("Humble answered ${answer.described} for an item page")
         val item = HumbleFlight.objectAfter(HumbleFlight.pageData(answer.text), "\"userLibraryItem\":")
         val variants = HumbleVariant.fromItem(item)
         if (variants.isNotEmpty()) runCatching { actionId(context, SIGNED_ACTION) { answer.text } }
@@ -173,6 +182,7 @@ internal object HumbleApi {
         val payload = withAction(context, SIGNED_ACTION, { text(context, url) }) { id ->
             val answer = request(context, url, "POST", JSONArray().put(JSONArray().put(itemId)).toString().toByteArray(), "text/plain;charset=UTF-8",
                 mapOf("Next-Action" to id, "Accept" to "text/x-component"))
+            requireAccepted(answer, "download links") { signedOut(context) }
             (HumbleFlight.payload(answer.text) as? JSONObject)?.takeIf { it.has("ok") || it.has("code") }
         }
         if (payload.optString("code") == "not_authenticated") throw SessionExpired()
@@ -204,7 +214,9 @@ internal object HumbleApi {
         if (sort != null && sort != "bestselling") fields += "sort" to sort
         val payload = runCatching {
             withAction(context, SEARCH_ACTION, { text(null, STORE) }) { id ->
-                (HumbleFlight.payload(formAction(null, STORE, id, JSONObject().put("success", false), fields).text) as? JSONObject)?.takeIf { it.optBoolean("success") }
+                val answer = formAction(null, STORE, id, JSONObject().put("success", false), fields)
+                requireAccepted(answer, "the store search") { false }
+                (HumbleFlight.payload(answer.text) as? JSONObject)?.takeIf { it.optBoolean("success") }
             }
         }.onFailure { StoresState.logLine("Humble: store search failed: ${it.javaClass.simpleName} ${it.message.orEmpty().take(120)}") }.getOrNull() ?: return null
         val products = payload.optJSONArray("products") ?: return null
