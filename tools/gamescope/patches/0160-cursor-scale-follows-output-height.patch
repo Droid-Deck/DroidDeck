@@ -1,24 +1,17 @@
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
-@@ -2340,8 +2341,15 @@ void MouseCursor::GetDesiredSize( int& nWidth, int &nHeight )
+@@ -2340,8 +2340,8 @@ void MouseCursor::GetDesiredSize( int& nWidth, int &nHeight )
  {
-+	extern int g_nPreferredOutputHeight;
- 	int nSize = g_nBaseCursorScale;
+	int nSize = g_nBaseCursorScale;
  	if ( g_nCursorScaleHeight > 0 )
  	{
 -		nSize = nSize * floor(g_nOutputHeight / (float)g_nCursorScaleHeight);
-+		int nCursorScaleHeight = g_nCursorScaleHeight;
-+		if ( g_nPreferredOutputHeight > 0 && g_nOutputHeight > 0 )
-+		{
-+			nCursorScaleHeight = std::max( 1, static_cast<int>(
-+				g_nCursorScaleHeight * (double)g_nOutputHeight / g_nPreferredOutputHeight ) );
-+		}
-+		nSize = static_cast<int>( floor( nSize * ( g_nOutputHeight / (double)nCursorScaleHeight ) ) );
++		nSize = static_cast<int>( floor( nSize * ( g_nOutputHeight / (double)g_nCursorScaleHeight ) ) );
  		nSize = std::clamp( nSize, g_nBaseCursorScale, 256 );
  	}
  
-@@ -2381,6 +2387,5 @@ void MouseCursor::paint(steamcompmgr_win_t *window, steamcompmgr_win_t *fit, struct FrameInfo_t *frameInfo)
+@@ -2381,6 +2381,5 @@ void MouseCursor::paint(steamcompmgr_win_t *window, steamcompmgr_win_t *fit, struct FrameInfo_t *frameInfo)
  		GetDesiredSize( nDesiredWidth, nDesiredHeight );
  		cursor_scale = nDesiredHeight / (float)m_texture->contentHeight();
  	}

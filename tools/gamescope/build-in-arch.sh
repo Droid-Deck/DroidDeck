@@ -80,6 +80,7 @@ if [ -n "$MISSING" ]; then echo "ERROR: not in the runtime:$MISSING"; exit 3; fi
 LC_ALL=C grep -aFq 'GAMESCOPE_DROIDDECK_PRODUCER_ACQUIRE' out/usr/local/bin/gamescope
 mkdir -p out/usr/local/share/droiddeck
 printf 'droiddeck-producer-acquire-v1\n' > out/usr/local/share/droiddeck/gamescope-producer-acquire-v1
+printf 'droiddeck-cursor-scale-height-v1\n' > out/usr/local/share/droiddeck/gamescope-cursor-scale-height-v1
 (cd out && tar --use-compress-program='zstd -19' -cf ../gamescope.tzst usr)
 sha256sum gamescope.tzst | tee gamescope.tzst.sha256
 ls -l gamescope.tzst out/usr/local/bin/gamescope

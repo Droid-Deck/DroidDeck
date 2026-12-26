@@ -2394,6 +2394,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onAirTriggerLed = menuOnAirTriggerLed,
             onControllerSize = menuOnControllerSize,
             cursorSizePercent = cursorSizePercent,
+            cursorSizeAvailable = SessionPrefs.cursorSizeAvailable(this@SessionActivity),
             onCursorSizePercent = { percent ->
                 SessionPrefs.setCursorSizePercent(this@SessionActivity, percent)
                 cursorSizePercent = percent

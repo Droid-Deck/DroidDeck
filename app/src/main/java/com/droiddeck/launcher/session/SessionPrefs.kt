@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.annotation.StringRes
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.TextureFiltering
 import com.droiddeck.launcher.core.ZramSupport
@@ -1372,6 +1373,9 @@ object SessionPrefs {
     }
 
     private val CURSOR_SIZE_PERCENT_OPTIONS = setOf(100, 150, 200, 300)
+
+    fun cursorSizeAvailable(context: Context): Boolean =
+        !(DeviceSupport.switchTegra() && steamClientArch(context) == "arm64")
 
     fun cursorSizePercent(context: Context): Int =
         prefs(context).getInt("cursorSizePercent", 100).takeIf { it in CURSOR_SIZE_PERCENT_OPTIONS } ?: 100
