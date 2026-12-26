@@ -16,6 +16,9 @@ Steam on the desktop). The app installs it into `files/linuxfs` and runs it unde
   It also skips `pre_sync_transfer_barrier()` on images already released to
   `VK_QUEUE_FAMILY_FOREIGN_EXT`, so unbinding a presented DRI3 backbuffer on tiled GPUs does not
   clear its foreign-queue state before the compositor's scanout release fence is imported.
+  Leon Seemann's upstream Zink fix (Mesa 6abefa5177) picks a new pipeline when only the vertex layout
+  changes. Without it, OpenGL programs lose their text on drivers that do not offer Zink
+  `VK_EXT_vertex_input_dynamic_state`.
 - The runtime's built-in Vulkan driver is DroidDeck's DD-Turnip Linux build (`DD_TURNIP_URL` and
   `DD_TURNIP_SHA256` in `base.env`): Ubuntu's Turnip is diverted to `libvulkan_freedreno.so.distrib`
   because it lacks the Adreno 8xx fixes. Zink, EGL and llvmpipe stay Ubuntu's.

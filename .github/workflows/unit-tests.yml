@@ -27,8 +27,9 @@ permissions:
   contents: read
   actions: read
 
+# A version bump is what gets released, so a later push must not cancel its run.
 concurrency:
-  group: unit-tests-${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.run_id }}
+  group: "unit-tests-${{ github.event.pull_request.number || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore: bump version') && 'main') || github.run_id }}"
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:

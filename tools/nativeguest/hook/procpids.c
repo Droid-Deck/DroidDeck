@@ -20,6 +20,7 @@ static int proc_pids_on(void) {
 #ifndef DDNATV_HOST_TEST
 // files.c: a status file's ids as the reader is shown them outside a restored session
 static void proc_status_as_root(char *text, size_t *len);
+static const char *rewrite_path(const char *path, char *buffer, size_t bufsize);
 // files.c: to the kernel past the hook's own syscall(), whose openat would take a real id for an old one
 static long call_orig_syscall(long number, unsigned long a1, unsigned long a2, unsigned long a3, unsigned long a4, unsigned long a5, unsigned long a6);
 #else
@@ -165,6 +166,78 @@ static size_t proc_pid_text(int kind, const char *in, size_t len, char *out, siz
     return used;
 }
 
+static int write_proc_copy(int fd, const char *text, size_t len) {
+    for (size_t written = 0; written < len;) {
+        ssize_t n = (ssize_t)syscall(SYS_write, fd, text + written, len - written);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return -1;
+        written += (size_t)n;
+    }
+    return 0;
+}
+
+// Android's policy can refuse an app every open of a memfd: the copy is then a file removed at once.
+static int readonly_proc_file(const char *text, size_t len, int flags) {
+    static unsigned int count;
+    char name[64], real[PATH_MAX];
+    snprintf(name, sizeof(name), "/dev/shm/.ddnatv-proc-%d-%u", (int)syscall(SYS_getpid),
+             __atomic_fetch_add(&count, 1, __ATOMIC_RELAXED));
+    const char *path = rewrite_path(name, real, sizeof(real));
+    int wr = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)path,
+                                    O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600, 0, 0);
+    if (wr < 0) return -2;
+    int rd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)path,
+                                    O_RDONLY | (flags & (O_CLOEXEC | O_NONBLOCK)), 0, 0, 0);
+    call_orig_syscall(SYS_unlinkat, (unsigned long)AT_FDCWD, (unsigned long)path, 0, 0, 0, 0);
+    int failed = write_proc_copy(wr, text, len);
+    syscall(SYS_close, wr);
+    if (rd >= 0 && failed) {
+        syscall(SYS_close, rd);
+        rd = -1;
+    }
+    return rd < 0 ? -2 : rd;
+}
+
+static int readonly_proc_copy(const char *name, const char *text, size_t len, int flags) {
+    static int refused;
+    if (__atomic_load_n(&refused, __ATOMIC_RELAXED)) return readonly_proc_file(text, len, flags);
+    int mfd = (int)syscall(SYS_memfd_create, name, MFD_CLOEXEC);
+    if (mfd < 0) return -2;
+    if (write_proc_copy(mfd, text, len) != 0) {
+        syscall(SYS_close, mfd);
+        return -2;
+    }
+    // Chromium checks O_ACCMODE on the copy before it shares a renderer's status over Mojo.
+    char link[48];
+    snprintf(link, sizeof(link), "/proc/thread-self/fd/%d", mfd);
+    int rd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)link,
+                                    O_RDONLY | (flags & (O_CLOEXEC | O_NONBLOCK)), 0, 0, 0);
+    int denied = rd < 0 && errno == EACCES;
+    syscall(SYS_close, mfd);
+    if (denied) {
+        __atomic_store_n(&refused, 1, __ATOMIC_RELAXED);
+        return readonly_proc_file(text, len, flags);
+    }
+    return rd < 0 ? -2 : rd;
+}
+
+// A relative name can contain a saved pid. Opening it again in the kernel could select another process.
+static int finish_proc_read(int fd, const char *name, const char *text, size_t len, int flags) {
+    int copy = len ? readonly_proc_copy(name, text, len, flags) : -2;
+    if (copy >= 0) {
+        // The original open reserved the lowest free descriptor, possibly stdin.
+        long result = call_orig_syscall(SYS_dup3, copy, fd, flags & O_CLOEXEC, 0, 0, 0);
+        syscall(SYS_close, copy);
+        if (result == fd) return fd;
+    }
+    if (syscall(SYS_lseek, fd, 0, SEEK_SET) == 0 &&
+        ((flags & O_CLOEXEC) || syscall(SYS_fcntl, fd, F_SETFD, 0) == 0)) return fd;
+    int saved = errno;
+    syscall(SYS_close, fd);
+    errno = saved;
+    return -1;
+}
+
 // A process's stat or status file in old ids, in a memory file; -2 when path is no such file, nothing
 // is translated here, or it is opened for writing. [real_ids]: the ids in path are the kernel's already.
 static int open_proc_pid_file(const char *path, int flags, int real_ids) {
@@ -174,7 +247,8 @@ static int open_proc_pid_file(const char *path, int flags, int real_ids) {
     if (!kind || (flags & O_ACCMODE) != O_RDONLY || (flags & (O_DIRECTORY | O_PATH)) || !proc_pids_on()) return -2;
     char real_path[PATH_MAX];
     const char *real = real_ids ? NULL : proc_pid_path(path, real_path, sizeof(real_path));
-    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)(real ? real : path), O_RDONLY | O_CLOEXEC, 0, 0, 0);
+    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)(real ? real : path),
+                                    O_RDONLY | O_CLOEXEC | (flags & O_NONBLOCK), 0, 0, 0);
     if (fd < 0) return -1;
     char in[8192], out[8448];
     size_t len = 0;
@@ -184,29 +258,14 @@ static int open_proc_pid_file(const char *path, int flags, int real_ids) {
         len += (size_t)n;
         if (len >= sizeof(in) - 1) break;
     }
-    syscall(SYS_close, fd);
     size_t used = proc_pid_text(kind, in, len, out, sizeof(out) - 1);
-    if (!used) return -2;
 #ifndef DDNATV_HOST_TEST
-    if (kind == 2) {
+    if (kind == 2 && used) {
         out[used] = '\0';
         proc_status_as_root(out, &used);
     }
 #endif
-    int mfd = (int)syscall(SYS_memfd_create, kind == 1 ? "stat" : "status", (flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
-    if (mfd < 0) return -2;
-    for (size_t written = 0; written < used;) {
-        ssize_t n = (ssize_t)syscall(SYS_write, mfd, out + written, used - written);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) {
-            // a record cut short is no record: the kernel's own file is opened instead
-            syscall(SYS_close, mfd);
-            return -2;
-        }
-        written += (size_t)n;
-    }
-    syscall(SYS_lseek, mfd, 0, SEEK_SET);
-    return mfd;
+    return finish_proc_read(fd, kind == 1 ? "stat" : "status", out, used, flags);
 }
 
 // open_proc_pid_file() for name relative to dirfd: the directory's own ids are the kernel's, an id that
@@ -218,7 +277,7 @@ static int open_proc_pid_file_at(int dirfd, const char *name, int flags) {
     base = base ? base + 1 : name;
     if ((strcmp(base, "stat") != 0 && strcmp(base, "status") != 0) || !proc_pids_on()) return -2;
     char link[48], path[PATH_MAX];
-    snprintf(link, sizeof(link), "/proc/self/fd/%d", dirfd);
+    snprintf(link, sizeof(link), "/proc/thread-self/fd/%d", dirfd);
     long n = call_orig_syscall(SYS_readlinkat, (unsigned long)AT_FDCWD, (unsigned long)link, (unsigned long)path, sizeof(path) - 1, 0, 0);
     if (n <= 0) return -2;
     path[n] = '\0';

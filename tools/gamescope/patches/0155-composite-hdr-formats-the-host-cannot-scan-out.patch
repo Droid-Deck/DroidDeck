@@ -1,0 +1,99 @@
+--- a/src/Backends/WaylandBackend.cpp
++++ b/src/Backends/WaylandBackend.cpp
+@@ -1044,13 +1044,15 @@ namespace gamescope
+         , m_pHostBuffer  { pHostBuffer }
+         , m_nDmabufFd    { nDmabufFd }
+     {
+-        wl_buffer_add_listener( pHostBuffer, &s_BufferListener, this );
++        if ( pHostBuffer )
++            wl_buffer_add_listener( pHostBuffer, &s_BufferListener, this );
+     }
+ 
+     CWaylandFb::~CWaylandFb()
+     {
+         // I own the pHostBuffer.
+-        wl_buffer_destroy( m_pHostBuffer );
++        if ( m_pHostBuffer )
++            wl_buffer_destroy( m_pHostBuffer );
+         m_pHostBuffer = nullptr;
+         if ( m_nDmabufFd >= 0 )
+             close( m_nDmabufFd );
+@@ -1198,6 +1200,12 @@ namespace gamescope
+         }
+     }
+ 
++    static bool LayerNeedsComposite( const FrameInfo_t::Layer_t &layer )
++    {
++        return layer.tex != nullptr && layer.tex->GetBackendFb() != nullptr &&
++            !static_cast<CWaylandFb *>( layer.tex->GetBackendFb()->EnsureImported() )->GetHostBuffer();
++    }
++
+     int CWaylandConnector::Present( const FrameInfo_t *pFrameInfo, bool bAsync )
+     {
+         droiddeck::frame_trace::Record( droiddeck::frame_trace::Event::OutputPresent );
+@@ -1233,6 +1241,8 @@ namespace gamescope
+             bNeedsFullComposite |= g_bColorSliderInUse;
+             bNeedsFullComposite |= pFrameInfo->bFadingOut;
+             bNeedsFullComposite |= !g_reshade_effect.empty();
++            for ( int i = 0; i < pFrameInfo->layers.count(); i++ )
++                bNeedsFullComposite |= LayerNeedsComposite( pFrameInfo->layers.get( i ) );
+ 
+             if ( g_bOutputHDREnabled )
+                 bNeedsFullComposite |= g_bHDRItmEnable;
+@@ -2437,6 +2447,9 @@ namespace gamescope
+ 
+     OwningRc<IBackendFb> CWaylandBackend::ImportDmabufToBackend( wlr_dmabuf_attributes *pDmaBuf )
+     {
++        if ( UsesModifiers() && !SupportsFormat( pDmaBuf->format ) )
++            return new CWaylandFb{ this, nullptr };
++
+         zwp_linux_buffer_params_v1 *pBufferParams = zwp_linux_dmabuf_v1_create_params( m_pLinuxDmabuf );
+         if ( !pBufferParams )
+         {
+--- /dev/null
++++ b/src/composite_only_format.h
+@@ -0,0 +1,13 @@
++#pragma once
++
++#include <cstdint>
++#include <drm_fourcc.h>
++
++template <typename HostSupports>
++static inline bool composite_only_format( uint32_t uFormat, HostSupports &&hostSupports )
++{
++	const bool bHDRFormat = uFormat == DRM_FORMAT_ABGR16161616F || uFormat == DRM_FORMAT_XBGR16161616F ||
++		uFormat == DRM_FORMAT_ARGB2101010 || uFormat == DRM_FORMAT_XRGB2101010;
++	const bool bHostTakes10Bit = hostSupports( DRM_FORMAT_XBGR2101010 ) || hostSupports( DRM_FORMAT_XRGB2101010 );
++	return bHDRFormat && bHostTakes10Bit && !hostSupports( uFormat );
++}
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -40,6 +40,7 @@
+ #include "wlr_end.hpp"
+ 
+ #include "rendervulkan.hpp"
++#include "composite_only_format.h"
+ #include "main.hpp"
+ #include "steamcompmgr.hpp"
+ #include "log.hpp"
+@@ -3119,6 +3120,11 @@ static bool is_image_format_modifier_supported(VkFormat format, uint32_t drmForm
+   return res == VK_SUCCESS;
+ }
+ 
++static bool vulkan_format_is_composite_only( uint32_t drmFormat )
++{
++	return composite_only_format( drmFormat, []( uint32_t uFormat ) { return GetBackend()->SupportsFormat( uFormat ); } );
++}
++
+ bool vulkan_init_format(VkFormat format, uint32_t drmFormat)
+ {
+ 	// First, check whether the Vulkan format is supported
+@@ -3208,7 +3214,7 @@ bool vulkan_init_format(VkFormat format, uint32_t drmFormat)
+ 			// The deferred backend exposes all sample-able formats as supported modifiers.
+ 			if ( !g_bAllowDeferredBackend )
+ 			{
+-				if ( GetBackend()->UsesModifiers() && !gamescope::Algorithm::Contains( GetBackend()->GetSupportedModifiers( drmFormat ), modifier ) )
++				if ( GetBackend()->UsesModifiers() && !vulkan_format_is_composite_only( drmFormat ) && !gamescope::Algorithm::Contains( GetBackend()->GetSupportedModifiers( drmFormat ), modifier ) )
+ 					continue;
+ 			}
+ 

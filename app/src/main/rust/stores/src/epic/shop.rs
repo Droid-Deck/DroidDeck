@@ -254,6 +254,71 @@ pub fn wall_art(promotion_list: &[Value]) -> Vec<String> {
         .collect()
 }
 
+const STORE_URL_QUERY: &str = "query($ns: String!, $country: String!) { Catalog { catalogOffers(namespace: $ns, locale: \"en-US\", params: { count: 10, country: $country }) { elements { id offerType productSlug items { id } catalogNs { mappings(pageType: \"productHome\") { pageSlug pageType } } } } } }";
+
+fn mapped_home_slug(el: &Value) -> Option<String> {
+    el.pointer("/catalogNs/mappings")
+        .and_then(|m| m.as_array())
+        .and_then(|m| m.iter().find(|x| net::str_of(x, "pageType") == "productHome"))
+        .map(|x| net::str_of(x, "pageSlug").trim().to_string())
+        .filter(|s| !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || c.is_control()))
+}
+
+fn has_item_id(el: &Value, catalog_item_id: &str) -> bool {
+    !catalog_item_id.is_empty()
+        && el.get("items")
+            .and_then(|i| i.as_array())
+            .is_some_and(|a| a.iter().any(|item| net::str_of(item, "id") == catalog_item_id))
+}
+
+pub fn pick_store_slug(elements: &[Value], catalog_item_id: &str) -> Option<String> {
+    let pick = |el: &Value| {
+        let slug = store_slug(el);
+        let slug = slug.trim();
+        if slug.is_empty() || slug.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            None
+        } else {
+            Some(slug.to_string())
+        }
+    };
+    elements
+        .iter()
+        .find(|el| has_item_id(el, catalog_item_id))
+        .and_then(pick)
+        .or_else(|| elements.iter().find(|el| net::str_of(el, "offerType") == "BASE_GAME").and_then(pick))
+        .or_else(|| elements.iter().find_map(mapped_home_slug))
+        .or_else(|| elements.iter().find_map(pick))
+}
+
+pub fn store_url(namespace: &str, catalog_item_id: &str, country: &str) -> Value {
+    let ns = namespace.trim();
+    if ns.is_empty() {
+        return json!({});
+    }
+    let country = country_code(country);
+    let body = json!({
+        "query": STORE_URL_QUERY,
+        "variables": { "ns": ns, "country": country },
+    })
+    .to_string();
+    let reply = match net::send(
+        Request::post(GRAPHQL_URL, Body::Json(body))
+            .agent(net::EPIC_LAUNCHER_USER_AGENT)
+            .read_timeout(Duration::from_secs(15)),
+    ) {
+        Ok(r) if r.ok() => r,
+        _ => return json!({}),
+    };
+    let elements = reply
+        .json()
+        .and_then(|a| a.pointer("/data/Catalog/catalogOffers/elements").and_then(|e| e.as_array()).cloned())
+        .unwrap_or_default();
+    match pick_store_slug(&elements, catalog_item_id.trim()) {
+        Some(slug) => json!({ "slug": slug, "url": format!("https://store.epicgames.com/en-US/p/{slug}") }),
+        None => json!({}),
+    }
+}
+
 pub fn shelves(country: &str) -> Value {
     let country = country_code(country);
     let now = now_stamp();
@@ -350,5 +415,31 @@ mod tests {
         let q = shelf_query(Shelf::Deals, "DE", "x");
         assert!(q.contains("onSale: true") && q.contains("sortBy: \"currentPrice\"") && q.contains("country: \"DE\""));
         assert!(shelf_query(Shelf::New, "US", "2026-01-01T00:00:00.000Z").contains("releaseDate: \"[,2026-01-01T00:00:00.000Z]\""));
+    }
+
+    #[test]
+    fn picks_canonical_store_slug_from_namespace_offers() {
+        let offers = vec![
+            json!({
+                "id": "dlc1", "offerType": "DLC", "productSlug": null,
+                "items": [{"id": "cat-dlc"}],
+                "catalogNs": {"mappings": [{"pageType": "productHome", "pageSlug": "alan-wake-2"}]}
+            }),
+            json!({
+                "id": "base", "offerType": "BASE_GAME", "productSlug": "alan-wake-2/home",
+                "items": [{"id": "cat-base"}],
+                "catalogNs": {"mappings": [{"pageType": "productHome", "pageSlug": "alan-wake-2"}]}
+            }),
+            json!({
+                "id": "ed", "offerType": "EDITION", "productSlug": "alan-wake-2/deluxe-edition",
+                "items": [{"id": "cat-deluxe"}],
+                "catalogNs": {"mappings": []}
+            }),
+        ];
+        assert_eq!(pick_store_slug(&offers, "cat-deluxe").as_deref(), Some("alan-wake-2/deluxe-edition"));
+        assert_eq!(pick_store_slug(&offers, "cat-base").as_deref(), Some("alan-wake-2"));
+        assert_eq!(pick_store_slug(&offers, "unknown").as_deref(), Some("alan-wake-2"));
+        assert_eq!(pick_store_slug(&offers[0..1], "").as_deref(), Some("alan-wake-2"));
+        assert_eq!(pick_store_slug(&[json!({"id": "x", "productSlug": "null", "catalogNs": {}})], ""), None);
     }
 }

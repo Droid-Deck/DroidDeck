@@ -1,0 +1,167 @@
+#!/usr/bin/python3
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import stat
+import subprocess
+import sys
+import time
+
+BIN = "/usr/local/bin"
+HOME = os.environ.get("HOME") or "/root"
+READY_WAIT = 600
+ANSWER_WAIT = 30
+# Steam reads the name, icon and arguments from the path itself, as for steam://addnonsteamgame.
+ADD = """(async () => {
+  const apps = globalThis.SteamClient?.Apps;
+  if (!globalThis.appStore?.m_bIsInitialized || typeof apps?.AddShortcut !== 'function') return 'not ready';
+  return await apps.AddShortcut(%s, %s, '', '');
+})()"""
+
+
+class Failed(Exception):
+    pass
+
+
+def tool(name):
+    return runpy.run_path(os.path.join(BIN, name))
+
+
+def say(title, body, icon="dialog-error"):
+    print("steamos-add-to-steam: %s: %s" % (title, body), file=sys.stderr, flush=True)
+    tool("droiddeck-open")["notify"](title, body, icon)
+
+
+def check(path):
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            raise Failed("Unsupported file type.")
+        path.encode("utf-8")
+    except OSError:
+        raise Failed("File not found.")
+    except UnicodeEncodeError:
+        raise Failed("Steam cannot read this file name.")
+    opener = tool("droiddeck-open")
+    if path.lower().endswith(".desktop"):
+        if b"[Desktop Entry]" not in opener["head"](path, 1 << 16):
+            raise Failed("Unsupported file type.")
+        return
+    what = opener["kind"](path)
+    if what is None or (what == "windows" and opener["head"](path, 2) != b"MZ"):
+        raise Failed("Unsupported file type.")
+    if what != "windows" and not os.access(path, os.X_OK):
+        raise Failed("The file is not executable.")
+
+
+def title(path):
+    name = os.path.basename(path).encode("utf-8", "replace").decode()
+    if not name.lower().endswith(".desktop"):
+        return name
+    try:
+        text = Path(path).read_text("utf-8", "replace")
+    except OSError:
+        return name
+    group = None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            group = line
+        elif group == "[Desktop Entry]":
+            key, _, value = line.partition("=")
+            if key.strip() == "Name" and value.strip():
+                return value.strip()
+    return name
+
+
+def client():
+    home = HOME
+    if os.environ.get("DD_STEAM_CLIENT_ARCH") == "x86_64":
+        home = os.environ.get("DD_X64_HOME") or os.path.join(HOME, ".droiddeck-x64")
+    try:
+        pid = int(Path(home, ".steam/steam.pid").read_text())
+        if pid <= 0:
+            return None
+        os.kill(pid, 0)
+        return pid if stat.S_ISFIFO(os.stat(os.path.join(home, ".steam/steam.pipe")).st_mode) else None
+    except (OSError, ValueError, OverflowError):
+        return None
+
+
+def devtools(pid):
+    """The agent's DevTools folder. One without a port makes the agent use DD_CDP_PORT."""
+    try:
+        for entry in Path("/proc/%d/environ" % pid).read_bytes().split(b"\0"):
+            if entry.startswith(b"DD_CDP_PORT="):
+                os.environ["DD_CDP_PORT"] = entry.partition(b"=")[2].decode("ascii", "replace")
+                return Path(os.devnull)
+    except OSError:
+        pass
+    return Path(os.environ.get("DD_LAUNCH_DIR") or os.devnull) / "agent"
+
+
+def add(path, agent):
+    name = os.path.splitext(os.path.basename(path))[0]
+    launcher = None
+    if client() is None:
+        if os.environ.get("DD_DESKTOP") != "1":
+            raise Failed("Steam is not running.")
+        launcher = subprocess.Popen([os.path.join(BIN, "droiddeck-steam-launch"), "desktop"],
+                                    stdin=subprocess.DEVNULL, start_new_session=True)
+    waiting = False
+    deadline = time.monotonic() + READY_WAIT
+    while time.monotonic() < deadline:
+        pid = client()
+        if pid is None and launcher is not None and launcher.poll() is not None:
+            raise Failed("Steam did not start.")
+        try:
+            ready = pid is not None and agent["steam_ready"](devtools(pid))
+        except (agent["AgentError"], OSError, ValueError):
+            ready = False
+        if ready:
+            # Never repeated: Steam may have added the shortcut even when its answer is lost.
+            try:
+                added = agent["cdp_eval"](devtools(pid), ADD % (json.dumps(name), json.dumps(path)),
+                                          timeout=ANSWER_WAIT).get("value")
+            except (agent["AgentError"], OSError, ValueError) as error:
+                print("steamos-add-to-steam: %s" % error, file=sys.stderr, flush=True)
+                if getattr(error, "code", None) == "JS_EXCEPTION":
+                    raise Failed("Steam could not add it.")
+                raise Failed("Steam did not answer. Check your library before trying again.")
+            if added != "not ready":
+                if type(added) is not int or added == 0:
+                    raise Failed("Steam could not add it.")
+                return
+        if not waiting:
+            waiting = True
+            say("Waiting for Steam", "%s will be added when Steam is ready." % title(path), "steam")
+        time.sleep(1)
+    raise Failed("Steam was not ready.")
+
+
+def main(argv):
+    if argv and argv[0] == "-ui":
+        argv = argv[1:]
+    if len(argv) != 1 or argv[0] in ("-h", "--help"):
+        print("Usage: steamos-add-to-steam [-ui] <path>")
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    path = os.path.realpath(argv[0])
+    name = os.path.basename(path).encode("utf-8", "replace").decode()
+    try:
+        check(path)
+        name = title(path)
+        cache = os.path.join(HOME, ".cache", "droiddeck")
+        os.makedirs(cache, exist_ok=True)
+        with open(os.path.join(cache, "add-to-steam.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            add(path, tool("droiddeck-agent"))
+    except (Failed, OSError) as error:
+        say("Could not add %s to Steam" % name, str(error))
+        return 1
+    say("Added to Steam", name, "steam")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

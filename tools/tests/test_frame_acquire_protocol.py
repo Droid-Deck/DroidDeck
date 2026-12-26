@@ -42,7 +42,7 @@ void wl_list_init(struct wl_list *list) { list->prev = list->next = list; }
 void wl_list_remove(struct wl_list *list) { (void)list; }
 struct wl_listener { struct wl_list link; void (*notify)(struct wl_listener *, void *); };
 struct wl_client { int identity; };
-struct wl_resource { struct wl_client *owner; void *data; int type; unsigned error; };
+struct wl_resource { struct wl_client *owner; void *data; int type; unsigned error; int version; };
 struct surface {
     struct wl_resource *pending_buffer;
     struct wl_listener pending_buffer_destroy;
@@ -53,6 +53,7 @@ static int wl_surface_interface, surface_impl;
 static int peer_allowed=1;
 static int frame_acquire_peer_allowed(const struct wl_client *c, bool verify_exec, bool bind) { (void)c; (void)verify_exec; (void)bind; return peer_allowed; }
 static struct wl_client *wl_resource_get_client(struct wl_resource *r) { return r->owner; }
+static int wl_resource_get_version(struct wl_resource *r) { return r->version; }
 static void *wl_resource_get_user_data(struct wl_resource *r) { return r->data; }
 static int wl_resource_instance_of(struct wl_resource *r, const void *iface, const void *impl) {
     assert(iface == &wl_surface_interface && impl == &surface_impl);
@@ -97,7 +98,7 @@ static void closed(int fd) {
 int main(void) {
     struct wl_client client={1}, unrelated={2};
     struct surface s={0};
-    struct wl_resource manager={.owner=&client}, surf={.owner=&client,.data=&s,.type=1};
+    struct wl_resource manager={.owner=&client,.version=1}, surf={.owner=&client,.data=&s,.type=1};
     struct wl_resource buf={.owner=&client,.type=2}, other={.owner=&client,.type=2};
     struct wl_resource wrong_owner={.owner=&unrelated,.type=2}, not_dmabuf={.owner=&client,.type=3};
     int fd=transmit_fd();
@@ -131,7 +132,16 @@ int main(void) {
         frame_acquire_set(&client,&manager,&surf,&buf,fd);
         assert(manager.error == 3 && !s.pending_frame_acquire.fd_plus_one); closed(fd);
     }
-    manager.error=0; query_result=0; query_status=1;
+    /* A writer that is not done yet is welcome from version 2 on, a failed one never. */
+    manager.version=2; manager.error=0; query_result=0; query_status=0;
+    fd=transmit_fd();
+    frame_acquire_set(&client,&manager,&surf,&buf,fd);
+    assert(!manager.error && s.pending_frame_acquire.fd_plus_one==fd+1);
+    surface_attach(&client,&surf,&buf,0,0); closed(fd);
+    query_status=-5; fd=transmit_fd();
+    frame_acquire_set(&client,&manager,&surf,&buf,fd);
+    assert(manager.error==3 && !s.pending_frame_acquire.fd_plus_one); closed(fd);
+    manager.error=0; query_status=1;
     fd=transmit_fd();
     frame_acquire_set(&client,&manager,&surf,&buf,fd);
     assert(!manager.error);

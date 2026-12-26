@@ -45,9 +45,9 @@ object DeviceReport {
         SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(it))
     }
 
-    fun write(context: Context, target: File, mode: String) {
+    fun write(context: Context, target: File, mode: String, active: ActiveSuspend? = null) {
         try {
-            target.writeText(build(context, mode))
+            target.writeText(build(context, mode, active))
         } catch (e: Exception) {
             Log.w(TAG, "could not write $target", e)
         }
@@ -104,13 +104,16 @@ object DeviceReport {
             if (!description.isNullOrBlank()) append("  ").append(description.trim())
         }
 
-    fun build(context: Context, mode: String): String {
+    /** The background behavior a running session took at its start, which a later edit to the saved choice does not change. */
+    data class ActiveSuspend(val policy: String, val keepDownloads: Boolean)
+
+    fun build(context: Context, mode: String, active: ActiveSuspend? = null): String {
         val b = StringBuilder()
         fun h(title: String) {
             b.append('\n').append(title).append('\n').append("-".repeat(title.length)).append('\n')
         }
         fun k(key: String, value: Any?) {
-            b.append(key.padEnd(24)).append(value ?: "unknown").append('\n')
+            b.append(key.padEnd(maxOf(24, key.length + 1))).append(value ?: "unknown").append('\n')
         }
 
         b.append("DroidDeck session report\n")
@@ -239,6 +242,7 @@ object DeviceReport {
         k("Driver mode", SessionPrefs.gpuDriverMode(context) +
             (com.droiddeck.launcher.gpu.DriverPairs.recommendedKey(gpu, com.droiddeck.launcher.gpu.DriverPairs.from(
                 com.droiddeck.launcher.gpu.TurnipReleases.cached(context)))?.let { " (recommended pair: $it)" } ?: ""))
+        com.droiddeck.launcher.DriverMenus.autoNote?.let { k("  automatic pair", it) }
         val turnip = TurnipDriver(context)
         val androidChoice = SessionPrefs.androidDriver(context)
         val displayId = androidChoice.ifEmpty { turnip.autoId() }
@@ -299,6 +303,7 @@ object DeviceReport {
         k("Linux x86 (FEX)", if (com.droiddeck.launcher.runtime.LinuxFex.ready(context)) "ready" else "not set up")
         k("gamescope realtime", SessionPrefs.gamescopeRealtime(context))
         k("pace cores", SessionPrefs.paceCores(context))
+        k("graphics memory limit", SessionPrefs.graphicsMemoryLimitMb(context).let { if (it > 0) "$it MB" else "off" })
         k("guest runtime policy", "native preferred with PRoot fallback")
         k("guest runtime", when (com.droiddeck.launcher.runtime.NativeGuest.sessionMode) {
             true -> "native"
@@ -311,6 +316,12 @@ object DeviceReport {
         k("DirectAudio for games", SessionPrefs.directAudio(context))
         k("Stretch 16:9 to panel", SessionPrefs.stretch16x9(context))
         k("Avoid notch", SessionPrefs.avoidNotch(context))
+        for ((label, m) in listOf("Steam" to SessionService.MODE_STEAM, "Desktop" to SessionService.MODE_DESKTOP)) {
+            k("Background behavior ($label)", active?.takeIf { mode == m }?.policy ?: SessionPrefs.suspendPolicy(context, m))
+        }
+        if (mode == SessionService.MODE_RUN && active != null) k("Background behavior (this program)", active.policy)
+        k("Keep Steam downloads running", active?.takeIf { mode == SessionService.MODE_STEAM }?.keepDownloads
+            ?: SessionPrefs.steamDownloadsInBackground(context))
         k("Return to launcher after a game", SessionPrefs.returnAfterGame(context))
         k("Valve Proton only when needed", SessionPrefs.valveProtonOnDemand(context))
         k("Microphone", SessionPrefs.micEnabled(context))
@@ -318,6 +329,7 @@ object DeviceReport {
         k("Touch mode", SessionPrefs.touchMode(context))
         k("Pen mode", SessionPrefs.penMode(context))
         k("Pen side button", SessionPrefs.penButton(context))
+        k("Pen palm rejection", SessionPrefs.penPalm(context))
         k("Performance HUD", SessionPrefs.hudEnabled(context))
         k("Game storage", when (val g = SessionPrefs.gameStorage(context)) {
             "" -> "automatic (" + (com.droiddeck.launcher.session.GameStorage.effective(context)?.path ?: "no card present") + ")"
@@ -326,7 +338,8 @@ object DeviceReport {
         })
 
         h("Android process limits")
-        k("Phantom proc monitor", PhantomProcessLimit.reportValue(PhantomProcessLimit.read(context)))
+        k("Phantom proc monitor at start", PhantomProcessLimit.reportValue(PhantomProcessLimit.read(context)))
+        k("Phantom proc setting", PhantomProcessLimit.rawValues(context))
 
         h("Device switch files")
         SessionService.envSwitchFile(context)?.takeIf { it.isFile }?.let { f ->

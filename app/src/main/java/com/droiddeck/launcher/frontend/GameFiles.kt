@@ -151,7 +151,10 @@ object GameFiles {
         folder: File,
         games: List<Library.SteamGame>,
         unmounted: Set<String> = emptySet(),
-    ) {
+        library: (Library.SteamGame) -> String? = { null },
+        unrecorded: String? = null,
+        missing: (String) -> Boolean = { false },
+    ): List<String> {
         require(folder.isDirectory) { context.getString(R.string.gfiles_folder_unavailable) }
         val inventory = child(context, folder, INVENTORY)
         val previousRecord = if (inventory.exists()) {
@@ -161,8 +164,13 @@ object GameFiles {
         } else null
         val previous = previousRecord?.getJSONObject("games") ?: JSONObject()
         val previousOrigins = previousRecord?.optJSONObject("origins") ?: JSONObject()
+        val previousLibraries = previousRecord?.optJSONObject("libraries") ?: JSONObject()
         val next = JSONObject()
         val nextOrigins = JSONObject()
+        val nextLibraries = JSONObject()
+        val skipped = ArrayList<String>()
+        val removed = SessionPrefs.removedAddedGames(context)
+            .mapNotNull { SessionPrefs.addedGameStoredAppId(context, it) }.map(EpicClient::gameId).toSet()
         val listedOrigins = hashSetOf<String>()
         val unique = games.distinctBy { it.gameId }.mapNotNull { game ->
             val origin = if (game.library == Library.ADDED) {
@@ -185,6 +193,7 @@ object GameFiles {
             if (!existed || owned) {
                 next.put(file.name, game.gameIdString)
                 if (origin != null) nextOrigins.put(file.name, origin)
+                library(game)?.let { nextLibraries.put(file.name, it) }
             }
             file
         }
@@ -197,16 +206,24 @@ object GameFiles {
                     val retained = exports.any { java.nio.file.Files.isSameFile(it.toPath(), file.toPath()) }
                     // A legacy shortcut's encoded ID identifies its owner. A numeric Steam ID alone does not.
                     val origin = previousOrigins.opt(name) as? String ?: id
-                    if (!retained && id !in listedIds && origin in unmounted && origin !in listedOrigins) {
+                    val home = previousLibraries.optString(name).ifEmpty { unrecorded.orEmpty() }
+                    val away = origin in unmounted || (home.isNotEmpty() && origin !in removed && missing(home))
+                    if (!retained && id !in listedIds && origin !in listedOrigins && away) {
                         next.put(name, id)
                         nextOrigins.put(name, origin)
+                        if (home.isNotEmpty()) nextLibraries.put(name, home)
+                        skipped.add(name.substringBeforeLast('.'))
                     } else if (!retained) check(file.delete()) { context.getString(R.string.gfiles_remove_failed, name) }
                 }
             }
         }
-        if (previous.toString() != next.toString() || previousOrigins.toString() != nextOrigins.toString()) {
-            write(inventory, JSONObject().put("format", FORMAT).put("games", next).put("origins", nextOrigins).toString())
+        if (previous.toString() != next.toString() || previousOrigins.toString() != nextOrigins.toString() ||
+            previousLibraries.toString() != nextLibraries.toString()
+        ) {
+            val record = JSONObject().put("format", FORMAT).put("games", next).put("origins", nextOrigins).put("libraries", nextLibraries)
+            write(inventory, record.toString())
         }
+        return skipped.sorted()
     }
 
     private fun ours(name: String) = name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)

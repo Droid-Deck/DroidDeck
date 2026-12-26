@@ -20,6 +20,7 @@ object FileOps {
         if (bytes <= 0) return context.getString(R.string.fm_size_zero)
         val units = arrayOf(context.getString(R.string.fm_unit_bytes), "KB", "MB", "GB", "TB")
         val group = (Math.log10(bytes.toDouble()) / Math.log10(1024.0)).toInt().coerceIn(0, units.lastIndex)
+        if (group == 0) return "$bytes " + units[0]
         return String.format(Locale.ENGLISH, "%.2f", bytes / Math.pow(1024.0, group.toDouble())) + " " + units[group]
     }
 
@@ -80,7 +81,12 @@ object FileOps {
             }
             try {
                 var allOk = true
-                src.list()?.forEach { name ->
+                val names = src.list()
+                if (names == null) {
+                    Log.e(TAG, "Failed to read directory: $src")
+                    return false
+                }
+                names.forEach { name ->
                     if (!copyWithProgress(File(src, name), File(dst, name), done, total, progress, isCancelled)) {
                         Log.e(TAG, "Failed to copy: ${File(src, name)}")
                         allOk = false
@@ -152,7 +158,7 @@ object FileOps {
                     }
                 }
                 if (isCancelled()) throw java.util.concurrent.CancellationException("Copy cancelled: $src")
-                Files.move(copied, target.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                FileNames.move(copied.toFile(), target)
             }
             return true
         } catch (e: java.util.concurrent.CancellationException) {

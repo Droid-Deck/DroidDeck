@@ -40,6 +40,8 @@ object LabOverlay {
     private const val STABLE_AFTER_MS = 10_000L
     private const val KEEP_BUILDS = 12
     const val SKIPPED_APP_IMAGE = "app image present"
+    private const val RUNTIME_IMAGES = "cache/oat_primary"
+    private val INSTRUCTION_SETS = listOf("arm64", "arm", "x86_64", "x86")
 
     /** The installed APK's commit; this class always comes from the APK, never from a Lab build. */
     val apkCommit: String = BuildConfig.SOURCE_COMMIT
@@ -59,7 +61,7 @@ object LabOverlay {
     @VisibleForTesting
     internal var openResources: (File) -> Any? = { if (Build.VERSION.SDK_INT >= 30) createLoader(it) else null }
     @VisibleForTesting
-    internal var appImage: (Context) -> Boolean = ::hasAppImage
+    internal var memoryMaps = File("/proc/self/maps")
 
     fun root(context: Context) = File(context.filesDir, "lab")
 
@@ -68,8 +70,8 @@ object LabOverlay {
         active = null
         skipped = null
         promoted = false
+        val root = root(app)
         try {
-            val root = root(app)
             if (mainProcess) promoted = promote(root)
             val dir = File(root, "active")
             val apk = File(dir, "overlay.apk")
@@ -78,9 +80,12 @@ object LabOverlay {
             val info = parse(meta.readText()) ?: return refuse(root, mainProcess, Reason.UNREADABLE)
             if (!madeFor(app, info)) return refuse(root, mainProcess, Reason.OTHER_INSTALL)
             if (Build.VERSION.SDK_INT < 30) return skip("needs Android 11")
-            // Classes in an app image are loaded before attachBaseContext and would ignore the overlay;
-            // dd-lab-build recompiles the app without one (cmd package compile -m verify).
-            if (appImage(app)) return skip(SKIPPED_APP_IMAGE)
+            // Classes in an app image are loaded before attachBaseContext and would ignore the overlay.
+            // dd-lab-build recompiles the app without one (cmd package compile -m verify); ART's own image
+            // is removed here, so the next start can load the build.
+            val image = hasInstalledImage(app) || hasRuntimeImage(app)
+            preventRuntimeImage(app)
+            if (image) return skip(SKIPPED_APP_IMAGE)
             if (mainProcess) {
                 val starts = failedStarts(root) + 1
                 if (starts > MAX_FAILED_STARTS) return refuse(root, true, Reason.DID_NOT_START)
@@ -95,6 +100,8 @@ object LabOverlay {
         } catch (e: Throwable) {
             Log.w(TAG, "Lab build not loaded", e)
             skipped = e.message ?: e.javaClass.simpleName
+        } finally {
+            if (mainProcess && !File(root, "active/overlay.apk").isFile && !File(root, "next").exists()) allowRuntimeImage(app)
         }
     }
 
@@ -151,11 +158,12 @@ object LabOverlay {
      * Android's background optimization can give the APK an app image again, which keeps a Lab
      * build from loading. Recompiling without one needs a shell, which the caller provides.
      */
-    fun needsRecompile(context: Context) = appImage(context)
+    fun needsRecompile(context: Context) = hasInstalledImage(context)
 
     fun recompileCommand(context: Context) = "cmd package compile -m verify -f ${context.packageName}"
 
     fun restart(context: Context) {
+        if (current(context) != null || pending(context) != null) preventRuntimeImage(context)
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         if (launch != null) context.startActivity(launch)
@@ -212,10 +220,36 @@ object LabOverlay {
         Log.w(TAG, "Lab build not loaded: $reason")
     }
 
-    private fun hasAppImage(context: Context): Boolean {
-        val apk = File(context.applicationInfo.sourceDir)
-        val oat = File(apk.parentFile, "oat")
-        return oat.listFiles().orEmpty().any { File(it, "${apk.nameWithoutExtension}.art").isFile }
+    /** The image Android makes when it optimizes the app. The app may not list `oat`, only test a path in it. */
+    private fun hasInstalledImage(context: Context): Boolean {
+        val oat = File(File(context.applicationInfo.sourceDir).parentFile, "oat")
+        return hasImage(context, oat) || mapsImage(oat.path)
+    }
+
+    /** The image ART (Android 14 and later) writes itself after a start that had no installed one. */
+    private fun hasRuntimeImage(context: Context) =
+        hasImage(context, File(context.dataDir, RUNTIME_IMAGES)) || mapsImage(RUNTIME_IMAGES)
+
+    private fun hasImage(context: Context, folder: File): Boolean {
+        val name = "${File(context.applicationInfo.sourceDir).nameWithoutExtension}.art"
+        return INSTRUCTION_SETS.any { File(folder, "$it/$name").isFile }
+    }
+
+    private fun mapsImage(folder: String): Boolean = runCatching {
+        memoryMaps.useLines { lines -> lines.any { "$folder/" in it && it.removeSuffix(" (deleted)").removeSuffix("]").endsWith(".art") } }
+    }.getOrDefault(false)
+
+    /** Removes ART's own image. A plain file in the folder's place keeps ART from writing another. */
+    private fun preventRuntimeImage(context: Context) {
+        val folder = File(context.dataDir, RUNTIME_IMAGES)
+        if (folder.isFile) return
+        folder.deleteRecursively()
+        folder.parentFile?.mkdirs()
+        runCatching { folder.createNewFile() }.onFailure { Log.w(TAG, "Could not keep ART's app image away", it) }
+    }
+
+    private fun allowRuntimeImage(context: Context) {
+        File(context.dataDir, RUNTIME_IMAGES).takeIf { it.isFile }?.delete()
     }
 
     @RequiresApi(30)

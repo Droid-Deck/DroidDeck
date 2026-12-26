@@ -1,6 +1,7 @@
 """Exercise the text bridge through a real X11 client and Xutf8LookupString."""
 import ctypes
 import ctypes.util
+import json
 import locale
 import os
 import runpy
@@ -21,6 +22,7 @@ from types import SimpleNamespace
 
 HELPER = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/droiddeck-text-input"
 XVFB = shutil.which("Xvfb")
+SHIFT_KEYCODES = (50, 62)
 FOCUS_PROPERTY = b"GAMESCOPE_KEYBOARD_FOCUS_DISPLAY"
 SAMPLE = "中文ABC123，。é😀"
 MAX_TEXT = 65536
@@ -239,16 +241,16 @@ class XTextConsumer:
     def wait_for(self, count, timeout=10):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            with self.lock:
-                if len(self._presses) >= count and len(self._releases) >= count:
-                    return True
+            if min(self.counts()) >= count:
+                return True
             time.sleep(0.01)
-        with self.lock:
-            return len(self._presses) >= count and len(self._releases) >= count
+        return min(self.counts()) >= count
 
     def counts(self):
+        """Presses and releases, Shift not counted."""
         with self.lock:
-            return len(self._presses), len(self._releases)
+            return tuple(sum(code not in SHIFT_KEYCODES for code in codes)
+                         for codes in (self._presses, self._releases))
 
     def press_count(self):
         with self.lock:
@@ -374,13 +376,15 @@ class TextInputTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
         self.log = self.dir / "helper.log"
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
         try:
             self.lib = libx11()
         except OSError as error:
             self.fail("libX11 is missing, so no X11 client can check the bridge: %s" % error)
 
-    def start_display(self):
-        for number in range(90, 140):
+    def start_display(self, numbers=range(90, 140)):
+        for number in numbers:
             path = Path("/tmp/.X11-unix/X%d" % number)
             if path.exists():
                 continue
@@ -388,6 +392,7 @@ class TextInputTest(unittest.TestCase):
                 [XVFB, ":%d" % number, "-screen", "0", "320x240x24", "-nolisten", "tcp"],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.addCleanup(self.stop_display, process)
+            self.server = process
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
                 if path.exists():
@@ -422,16 +427,21 @@ class TextInputTest(unittest.TestCase):
                         "the text bridge %s does not exist; the helper never started" % HELPER)
         env = dict(os.environ)
         env["DISPLAY"] = display
+        # The helper finds xclip through PATH; each test decides whether it exists.
+        env["PATH"] = str(self.bin)
         env.pop("STEAM_GAME_DISPLAY_0", None)
         if game_display is not None:
             env["STEAM_GAME_DISPLAY_0"] = game_display
         stream = open(self.log, "wb")
         self.addCleanup(stream.close)
-        process = subprocess.Popen([sys.executable, str(HELPER), str(socket_path)], env=env,
-                                   stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
+        process = self.launch(socket_path, env, stream)
         self.addCleanup(self.stop_helper, process)
         self.wait_for_socket(process, socket_path)
         return process
+
+    def launch(self, socket_path, env, stream):
+        return subprocess.Popen([sys.executable, str(HELPER), str(socket_path)], env=env,
+                                stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
 
     @staticmethod
     def stop_helper(process):
@@ -531,6 +541,70 @@ class TextInputTest(unittest.TestCase):
         self.assertEqual(consumer.snapshot, consumer.keymap(),
                          "the bridge did not restore the keyboard map")
         self.assertNotIn(SAMPLE.encode(), self.output_bytes(), "the bridge logged the text it typed")
+
+    def provide_xclip(self, output):
+        # Absolute interpreter path: the helper's PATH holds only this folder,
+        # so a shell script could not find cat (or anything else).
+        script = self.bin / "xclip"
+        script.write_text("#!%s\nimport sys\nopen(%r, 'wb').write(sys.stdin.buffer.read())\n"
+                          "open(%r, 'w').write(' '.join(sys.argv[1:]))\n"
+                          % (sys.executable, str(output), str(output) + ".args"))
+        script.chmod(0o755)
+
+    def test_non_ascii_text_is_pasted_into_an_x11_client(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        clipboard = self.dir / "clipboard.txt"
+        self.provide_xclip(clipboard)
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, SAMPLE))
+        self.assertTrue(consumer.wait_for(2),
+                        "the X11 client saw no Ctrl+V for the pasted text")
+        self.assertEqual([37, 55], consumer.press_keycodes(),
+                         "the text must be pasted with Ctrl+V, not typed as keysyms")
+        self.assertEqual([37, 55], consumer.release_keycodes(),
+                         "a key was pressed without its release")
+        self.assertEqual(SAMPLE, clipboard.read_text(),
+                         "the text was not published on the CLIPBOARD selection")
+        self.stop_helper(process)
+        self.assertEqual(consumer.snapshot, consumer.keymap(),
+                         "the bridge changed the keyboard map")
+        self.assertEqual([], consumer.pressed_keys(), "the bridge left keys held down")
+
+    def test_forward_delete_stays_on_the_keycode_path(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        clipboard = self.dir / "clipboard.txt"
+        self.provide_xclip(clipboard)
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "\x7f"),
+                         "the bridge did not accept Forward Delete")
+        self.assertTrue(consumer.wait_for(1),
+                        "the X11 client saw no key press for Forward Delete")
+        self.assertEqual([0xffff], consumer.keysyms(),
+                         "Forward Delete must still reach the client as XK_Delete")
+        self.assertFalse(clipboard.exists(),
+                         "Forward Delete must not be published on the clipboard")
+        self.stop_helper(process)
+
+    def test_controls_in_a_mixed_frame_still_arrive_as_keys(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        clipboard = self.dir / "clipboard.txt"
+        self.provide_xclip(clipboard)
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "中文\r"),
+                         "the bridge did not accept a mixed frame")
+        self.assertTrue(consumer.wait_for(3),
+                        "the X11 client saw no Ctrl+V and Return for the mixed frame")
+        self.assertEqual("中文", clipboard.read_text(),
+                         "only the text run of the frame belongs on the clipboard")
+        self.assertEqual(KEYSYM_RETURN, consumer.keysyms()[-1],
+                         "the newline in a mixed frame must still arrive as XK_Return")
+        self.stop_helper(process)
 
     def test_adjacent_commits_reach_the_client_in_order(self):
         display = self.start_display()
@@ -663,6 +737,30 @@ class TextInputTest(unittest.TestCase):
         self.assertEqual([], consumer.pressed_keys())
         self.assertEqual(consumer.snapshot, consumer.keymap())
 
+    def test_a_mixed_frame_that_does_not_fit_is_refused_before_any_key(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        lowest, width, values = consumer.snapshot
+        modifiers = consumer.modifier_codes()
+        empty = 0
+        for index in range(len(values) // width):
+            keycode = lowest + index
+            if keycode < 8 or keycode > 255 or keycode in modifiers:
+                continue
+            if not any(values[index * width:(index + 1) * width]):
+                empty += 1
+        flood = "\r".join(chr(0x4E00 + offset) for offset in range(empty + 1))
+        self.assertEqual(ACK_FAILED, self.commit(socket_path, flood),
+                         "a frame whose runs need more keysyms than empty rows must be refused")
+        time.sleep(0.5)
+        self.assertEqual(0, consumer.press_count(),
+                         "a refused frame injected keys for its early runs")
+        self.assertEqual(consumer.snapshot, consumer.keymap(),
+                         "a refused frame changed the keyboard map")
+        self.stop_helper(process)
+
     def assert_routing(self, publish):
         main = self.start_display()
         game = self.start_display()
@@ -680,11 +778,194 @@ class TextInputTest(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(0, main_consumer.press_count(), "the text went to both displays")
 
+    def test_the_layout_s_own_keys_type_without_changing_the_keymap(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, display)
+        text = "Merry Christmas 09!?\"'/@#()<>_+~"
+        self.assertEqual(ACK_OK, self.commit(socket_path, text))
+        self.assertTrue(consumer.wait_for(len(text)))
+        self.assertEqual(text, consumer.text())
+        self.assertEqual(consumer.snapshot, consumer.keymap(), "a key of the layout was not used")
+        self.assertEqual([], consumer.pressed_keys(), "the bridge left Shift held")
+
+    def test_a_held_key_stays_held(self):
+        display = self.start_display()
+        xtst = ctypes.CDLL(ctypes.util.find_library("Xtst") or "libXtst.so.6")
+        xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
+                                           ctypes.c_ulong]
+        handle = self.lib.XOpenDisplay(display.encode())
+        self.addCleanup(self.lib.XCloseDisplay, handle)
+        consumer = self.consume(display)
+        xtst.XTestFakeKeyEvent(handle, 25, 1, 0)  # W
+        self.lib.XSync(handle, 0)
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "now"))
+        deadline = time.monotonic() + 10
+        while not consumer.text().endswith("now") and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(consumer.text().endswith("now"), consumer.text())
+        self.assertEqual([25], consumer.pressed_keys())
+        xtst.XTestFakeKeyEvent(handle, 25, 0, 0)
+        self.lib.XSync(handle, 0)
+
+    def test_a_key_pressed_after_the_keys_were_chosen_ends_the_frame(self):
+        for pressed, stays in ((25, True), (50, True), (66, False)):  # W, Shift, Caps Lock
+            with self.subTest(pressed=pressed):
+                display = self.start_display()
+                consumer = self.consume(display)
+                bridge = runpy.run_path(str(HELPER))["XBridge"]()
+                self.addCleanup(bridge.close)
+                state = bridge.state(display)
+                keys = bridge.reserve_text(state, "nowA")
+                bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 1, 0)
+                if not stays:
+                    bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 0, 0)
+                bridge.lib.XSync(state.handle, 0)
+                self.assertFalse(bridge.type_text(state, "nowA", keys))
+                bridge.lib.XSync(state.handle, 0)
+                self.assertEqual({}, state.owned)
+                self.assertEqual([pressed] if stays else [], consumer.pressed_keys())
+                bridge.xtst.XTestFakeKeyEvent(state.handle, pressed, 0, 0)
+                bridge.lib.XSync(state.handle, 0)
+
+    def test_a_state_that_lags_behind_the_last_key_takes_no_other_keycode(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        bridge = runpy.run_path(str(HELPER))["XBridge"]()
+        self.addCleanup(bridge.close)
+        state = bridge.state(display)
+        modifiers, held = bridge.lock_modifiers, bridge.held_keys
+        lagging = lambda: time.monotonic() < state.typed_at + 0.01
+        keys = bridge.reserve_text(state, "HeLLo")
+        bridge.lock_modifiers = lambda handle: None if lagging() else modifiers(handle)
+        bridge.held_keys = lambda handle: set(range(8, 256)) if lagging() else held(handle)
+        self.assertTrue(bridge.type_text(state, "HeLLo", keys))
+        self.assertEqual({}, state.owned)
+        self.assertTrue(consumer.wait_for(5))
+        self.assertEqual("HeLLo", consumer.text())
+
+    def test_a_held_key_of_an_earlier_character_is_not_let_go(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        bridge = runpy.run_path(str(HELPER))["XBridge"]()
+        self.addCleanup(bridge.close)
+        state = bridge.state(display)
+        keys = bridge.reserve_text(state, chr(0x4E2D))
+        keycode = keys[0x1004E2D][0]
+        bridge.xtst.XTestFakeKeyEvent(state.handle, keycode, 1, 0)
+        bridge.lib.XSync(state.handle, 0)
+        self.assertFalse(bridge.type_text(state, chr(0x4E2D), keys))
+        self.assertEqual([keycode], consumer.pressed_keys())
+        bridge.xtst.XTestFakeKeyEvent(state.handle, keycode, 0, 0)
+        bridge.lib.XSync(state.handle, 0)
+        self.assertTrue(bridge.type_text(state, chr(0x4E2D), keys))
+
+    def test_caps_lock_does_not_change_the_typed_case(self):
+        self.check_caps_lock("Ab1!")
+
+    @unittest.skipUnless(shutil.which("setxkbmap"), "setxkbmap is not installed")
+    def test_caps_lock_on_a_german_layout(self):
+        self.check_caps_lock("".join(map(chr, range(32, 127))), "de")
+
+    def check_caps_lock(self, text, layout=None):
+        display = self.start_display()
+        xtst = ctypes.CDLL(ctypes.util.find_library("Xtst") or "libXtst.so.6")
+        xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
+                                           ctypes.c_ulong]
+        handle = self.lib.XOpenDisplay(display.encode())
+        self.addCleanup(self.lib.XCloseDisplay, handle)
+        if layout:
+            # The connection above keeps the X server from resetting to its own layout.
+            subprocess.run(["setxkbmap", "-display", display, "-layout", layout], check=True)
+        for down in (1, 0):
+            xtst.XTestFakeKeyEvent(handle, 66, down, 0)  # Caps Lock
+        self.lib.XSync(handle, 0)
+        consumer = self.consume(display)
+        if layout == "de":
+            self.assertIn(ord("\u00df"), consumer.snapshot[2], "the German layout is not in use")
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, text))
+        self.assertTrue(consumer.wait_for(len(text)))
+        self.assertEqual(text, consumer.text())
+
+    def test_the_longest_unused_keycodes_are_reused_when_none_are_empty(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        sent = ""
+        for start in range(0, 300, 10):
+            text = "".join(chr(0x4E00 + start + offset) for offset in range(10))
+            self.assertEqual(ACK_OK, self.commit(socket_path, text))
+            sent += text
+            # The client decodes each send before later ones can take its keys.
+            self.assertTrue(consumer.wait_for(len(sent)))
+        self.assertEqual(sent, consumer.text())
+        self.stop_helper(process)
+        self.assertEqual(consumer.snapshot, consumer.keymap(),
+                         "the bridge did not restore the keyboard map")
+
+    def test_a_frame_cancelled_while_it_waits_takes_no_older_key(self):
+        display = self.start_display()
+        bridge = runpy.run_path(str(HELPER))["XBridge"]()
+        self.addCleanup(bridge.close)
+        state = bridge.state(display)
+        character = 0x4E00
+        while bridge.empty_rows(state.handle, set(state.codes.values())):
+            self.assertIsNotNone(bridge.reserve_text(state, chr(character)))
+            character += 1
+        before = dict(state.codes)
+        grace = bridge.reserve_text.__globals__["REUSE_GRACE"]
+        asked = []
+        state.typed_at = started = time.monotonic()
+        self.assertIsNone(bridge.reserve_text(state, chr(character),
+                                              cancelled=lambda: not asked.append(time.monotonic())))
+        self.assertEqual(1, len(asked))
+        self.assertGreaterEqual(asked[0] - started, grace)
+        self.assertEqual(before, state.codes)
+        state.typed_at = started = time.monotonic()
+        self.assertIsNone(bridge.reserve_text(state, chr(character), deadline=started + grace / 2))
+        self.assertLess(time.monotonic() - started, grace / 2)
+        self.assertEqual(before, state.codes)
+        held, oldest = bridge.held_keys, list(before)[:3]
+        bridge.held_keys = lambda handle: held(handle) | {before[oldest[0]]}
+        # An empty row whose key went down during the wait is as unusable as an older key that did.
+        row = (before[oldest[0]],) + state.owned[before[oldest[0]]]
+        bridge.empty_rows = lambda handle, used: [row]
+        self.assertIsNotNone(bridge.reserve_text(state, chr(character) + chr(character + 1),
+                                                 cancelled=lambda: False))
+        self.assertIn(oldest[0], state.codes)
+        self.assertFalse(set(oldest[1:]) & set(state.codes))
+
     def test_two_displays_route_to_the_format8_property(self):
         self.assert_routing(lambda root, display: root.set_string(FOCUS_PROPERTY, display))
 
     def test_two_displays_route_to_the_gamescope_format32_property(self):
         self.assert_routing(lambda root, display: root.set_packed_cardinals(FOCUS_PROPERTY, display))
+
+    def test_two_displays_paste_publishes_on_the_focused_display(self):
+        main = self.start_display()
+        game = self.start_display()
+        main_consumer = self.consume(main)
+        game_consumer = self.consume(game)
+        root = XRoot(self.lib, main)
+        self.addCleanup(root.close)
+        root.set_string(FOCUS_PROPERTY, game.encode())
+        clipboard = self.dir / "clipboard.txt"
+        self.provide_xclip(clipboard)
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, main, game_display=game)
+        self.assertEqual(ACK_OK, self.commit(socket_path, SAMPLE))
+        self.assertTrue(game_consumer.wait_for(2), "the focused display saw no Ctrl+V")
+        args = Path(str(clipboard) + ".args").read_text().split()
+        self.assertEqual(game, args[args.index("-display") + 1],
+                         "the selection must be published where Ctrl+V lands")
+        time.sleep(0.3)
+        self.assertEqual(0, main_consumer.press_count(), "Ctrl+V went to both displays")
 
     def test_ambiguous_routing_injects_nothing(self):
         main = self.start_display()
@@ -762,12 +1043,20 @@ class TextInputTest(unittest.TestCase):
 
         class FakeBridge:
             type_text = bridge_type.type_text
+            reserve_text = bridge_type.reserve_text
+
+            def layout_keys(self, state):
+                return {}
 
             def target_display(self):
                 return ":fake"
 
             def state(self, name):
-                return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2})
+                return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2},
+                                       owned={1: None, 2: None})
+
+            def still_types(self, state, keysym, keycode, shift):
+                return True
 
             def _tap(self, handle, keycode):
                 taps.append(keycode)
@@ -797,6 +1086,53 @@ class TextInputTest(unittest.TestCase):
         self.assertFalse(worker.is_alive(), "the connection thread did not finish")
         self.assertEqual([1], taps, "the bridge kept tapping after the client went away")
 
+    def test_a_frame_stops_when_its_keys_type_something_else_and_no_other_is_left(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+
+        class FullKeymap:
+            type_text = bridge_type.type_text
+            reserve_text = bridge_type.reserve_text
+
+            def layout_keys(self, state):
+                return {} if taps else {ord("a"): (38, 0), KEYSYM_RETURN: (36, 0), ord("b"): (56, 0)}
+
+            def still_types(self, state, keysym, keycode, shift):
+                return not taps
+
+            def empty_rows(self, handle, used):
+                return []
+
+            def target_display(self):
+                return ":fake"
+
+            def state(self, name):
+                return SimpleNamespace(handle=None, codes={}, owned={}, typed_at=0.0)
+
+            def _tap(self, handle, keycode):
+                taps.append(keycode)
+                return True
+
+        self.assertFalse(helper["deliver"](FullKeymap(), "a\rb"))
+        self.assertEqual([38], taps)
+
+    def test_a_paste_that_was_cancelled_takes_no_keycode(self):
+        deliver = runpy.run_path(str(HELPER))["deliver"]
+        gone = []
+        reserved = []
+
+        def paste(*_):
+            gone.append(True)
+            return False
+
+        deliver.__globals__.update(paste=paste, _on_path=lambda name: True)
+        bridge = SimpleNamespace(target_display=lambda: ":fake", state=lambda name: SimpleNamespace(),
+                                 reserve_text=lambda *args: reserved.append(args))
+        self.assertFalse(deliver(bridge, "\u4e2d", lambda: bool(gone)))
+        self.assertEqual([True], gone)
+        self.assertEqual([], reserved)
+
     def test_a_stalled_client_does_not_block_the_service(self):
         display = self.start_display()
         consumer = self.consume(display)
@@ -824,6 +1160,33 @@ class TextInputTest(unittest.TestCase):
         self.assertEqual(ACK_OK, self.commit(socket_path, "重启", timeout=20))
         self.assertTrue(consumer.wait_for(2), "text after a SIGKILL restart was never typed")
         self.assertEqual("重启", consumer.text())
+
+    def test_an_x_server_that_dies_fails_the_text_and_a_new_one_is_used(self):
+        display = self.start_display()
+        server = self.server
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "ab"))
+        server.kill()
+        server.wait(timeout=10)
+        for _ in range(2):
+            self.assertEqual(ACK_FAILED, self.commit(socket_path, "ab"), self.output())
+        self.assertIsNone(process.poll(), self.output())
+        Path("/tmp/.X11-unix/X" + display[1:]).unlink(missing_ok=True)
+        self.assertEqual(display, self.start_display([int(display[1:])]))
+        consumer = self.consume(display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "back"))
+        self.assertTrue(consumer.wait_for(4), "nothing was typed on the new X server")
+        self.assertEqual("back", consumer.text())
+
+    def test_an_x_error_does_not_end_the_process(self):
+        script = ("import runpy, sys\nbridge = runpy.run_path(sys.argv[1])['XBridge']()\nhandle = bridge.display(sys.argv[2])\n"
+                  "bridge.lib.XMapWindow.argtypes = bridge.lib.XGetModifierMapping.argtypes + [bridge.lib.XInternAtom.restype]\n"
+                  "bridge.lib.XMapWindow(handle, 1)\nbridge.lib.XSync(handle, 0)\nprint(bridge.alive(handle))\n")
+        done = subprocess.run([sys.executable, "-c", script, str(HELPER), self.start_display()], timeout=20, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual((0, "True\n"), (done.returncode, done.stdout), done.stderr)
+        self.assertIn("X error 3 (request 8.0)", done.stderr)
 
     def test_a_second_helper_leaves_the_live_listener_alone(self):
         display = self.start_display()
@@ -901,6 +1264,64 @@ class TextInputTest(unittest.TestCase):
         except (OSError, IndexError):
             return False
         return state != "Z"
+
+
+class HostedByTheAgentTest(TextInputTest):
+
+    def request(self, name, **request):
+        requests = self.dir / "agent/req"
+        requests.mkdir(parents=True, exist_ok=True)
+        (requests / "new.tmp").write_text(json.dumps(request))
+        (requests / "new.tmp").replace(requests / (name + ".json"))
+
+    def launch(self, socket_path, env, stream):
+        self.request("droiddeck-text-input", kind="host", program="droiddeck-text-input", argv=[str(socket_path)])
+        return subprocess.Popen([sys.executable, str(HELPER.with_name("droiddeck-agent")), "--no-focus"],
+                                env=dict(env, DD_LAUNCH_DIR=str(self.dir)), stdin=subprocess.DEVNULL, stdout=stream,
+                                stderr=subprocess.STDOUT)
+
+    def test_a_hung_x_server_does_not_hold_up_the_agent(self):
+        display = self.start_display()
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "a"))
+        os.kill(self.server.pid, signal.SIGSTOP)
+        try:
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.addCleanup(client.close)
+            client.connect(str(socket_path))
+            client.sendall(struct.pack(">I", 1) + b"a")
+            client.settimeout(0.5)
+            with self.assertRaises(socket.timeout):
+                client.recv(1)
+            answer = self.dir / "agent/resp/ping.json"
+            started = time.monotonic()
+            self.request("ping", kind="ping")
+            while not answer.exists():
+                self.assertLess(time.monotonic() - started, 2, "the agent waits for the X server")
+                time.sleep(0.01)
+        finally:
+            os.kill(self.server.pid, signal.SIGCONT)
+        client.settimeout(10)
+        self.assertEqual(ACK_OK, client.recv(1))
+
+    def test_stopping_the_agent_gives_the_keys_back(self):
+        display = self.start_display()
+        socket_path = self.dir / "text-input.sock"
+
+        def keymap():
+            script = "import runpy, sys\nb = runpy.run_path(sys.argv[1])['XBridge']()\nprint(b.keymap(b.display(sys.argv[2])))\n"
+            return subprocess.run([sys.executable, "-c", script, str(HELPER), display], stdout=subprocess.PIPE, check=True).stdout
+        keep = self.consume(display)
+        before = keymap()
+        process = self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "中文"))
+        self.assertTrue(keep.wait_for(2))
+        self.assertNotEqual(before, keymap())
+        process.terminate()
+        self.assertEqual(128 + signal.SIGTERM, process.wait(timeout=10))
+        self.assertEqual(before, keymap())
+        self.assertFalse(socket_path.exists())
 
 
 if __name__ == "__main__":

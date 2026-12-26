@@ -20,6 +20,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.SystemClock
@@ -38,6 +39,8 @@ import java.util.Locale
 import java.util.function.BiConsumer
 import java.util.function.Consumer
 import java.util.function.IntConsumer
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -98,7 +101,6 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var showClockTime = true
     private var showLatency = true
     private var showAvg = true
-    private var showDisplay = true
     private var showHdr = true
     private var showPerCore = true
     private var showSwap = true
@@ -108,7 +110,7 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var showSession = true
 
     private var engineLabel = ""
-    private var displayServer = ""
+    private var displayServer = hudDisplayServer(null)
     private var hdrState = DroidDeckHudHdr.NONE
     private var gpuModel = ""
     private var gpuSpoofName = ""
@@ -123,7 +125,8 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var fpsAvg = 0f
     private var lows: FrameStats.Lows = FrameStats.Lows.EMPTY
     private val graphBuf = FloatArray(FrameStats.GRAPH_FRAMES)
-    private val graphPath = Path()
+    private val graphLine = HudGraphLine()
+    internal var graphSurface: HudGraphSurface? = null
     private var resolution = ""
 
     private var accent = 0xFF1A9FFF.toInt()
@@ -169,10 +172,6 @@ class DroidDeckHudView(context: Context) : View(context) {
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val graphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
-        color = colGraph
-    }
     private val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private class Glyph(val x: Float, val baseline: Float, val text: String, val color: Int, val sizePx: Float, val glow: Boolean = false) {
@@ -279,6 +278,11 @@ class DroidDeckHudView(context: Context) : View(context) {
     internal val dockPreviewBlend: Float get() = previewBlend
 
     fun setEngineLabel(s: String?) { if ((s ?: "") != engineLabel) { engineLabel = s ?: ""; post { rebuildAndInvalidate() } } }
+    fun setDisplayServer(server: String) {
+        if (server == displayServer) return
+        displayServer = server
+        post { rebuildAndInvalidate() }
+    }
     fun setGpuModel(s: String?) { if ((s ?: "") != gpuModel) { gpuModel = s ?: ""; post { rebuildAndInvalidate() } } }
     fun setWineVersion(s: String?) { if ((s ?: "") != wineVersion) { wineVersion = s ?: ""; post { rebuildAndInvalidate() } } }
     /** The in-game upscaler's backend and its time per frame (empty: not running). */
@@ -301,6 +305,7 @@ class DroidDeckHudView(context: Context) : View(context) {
             if (now - lastGraphDrawMs < STRIP_GRAPH_REDRAW_MS) return
             lastGraphDrawMs = now
         }
+        graphSurface?.let { if (it.live) { it.redraw(frames); return } }
         invalidate()
     }
 
@@ -350,7 +355,6 @@ class DroidDeckHudView(context: Context) : View(context) {
         showAvg = switchOn("showAvg")
         showLow1 = switchOn("showLow1")
         showLow01 = switchOn("showLow01")
-        showDisplay = switchOn("showDisplay")
         showHdr = switchOn("showHdr")
         refreshOrder()
         showPerCore = switchOn("showPerCore")
@@ -482,7 +486,38 @@ class DroidDeckHudView(context: Context) : View(context) {
         rebuild()
         requestLayout()
         invalidate()
+        graphSurface?.let { if (it.live) graphLook()?.let(it::setLook) }
     }
+
+    /** The whole pixels of the parent that the graph covers while the HUD rests, else null. */
+    internal fun graphArea(): Rect? {
+        val rect = graphRect ?: return null
+        if (!isShown || dock != DroidDeckHudDock.NONE || previewBlend > 0f || isDragging) return null
+        if (scaleX != 1f || scaleY != 1f || alpha != 1f) return null
+        val fit = panelFit
+        val margin = sp(GRAPH_GLOW_SP) / 2f
+        val area = Rect(
+            floor(x + (rect.left - margin) * fit).toInt(), floor(y + (rect.top - margin) * fit).toInt(),
+            ceil(x + (rect.right + margin) * fit).toInt(), ceil(y + (rect.bottom + margin) * fit).toInt(),
+        )
+        val bounds = Rect(ceil(x).toInt(), ceil(y).toInt(), floor(x + width).toInt(), floor(y + height).toInt())
+        return area.takeIf { it.intersect(bounds) && !it.isEmpty }
+    }
+
+    /** What the graph's surface shows: this view behind the graph, and the line. */
+    internal fun graphLook(): HudGraphSurface.Look? {
+        val area = graphArea() ?: return null
+        val rect = graphRect ?: return null
+        val fit = panelFit
+        val background = Bitmap.createBitmap(area.width(), area.height(), Bitmap.Config.ARGB_8888)
+        val dx = x - area.left
+        val dy = y - area.top
+        drawContent(Canvas(background).apply { translate(dx, dy) }, withGraph = false)
+        val frametimes = FloatArray(FrameStats.GRAPH_FRAMES).also { frames?.graph(it) }
+        return HudGraphSurface.Look(background, RectF(rect).apply { offset(dx / fit, dy / fit) }, fit, graphStyle(), frametimes)
+    }
+
+    private fun graphStyle() = HudGraphLine.Style(blend(colGraph), sp(1.6f), if (dPanel != null) sp(GRAPH_GLOW_SP) else 0f)
 
     private fun blend(color: Int): Int {
         val i = colorIntensity.coerceIn(0f, 1f)
@@ -790,7 +825,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         "showLow01" -> "0.1%" to colLo
         "showLow001" -> "0.01%" to colLo
         "showEngine" -> "API" to colFps
-        "showDisplay" -> "DISP" to colDisp
+        "showDisplayServer" -> "DISP" to colDisp
         "showHdr" -> "HDR" to colHdr
         "showResolution" -> "RES" to colDim
         "showProton" -> "PROTON" to colVram
@@ -828,7 +863,7 @@ class DroidDeckHudView(context: Context) : View(context) {
             "showLow01" -> numUnit(lowText(lows.low01Fps), "", valuePx, unitPx)
             "showLow001" -> numUnit(lowText(lows.low001Fps), "", valuePx, unitPx)
             "showEngine" -> listOf(Span(engineLabel.ifBlank { "—" }, colValue, valuePx))
-            "showDisplay" -> listOf(Span(displayServer.ifBlank { "—" }, colDisp, valuePx))
+            "showDisplayServer" -> listOf(Span(displayServer, colDisp, valuePx))
             "showHdr" -> if (showHdrLine()) hdrValue(valuePx) else listOf(Span("off", colDim, valuePx))
             "showResolution" -> listOf(Span(resolutionString(), colValue, valuePx))
             "showProton" -> listOf(Span(wineVersion.ifBlank { "—" }, colVram, valuePx))
@@ -1009,7 +1044,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         val rowPx = sp(11.5f); val unitPx = rowPx * 0.8f; val fpsPx = sp(15f)
         val padX = sp(10f); val groupGap = sp(13f)
         val h = sp(26f)
-        val w = ((parent as? View)?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat()
+        val w = ((parent as? View)?.let { it.width - it.paddingLeft - it.paddingRight }?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat()
         val mid = h / 2f
         val baseline = mid + capHeight(fpsPx) / 2f
 
@@ -1114,7 +1149,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         canvas.restore()
     }
 
-    private fun drawContent(canvas: Canvas) {
+    private fun drawContent(canvas: Canvas, withGraph: Boolean = true) {
         val fit = panelFit
         dPanel?.let { panel -> panelFrame(panel, fit)?.let { canvas.drawBitmap(it, 0f, 0f, null) } }
         val saved = canvas.save()
@@ -1144,7 +1179,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         }
         headerWordmark?.let { WordmarkArt.draw(canvas, it.left, it.top, it.height(), blend(colValue), accent) }
 
-        graphRect?.let {
+        if (withGraph) graphRect?.let {
             if (stripRect != null && layerType != LAYER_TYPE_SOFTWARE) drawCachedGraph(canvas, it) else drawGraph(canvas, it)
         }
 
@@ -1155,21 +1190,7 @@ class DroidDeckHudView(context: Context) : View(context) {
     private fun drawGraph(canvas: Canvas, rect: RectF) {
         val stats = frames ?: return
         stats.graph(graphBuf)
-        val step = rect.width() / (graphBuf.size - 1)
-        graphPath.rewind()
-        for (i in graphBuf.indices) {
-            val px = rect.left + i * step
-            val py = rect.bottom - min(graphBuf[i], GRAPH_CLIP_MS) / FrameStats.GRAPH_MAX_MS * rect.height()
-            if (i == 0) graphPath.moveTo(px, py) else graphPath.lineTo(px, py)
-        }
-        if (dPanel != null) {
-            graphPaint.strokeWidth = sp(4.5f)
-            graphPaint.color = withAlpha(blend(colGraph), 56)
-            canvas.drawPath(graphPath, graphPaint)
-        }
-        graphPaint.strokeWidth = sp(1.6f)
-        graphPaint.color = blend(colGraph)
-        canvas.drawPath(graphPath, graphPaint)
+        graphLine.draw(canvas, rect, graphBuf, graphStyle())
     }
 
     private var cachedGraphBitmap: Bitmap? = null
@@ -1356,7 +1377,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         private const val HUE_IDLE_MS = 500L
         const val MIN_SCALE = 0.5f
         const val MAX_SCALE = 2f
-        const val GRAPH_CLIP_MS = 49.9f
+        const val GRAPH_GLOW_SP = 4.5f
         const val GRAPH_HEIGHT_SP = 22f
         const val GRAPH_MIN_WIDTH_SP = 160f
 

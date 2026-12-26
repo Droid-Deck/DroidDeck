@@ -55,6 +55,14 @@ class MemoryReadoutTest {
         SwapFree:       10358080 kB
     """.trimIndent()
 
+    @Test fun mappedGpuMemoryIsReadAgainOnceItIsOld() {
+        var now = 5_000L
+        val mapped = MemoryReadout.MappedGpu(keepMs = 55_000) { now }
+        var value = 0L
+        val seen = listOf(0L, 10_000L, 40_000L, 10_000L, 600_000L).map { now += it; mapped.kb { ++value } }
+        assertEquals(listOf(1L, 1L, 1L, 2L, 3L), seen)
+    }
+
     @Test fun memoryAndSwapInUseComeFromMeminfo() {
         val device = MemoryReadout.parseMeminfo(meminfo)!!
         assertEquals(11379920L - 3235768L, device.usedKb)
@@ -114,5 +122,32 @@ class MemoryReadoutTest {
             MemoryLog.line(device, split),
         )
         assertTrue(MemoryLog.line(device, split.copy(gpuKb = null)).endsWith("gpu ? MB"))
+    }
+
+    @Test fun aLogThatStopsWithoutMemoryAndSwapEndedExhausted() {
+        fun logged(availableMb: Long, swapFreeMb: Long) = "12-24 12:35:39.926  9894 10270 I Memory  : " + MemoryLog.line(
+            MemoryReadout.Device(3538 * 1024L, availableMb * 1024, 2194 * 1024L, swapFreeMb * 1024),
+            MemoryReadout.Split(gameKb = 1024, droiddeckKb = 1024, gpuKb = null),
+        )
+        val other = "12-24 12:35:40.100  9894  9894 I SessionService: x"
+        assertTrue(MemoryLog.endsExhausted(sequenceOf(logged(900, 1000), logged(119, 0), other)))
+        assertFalse(MemoryLog.endsExhausted(sequenceOf(logged(119, 0), logged(900, 1000), other)))
+        assertFalse(MemoryLog.endsExhausted(sequenceOf(logged(119, 500))))
+        assertFalse(MemoryLog.endsExhausted(sequenceOf(logged(300, 0))))
+        assertFalse(MemoryLog.endsExhausted(sequenceOf(other)))
+    }
+
+    @Test fun singlePassParsersIgnoreMalformedLinesAndSubstrings() {
+        assertNull(MemoryReadout.parseMeminfo("OtherMemTotal: 100 kB\nMemAvailable: 50 kB\n"))
+        assertNull(MemoryReadout.parseMeminfo("MemTotal: 100 MB\nMemAvailable: 50 kB\n"))
+        val device = MemoryReadout.parseMeminfo("MemTotal:\t 1024 kB\r\nMemAvailable:\t512 kB\r\nSwapTotal: 256 kB\r\nSwapFree: 128 kB\r\n")!!
+        assertEquals(512L, device.usedKb)
+        assertEquals(128L, device.swapUsedKb)
+
+        val maps = sequenceOf(
+            "zzzz-7a00200000 rw-s 0 00:0c 1 /dev/dri/renderD128",
+            "7b00000000-7b00100000 rw-s 0 00:0d 300 /dev/kgsl-3d0",
+        )
+        assertEquals(1024L, MemoryReadout.gpuMappedKb(maps))
     }
 }

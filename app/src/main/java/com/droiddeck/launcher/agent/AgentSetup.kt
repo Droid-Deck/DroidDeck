@@ -3,6 +3,7 @@ package com.droiddeck.launcher.agent
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -38,33 +39,53 @@ object AgentSetup {
     var server by mutableStateOf("")
 
     /** Saves a pasted key for a harness that signs in with one, then checks the sign-in again. */
-    fun saveKey(context: Context, provider: AgentHarness.Provider, key: String, endpoint: String? = null) = signInLocally(context) { harness, root ->
-        harness.saveKey(root, provider, key, endpoint) { url, token -> fetch(context.applicationContext, url, token) }
-    }
+    fun saveKey(context: Context, provider: AgentHarness.Provider, key: String, endpoint: String? = null) =
+        signInLocally(context, prepare = { harness, root ->
+            if (harness === OpenCode && provider.custom) {
+                OpenCode.requestModels(root, key, endpoint ?: "") { url, token -> fetch(context.applicationContext, url, token) }
+            } else null
+        }) { harness, root, prepared ->
+            harness.saveKey(root, provider, key, endpoint) { url, token ->
+                prepared ?: fetch(context.applicationContext, url, token)
+            }
+        }
 
-    fun removeKey(context: Context, provider: AgentHarness.Provider) = signInLocally(context) { harness, root -> harness.removeKey(root, provider) }
+    fun removeKey(context: Context, provider: AgentHarness.Provider) = signInLocally(context) { harness, root, _ -> harness.removeKey(root, provider) }
 
     /** A GET from the userland, which reaches the LAN servers the app's own cleartext policy does not. */
-    private fun fetch(app: Context, url: String, token: String?): String {
+    internal fun fetch(app: Context, url: String, token: String?): String {
         // The key goes in on stdin, so it is never in a command line.
-        val process = AgentHost.guest(app, listOf("curl", "-fsSL", "--max-time", "20", "-H", "@-", url), connectAdb = false).start()
+        val deadline = SystemClock.elapsedRealtime() + RUNTIME_WAIT_MS
+        val process = AgentHost.guest(
+            app, listOf("curl", "-fsSL", "--max-time", "20", "-H", "@-", url), connectAdb = false, requirePatchedProot = true,
+            stillRunning = { SystemClock.elapsedRealtime() < deadline },
+        )
         process.outputStream.bufferedWriter().use { if (token != null) it.write("Authorization: Bearer $token\n") }
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) { output.trim().lines().lastOrNull()?.takeIf { it.isNotEmpty() } ?: "Cannot reach $url" }
         return output
     }
 
-    fun useFree(context: Context) = signInLocally(context) { harness, root -> harness.useFree(root) }
+    fun useFree(context: Context) = signInLocally(context) { harness, root, _ -> harness.useFree(root) }
 
+    private const val RUNTIME_WAIT_MS = 120_000L
     private val signInLock = Any()
 
-    private fun signInLocally(context: Context, write: (AgentHarness, File) -> Unit) {
+    private fun signInLocally(
+        context: Context,
+        prepare: (AgentHarness, File) -> String? = { _, _ -> null },
+        write: (AgentHarness, File, String?) -> Unit,
+    ) {
         val app = context.applicationContext
         val harness = AgentHost.harness
         set(Step.SIGN_IN, Status.WORKING)
         Thread({
-            // Each write reads the files the one before it left, including across a save's model request.
-            val result = synchronized(signInLock) { runCatching { write(harness, LinuxRuntime.rootDir(app)) } }
+            // Network work (including PRoot installation) stays outside the write lock.
+            val prepared = runCatching { prepare(harness, LinuxRuntime.rootDir(app)) }
+            val result = prepared.fold(
+                onSuccess = { value -> synchronized(signInLock) { runCatching { write(harness, LinuxRuntime.rootDir(app), value) } } },
+                onFailure = { Result.failure(it) },
+            )
             main.post {
                 // A failure stays on the row with the key field open, since the next check would clear it.
                 val error = result.exceptionOrNull()
@@ -100,8 +121,7 @@ object AgentSetup {
         AgentHostService.setupStarted(app)
         Thread({
             val ok = runCatching {
-                val child = AgentHost.guest(app, command, connectAdb = false)
-                    .redirectErrorStream(true).redirectOutput(File("/dev/null")).start()
+                val child = AgentHost.guest(app, command, connectAdb = false) { redirectOutput(File("/dev/null")) }
                 try {
                     child.outputStream.close()
                     child.waitFor(PROBE_TIMEOUT_S, TimeUnit.SECONDS) && child.exitValue() == 0
@@ -237,7 +257,7 @@ object AgentSetup {
             val result = runCatching {
                 installHelpers(app)
                 runCatching { harness.prepare(LinuxRuntime.rootDir(app)) }
-                val child = AgentHost.guest(app, command, fakeRoot = runsAsRoot(step)).start()
+                val child = AgentHost.guest(app, command, fakeRoot = runsAsRoot(step))
                 val pid = AgentProcesses.pidOf(child)
                 OrphanReaper.keep(pid)
                 try {
@@ -302,7 +322,7 @@ object AgentSetup {
     private fun probe(app: Context, harness: AgentHarness, step: Step, command: List<String>, generation: Int, authGeneration: Int) {
         var output = ""
         val ok = runCatching {
-            val child = AgentHost.guest(app, command, connectAdb = step == Step.CONNECTION).start()
+            val child = AgentHost.guest(app, command, connectAdb = step == Step.CONNECTION)
             child.outputStream.close()
             val reader = Thread({ output = child.inputStream.bufferedReader().readText() }, "agent-check-output").apply { isDaemon = true; start() }
             val exited = child.waitFor(PROBE_TIMEOUT_S, TimeUnit.SECONDS)

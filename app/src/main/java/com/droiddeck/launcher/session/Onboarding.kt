@@ -2,8 +2,8 @@ package com.droiddeck.launcher.session
 
 import android.content.Context
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.frontend.AutoComponents
 import com.droiddeck.launcher.runtime.LinuxRuntime
-import com.droiddeck.launcher.runtime.LinuxRuntimeInstaller
 import com.droiddeck.launcher.runtime.RuntimeInstallService
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -33,6 +33,29 @@ object Onboarding {
     @Volatile var onFirstRunReady: (() -> Unit)? = null
     @Volatile private var worked = false
 
+    /** Starts a failed step again; set by the screen that owns the steps. */
+    @Volatile var onRetry: ((Step) -> Unit)? = null
+    private val retry: SetupRetry = SetupRetry(start = ::again, onGiveUp = { keepAlive() }, held = ::heldBack, onHeld = { keepAlive() })
+    private val reached = HashMap<Step, Int>()
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private val letGo = Runnable { release() }
+    private var lettingGo = false
+
+    private fun again(step: Step) {
+        onRetry?.invoke(step) ?: run {
+            retry.clear()
+            keepAlive()
+        }
+    }
+
+    /** Without a network Android calls it metered, but then setup waits for one instead. */
+    private fun heldBack(): Boolean = appContext?.let { AutoComponents.online(it) && AutoComponents.firstRunHeldBack(it) } == true
+
+    /** The app is in front again, where Android allows the foreground start it refused in the background. */
+    @Synchronized fun resumed() {
+        if (hold != null) appContext?.let { RuntimeInstallService.cover(it) }
+    }
+
     fun attach(context: Context) {
         appContext = context.applicationContext
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -49,6 +72,7 @@ object Onboarding {
         LinuxRuntime.isInstalled(context) && !SteamClientPrefetch.pending(context) &&
             (ProtonExtras.declined(context) || ProtonExtras.ownProtonInstalled(context))
 
+    private const val HAND_OVER_MS = 60_000L
     private const val PREFS = "onboarding"
     private const val KEY_FIRST_RUN_DONE = "first_run_done"
 
@@ -60,18 +84,30 @@ object Onboarding {
         if (live) onFirstRunReady?.invoke()
     }
 
-    /** Keeps the process in the foreground, with one notification, while a step downloads and the runtime installer is not already doing so. */
+    /** Keeps the process in the foreground, with one notification, from the first step until the last one is done or no longer retried. */
     @Synchronized private fun keepAlive() {
         val context = appContext ?: return
         val running = active.value
-        if (running.isNotEmpty() && !LinuxRuntimeInstaller.isBusy()) {
+        if (running.isNotEmpty() || retry.waiting()) {
+            if (lettingGo) main.removeCallbacks(letGo)
+            lettingGo = false
             if (hold == null) hold = RuntimeInstallService.holdForPackage(context, context.getString(R.string.onboarding_title))
+            RuntimeInstallService.packageIdle(running.isEmpty() && retry.heldBack())
             val rows = rows(running, failed.value, facts.value)
-            RuntimeInstallService.packageProgress(running.values.first().label, overall(rows))
-        } else {
-            hold?.invoke()
-            hold = null
-        }
+            RuntimeInstallService.packageProgress(running.values.firstOrNull()?.label ?: context.getString(R.string.onboarding_failed), overall(rows))
+        } else if (hold != null && firstRun.value && worked && pending(rows(running, failed.value, facts.value))) {
+            // The next step starts shortly, and Android would refuse a new foreground start from the background.
+            if (!lettingGo) main.postDelayed(letGo, HAND_OVER_MS)
+            lettingGo = true
+        } else release()
+    }
+
+    @Synchronized private fun release() {
+        if (lettingGo) main.removeCallbacks(letGo)
+        lettingGo = false
+        if (hold != null) RuntimeInstallService.packageIdle(false)
+        hold?.invoke()
+        hold = null
     }
 
     @Synchronized fun recheck(context: Context) {
@@ -88,26 +124,41 @@ object Onboarding {
     @Synchronized fun settle() {
         if (!pending(rows(active.value, failed.value, facts.value))) {
             resetProgress()
+            retry.clear()
             markFirstRunDone()
+            keepAlive()
         }
     }
 
     fun report(step: Step, label: String, percent: Int) {
         worked = true
+        synchronized(this) {
+            val before = reached[step] ?: 0
+            if (percent > before) reached[step] = percent
+            retry.running(step, moved = percent > before)
+        }
         failed.value = failed.value - step
         active.value = active.value + (step to Progress(label, percent))
         keepAlive()
     }
 
     fun finish(step: Step) {
+        retry.running(step, moved = true)
         active.value = active.value - step
         failed.value = failed.value - step
         keepAlive()
     }
 
-    fun fail(step: Step, message: String) {
+    /** A step that could not even begin, for example without a network, is tried again like a failed one. */
+    fun cannotStart(step: Step) {
+        worked = true
+        fail(step, "")
+    }
+
+    fun fail(step: Step, message: String, again: Boolean = true) {
         active.value = active.value - step
         failed.value = failed.value + (step to message)
+        if (!again) retry.drop(step) else appContext?.takeIf { firstRun.value && worked }?.let { retry.failed(it, step) }
         keepAlive()
     }
 
@@ -116,11 +167,13 @@ object Onboarding {
         val progress = active[step]
         when {
             progress != null -> Row(step, State.ACTIVE, progress.label, progress.percent)
-            failed[step] != null -> Row(step, State.FAILED, failed[step], -1)
+            failed[step] != null -> Row(step, State.FAILED, failed[step], kept(step))
             ready -> Row(step, State.DONE, null, 100)
             else -> Row(step, State.WAITING, null, -1)
         }
     }
+
+    @Synchronized private fun kept(step: Step): Int = reached[step] ?: -1
 
     fun pending(rows: List<Row>): Boolean = rows.any { it.state != State.DONE }
 
@@ -129,7 +182,10 @@ object Onboarding {
 
     @Volatile private var highWater = 0
 
-    @Synchronized internal fun resetProgress() { highWater = 0 }
+    @Synchronized internal fun resetProgress() {
+        highWater = 0
+        reached.clear()
+    }
 
     /**
      * The aggregate fraction of the whole first-run work, weighting each step by what it downloads: about 290 MB, 630 MB and 1,050 MB.
@@ -152,7 +208,7 @@ object Onboarding {
             val w = weights.getValue(row.step)
             when (row.state) {
                 State.DONE -> w
-                State.ACTIVE -> if (row.percent >= 0) w * row.percent / 100 else 0
+                State.ACTIVE, State.FAILED -> if (row.percent >= 0) w * row.percent / 100 else 0
                 else -> 0
             }
         }

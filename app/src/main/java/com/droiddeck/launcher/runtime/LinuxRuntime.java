@@ -274,6 +274,7 @@ public final class LinuxRuntime {
             }
         }
         String[][] seeded = {
+                {"filesystems", ""},
                 {"file-max", "9223372036854775807\n"},
                 {"overcommit_memory", "0\n"},
         };
@@ -286,6 +287,7 @@ public final class LinuxRuntime {
             }
         }
         String[][] procFiles = {
+                {"filesystems", "/proc/filesystems"},
                 {"pci_devices", "/proc/bus/pci/devices"},
                 {"stat", "/proc/stat"},
                 {"version", "/proc/version"},
@@ -319,6 +321,7 @@ public final class LinuxRuntime {
         if (extraBinds != null) {
             for (String spec : extraBinds) bind(cmd, spec);
         }
+        for (String path : com.droiddeck.launcher.session.ProtonOnCard.bindPaths(context)) bind(cmd, path + ":" + path);
         if (sharedStoragePath != null) {
             // Keep /root/Storage ahead of this alias for conversions from host paths.
             bind(cmd, sharedStoragePath + ":/sdcard");

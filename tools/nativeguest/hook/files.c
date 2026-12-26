@@ -167,7 +167,7 @@ static void proc_status_as_root(char *text, size_t *len) {
 static int open_proc_status(const char *path, int flags) {
     // O_DIRECTORY on a file is the kernel's to refuse (ENOTDIR), not a reason to hand out a memory file
     if ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_DIRECTORY | O_PATH)) || app_user_mode() || !is_proc_status_path(path) || !reader_compares_process_ids()) return -2;
-    int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
+    int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC | (flags & O_NONBLOCK));
     if (fd < 0) return -1;
     char text[16384];
     size_t len = 0;
@@ -177,26 +177,16 @@ static int open_proc_status(const char *path, int flags) {
         len += (size_t)n;
         if (len >= sizeof(text) - 1) break;
     }
-    syscall(SYS_close, fd);
     text[len] = '\0';
     proc_status_as_root(text, &len);
-    int mfd = (int)syscall(SYS_memfd_create, "status", (flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
-    if (mfd < 0) return (int)syscall(SYS_openat, AT_FDCWD, path, flags, 0);
-    size_t written = 0;
-    while (written < len) {
-        ssize_t n = (ssize_t)syscall(SYS_write, mfd, text + written, len - written);
-        if (n <= 0) break;
-        written += (size_t)n;
-    }
-    syscall(SYS_lseek, mfd, 0, SEEK_SET);
-    return mfd;
+    return finish_proc_read(fd, "status", text, len, flags);
 }
 
 // openat(dirfd, "status") with dirfd on /proc/<pid> or a thread of it
 static int open_proc_status_at(int dirfd, const char *name, int flags) {
     if (dirfd < 0 || !name || strcmp(name, "status") != 0 || (flags & O_ACCMODE) != O_RDONLY) return -2;
     char link[48], dir[PATH_MAX];
-    snprintf(link, sizeof(link), "/proc/self/fd/%d", dirfd);
+    snprintf(link, sizeof(link), "/proc/thread-self/fd/%d", dirfd);
     long n = syscall(SYS_readlinkat, AT_FDCWD, link, dir, sizeof(dir) - 8);
     if (n <= 0) return -2;
     dir[n] = '\0';
