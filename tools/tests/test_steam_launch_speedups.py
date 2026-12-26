@@ -104,7 +104,10 @@ class SteamLaunchSpeedupsTest(unittest.TestCase):
                     compat["manifest_text"](app, display, display, True),
                     encoding="utf-8",
                 )
-            with mock.patch.dict(compat, {"appinfo_entries": mock.MagicMock(side_effect=AssertionError("should not read appinfo"))}):
+            with mock.patch.dict(
+                compat["seed_unavailable_arm64_tools"].__globals__,
+                {"appinfo_entries": mock.MagicMock(side_effect=AssertionError("should not read appinfo"))},
+            ):
                 self.assertEqual(compat["seed_unavailable_arm64_tools"](str(steam)), [])
 
     def test_seed_redists_fast_stamp_skips_repeat_and_invalidates_on_change(self):
@@ -175,6 +178,51 @@ class SteamLaunchSpeedupsTest(unittest.TestCase):
         self.assertIn('[ -f "$steam_root/steamapps/appmanifest_4427310.acf" ] || [ "${DD_VALVE_PROTON:-1}" = 0 ]', source)
         self.assertIn("DD_PRE_SYSTEM_BUS", source)
         self.assertIn("DD_PRE_IBUS_PID", source)
+
+    def test_vdf_tokenizers_stay_linear_on_trailing_whitespace(self):
+        import runpy
+        import time
+        sample = '"Registry"\n{\n\t"language"\t\t"english"\n}\n' + (" " * 16384)
+        for path in (BIN / "droiddeck-steam-language", COMPAT):
+            with self.subTest(path.name):
+                mod = runpy.run_path(str(path))
+                start = time.monotonic()
+                tokens = mod["tokenize"](sample)
+                elapsed = time.monotonic() - start
+                self.assertEqual(tokens, ['"Registry"', "{", '"language"', '"english"', "}"])
+                self.assertLess(elapsed, 0.5)
+
+    def test_fonts_dir_stamp_does_not_advance_when_fc_cache_fails(self):
+        source = SESSION.read_text(encoding="utf-8")
+        start = source.index("fonts_stamp=/var/cache/fontconfig/.droiddeck-android-fonts")
+        end = source.index("_dd_wl_sock=", start)
+        block = source[start:end]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fonts_dir = root / "fonts/android"
+            cache_dir = root / "cache"
+            bin_dir = root / "bin"
+            fonts_dir.mkdir(parents=True)
+            cache_dir.mkdir(parents=True)
+            bin_dir.mkdir(parents=True)
+            (fonts_dir / "a.ttf").write_text("font", encoding="utf-8")
+            (cache_dir / ".droiddeck-android-fonts").write_text("stale-hash\n", encoding="utf-8")
+            fc = bin_dir / "fc-cache"
+            fc.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            fc.chmod(0o755)
+            fm = bin_dir / "fc-match"
+            fm.write_text("#!/bin/sh\necho Noto\n", encoding="utf-8")
+            fm.chmod(0o755)
+
+            patched = block.replace("/var/cache/fontconfig", str(cache_dir))
+            script = f"device_fonts={fonts_dir}\n" + patched.rsplit("  fi\n", 1)[0]
+            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
+            subprocess.run(["bash", "-c", script], env=env, check=True)
+            self.assertFalse((cache_dir / ".droiddeck-android-fonts-dir").exists())
+
+            fc.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            subprocess.run(["bash", "-c", script], env=env, check=True)
+            self.assertTrue((cache_dir / ".droiddeck-android-fonts-dir").is_file())
 
 
 if __name__ == "__main__":

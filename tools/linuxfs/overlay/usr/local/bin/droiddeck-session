@@ -863,10 +863,13 @@ if [ -z "${DD_INSIDE:-}" ]; then
        [ "$fonts_dir_sig" != "$(< "$fonts_dir_stamp")" ]; then
       fonts_seen=$(ls -lL "$device_fonts" 2>/dev/null | md5sum)
       if [ ! -r "$fonts_stamp" ] || [ "$fonts_seen" != "$(< "$fonts_stamp")" ]; then
-        fc-cache -f "${device_fonts%/*}" >/dev/null 2>&1 && printf '%s\n' "$fonts_seen" > "$fonts_stamp"
+        if fc-cache -f "${device_fonts%/*}" >/dev/null 2>&1 && printf '%s\n' "$fonts_seen" > "$fonts_stamp"; then
+          [ -z "$fonts_dir_sig" ] || printf '%s\n' "$fonts_dir_sig" > "$fonts_dir_stamp" 2>/dev/null || true
+        fi
         echo "== fontconfig: indexed $(ls "$device_fonts" | wc -l) device fonts, zh falls back to $(fc-match -f '%{family[0]}' ':lang=zh-cn' 2>/dev/null)"
+      else
+        [ -z "$fonts_dir_sig" ] || printf '%s\n' "$fonts_dir_sig" > "$fonts_dir_stamp" 2>/dev/null || true
       fi
-      [ -z "$fonts_dir_sig" ] || [ ! -r "$fonts_stamp" ] || printf '%s\n' "$fonts_dir_sig" > "$fonts_dir_stamp" 2>/dev/null || true
     fi
   fi
   _dd_wl_sock=${XDG_RUNTIME_DIR:-/run/droiddeck}/${WAYLAND_DISPLAY:-wayland-0}

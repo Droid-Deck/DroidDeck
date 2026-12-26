@@ -556,7 +556,12 @@ class SessionService : Service() {
         acquireLocks()
         val starter = Thread({
             ProtonExtras.awaitReplacement(120_000)
-            OrphanReaper.reap("session starting")
+            val stillMine = synchronized(stopLock) {
+                (gen == sessionGen && SessionState.running).also { active ->
+                    if (active) OrphanReaper.reap("session starting")
+                }
+            }
+            if (!stillMine) return@Thread
             runCatching { ProtonExtras.dropDeclinedRequests(this) }.onFailure { Log.w(TAG, "declined Proton requests", it) }
             if (SessionState.mode == MODE_STEAM) {
                 val appId = resolvedGameId?.removePrefix("steam://rungameid/")?.substringBefore('/')?.toIntOrNull()
@@ -1665,6 +1670,7 @@ class SessionService : Service() {
         pulse.setLogFile(audioLog)
         pulse.attach(this)
         guest.add("PULSE_SERVER=unix:" + pulse.socket().absolutePath)
+        if (wantsMic) components.add(pulse)
         if (wantsDirectAudio || wantsMic) {
             val relay = DirectAudioRelayComponent(relaySocket, micFifo)
             val gen = sessionGen
@@ -1678,10 +1684,9 @@ class SessionService : Service() {
             }
             relay.setLogFile(audioLog)
             relay.attach(this)
-            // Start the relay before PulseAudio and other components so its socket binds in parallel.
             components.add(relay)
         }
-        components.add(pulse)
+        if (!wantsMic) components.add(pulse)
         if (wantsDirectAudio) {
             guest.add("DD_DIRECTAUDIO=/" + SessionFiles.DIRECTAUDIO_DIR)
             guest.add("AUDIO_DIRECT_RELAY=" + relaySocket.absolutePath)

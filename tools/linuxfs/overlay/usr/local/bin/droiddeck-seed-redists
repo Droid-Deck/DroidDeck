@@ -25,24 +25,39 @@ collect_regs() {
   done
 }
 
-fast_signature() {
-  local lib f p
-  local -a paths=()
-  [ -e "$0" ] && paths+=("$0")
-  [ -e "$steam_root/steamapps/libraryfolders.vdf" ] && paths+=("$steam_root/steamapps/libraryfolders.vdf")
-  [ -e "$cache" ] && paths+=("$cache")
+collect_discovery_paths() {
+  local lib f
+  discovery_paths=()
+  [ -e "$0" ] && discovery_paths+=("$0")
+  [ -e "$steam_root/steamapps/libraryfolders.vdf" ] && discovery_paths+=("$steam_root/steamapps/libraryfolders.vdf")
   if [ -d "$redist" ]; then
-    while IFS= read -r -d '' f; do paths+=("$f"); done < <(find "$redist" -name installscript.vdf -print0 2>/dev/null | sort -z)
+    while IFS= read -r -d '' f; do discovery_paths+=("$f"); done < <(find "$redist" -name installscript.vdf -print0 2>/dev/null | sort -z)
   fi
   for lib in "$steam_root" $LIBRARIES; do
-    for f in "$lib"/steamapps/appmanifest_*.acf; do [ -f "$f" ] && paths+=("$f"); done
+    for f in "$lib"/steamapps/appmanifest_*.acf; do [ -f "$f" ] && discovery_paths+=("$f"); done
   done
   if [ -f "$steam_root/steamapps/libraryfolders.vdf" ]; then
     while IFS= read -r lib; do
       [ -n "$lib" ] || continue
-      for f in "$lib"/steamapps/appmanifest_*.acf; do [ -f "$f" ] && paths+=("$f"); done
+      for f in "$lib"/steamapps/appmanifest_*.acf; do [ -f "$f" ] && discovery_paths+=("$f"); done
     done < <(sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$steam_root/steamapps/libraryfolders.vdf" 2>/dev/null)
   fi
+}
+
+fast_discovery_signature() {
+  local -a discovery_paths=()
+  collect_discovery_paths
+  printf 'v1|%s\n' "$LIBRARIES"
+  [ ${#discovery_paths[@]} -gt 0 ] && stat -c '%n %i %s %.9Y' -- "${discovery_paths[@]}" 2>/dev/null | sort -u
+  return 0
+}
+
+fast_signature() {
+  local p
+  local -a discovery_paths=() paths=()
+  collect_discovery_paths
+  paths=("${discovery_paths[@]}")
+  [ -e "$cache" ] && paths+=("$cache")
   if [ -s "$cache" ]; then
     while IFS=$'\t' read -r _ f; do [ -n "$f" ] && [ -e "$f" ] && paths+=("$f"); done < "$cache"
   fi
@@ -63,6 +78,7 @@ if [ -z "${DROIDDECK_SEED_SCRIPTS:-}${DROIDDECK_SEED_DEFERRED:-}" ] && [ -f "$fa
     exit 0
   fi
 fi
+fast_discovery_before=$(fast_discovery_signature)
 
 awk_hex='
   function hex(text,   n, i) {
@@ -427,7 +443,7 @@ for system in "${regs[@]}"; do
   done
 done
 if [ -z "${DROIDDECK_SEED_SCRIPTS:-}${DROIDDECK_SEED_DEFERRED:-}" ] && [ -z "$later" ] && [ "$fast_ok" = 1 ]; then
-  if fast_after=$(fast_signature); then
+  if [ "$(fast_discovery_signature)" = "$fast_discovery_before" ] && fast_after=$(fast_signature); then
     printf '%s\n' "$fast_after" >"$fast_stamp.tmp" && mv -f "$fast_stamp.tmp" "$fast_stamp" || rm -f "$fast_stamp.tmp"
   fi
 fi

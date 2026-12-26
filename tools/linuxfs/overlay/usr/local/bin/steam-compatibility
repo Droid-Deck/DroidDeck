@@ -1009,18 +1009,19 @@ TOKEN = re.compile(r'\s*(?:"((?:[^"\\]|\\.)*)"|([{}])|//[^\n]*)')
 
 def tokenize(text):
     tokens = []
-    pos = 0
-    for m in TOKEN.finditer(text):
-        if m.start() != pos or m.end() == pos:
+    pos, end, match, append = 0, len(text), TOKEN.match, tokens.append
+    while pos < end:
+        m = match(text, pos)
+        if not m or m.end() == pos:
             break
         pos = m.end()
         g2 = m.group(2)
         if g2:
-            tokens.append(g2)
+            append(g2)
         else:
             g1 = m.group(1)
             if g1 is not None:
-                tokens.append('"' + g1 + '"')
+                append('"' + g1 + '"')
     return tokens
 
 
