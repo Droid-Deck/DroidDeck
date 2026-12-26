@@ -1094,10 +1094,9 @@ object ComponentsManager {
         Log.i(TAG, "swapped ${info.comp} ${info.version} into ${p.name} ${p.version}")
     }
 
-    /** A user-initiated component action ends automatic ownership before applying the requested change. */
+    /** A manual selection is scoped to its Proton; failures must not change the component-wide mode. */
     internal fun <T> chooseByHand(context: Context, protonId: String, comp: String, action: () -> T): T {
         require(protonId.isNotBlank() && comp in COMPONENTS)
-        SessionPrefs.setComponentMode(context, comp, ComponentUpdates.MANUAL)
         return action()
     }
 
