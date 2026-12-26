@@ -1403,8 +1403,39 @@ class LegacySteamLoaderTest(unittest.TestCase):
         spawn.return_value.wait.side_effect = while_running
         self.assertEqual(19, launch(command, self.env, "on", keep_compat=True))
         self.assertEqual(["/fex", *command], spawn.call_args.args[0])
-        self.assertTrue(spawn.call_args.kwargs["pass_fds"])
         self.assertEqual({"guest": "1"}, spawn.call_args.kwargs["env"])
+
+  def test_fex_keeps_the_inherited_tool_and_install_locks_if_the_launcher_exits_first(self):
+    launch = runpy.run_path(str(BIN / "droiddeck-fex"))["launch"]
+    fex = self.client.parent / "fex"
+    fex.write_text("#!/bin/sh\nread -r release\n")
+    fex.chmod(0o755)
+    interrupted = mock.Mock(side_effect=SystemExit)
+    spawn = partial(subprocess.Popen, stdin=subprocess.PIPE)
+    tool_lock = self.client / "tool.lock"
+    private_lock = self.client / "private.lock"
+    with tool_lock.open("a") as tool, private_lock.open("a") as private:
+      fcntl.flock(tool, fcntl.LOCK_SH)
+      fcntl.flock(private, fcntl.LOCK_SH)
+      os.set_inheritable(tool.fileno(), True)
+      with patch.dict(launch.__globals__, prepare=lambda runtime: {"bin": str(fex)}, guest_environment=lambda *args: {}), \
+          patch("runpy.run_path", return_value=dict(MODULE, wait_forwarding_signals=interrupted)), \
+          patch("subprocess.Popen", spawn), self.assertRaises(SystemExit):
+        launch(self.command, self.env, "on", keep_compat=True)
+    child = interrupted.call_args.args[0]
+    try:
+      self.assertIsNone(child.poll())
+      self.assert_launch_refused("already running")
+      with private_lock.open() as private:
+        fcntl.flock(private, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      with tool_lock.open() as tool, self.assertRaises(BlockingIOError):
+        fcntl.flock(tool, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+      child.communicate(b"release\n", timeout=10)
+    self.assertEqual(0, child.returncode)
+    with tool_lock.open() as tool, MODULE["legacy_steam_dll"](self.command, self.env):
+      fcntl.flock(tool, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      self.assertTrue(self.target.exists())
 
   def test_failed_spawn_removes_our_copy_but_a_game_replacement_is_kept(self):
     with patch("subprocess.Popen", side_effect=FileNotFoundError), self.assertRaises(FileNotFoundError):

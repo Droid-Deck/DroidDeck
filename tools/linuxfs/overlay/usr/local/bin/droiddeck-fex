@@ -821,7 +821,10 @@ def launch(command, env, mode, decide=None, keep_compat=False, ready=None):
       try:
         with game_env["legacy_steam_dll"](command, env, allow_staging=False) as locks:
           if locks:
-            child = subprocess.Popen(argv, env=guest, pass_fds=locks)
+            # Preserve the wrapper's inherited tool locks just as execve would.
+            for lock in locks:
+              os.set_inheritable(lock, True)
+            child = subprocess.Popen(argv, env=guest, close_fds=False)
             return game_env["wait_forwarding_signals"](child)
       except game_env["SteamLoaderError"] as error:
         say(str(error))
