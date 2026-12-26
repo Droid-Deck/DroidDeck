@@ -36,8 +36,10 @@ class UpscaleLogComponentTest {
     }
 
     @Test fun theNpuCheckSaysWhatWasFound() {
-        assertEquals("NPU check: chip CQ8725S, FastRPC yes, NPU ready (v79, DroidDeck's QNN)",
+        assertEquals("NPU check: chip CQ8725S, FastRPC yes, NPU ready (v79, DroidDeck's QNN, architecture from chip list)",
             UpscaleLogComponent.npuLine("CQ8725S", true, UpscaleComponent.Npu("v79", systemLibs = false), null))
+        assertEquals("NPU check: chip SM8735, FastRPC yes, NPU ready (v73, DroidDeck's QNN, architecture from DSP)",
+            UpscaleLogComponent.npuLine("SM8735", true, UpscaleComponent.Npu("v73", systemLibs = false, fromDsp = true), null))
         assertEquals("NPU check: chip CQ8725S, FastRPC no, NPU switched off (v79, no FastRPC)",
             UpscaleLogComponent.npuLine("CQ8725S", false, null, "v79"))
         assertEquals("NPU check: chip ?, FastRPC no, NPU none for this chip", UpscaleLogComponent.npuLine("", false, null, null))

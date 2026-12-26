@@ -31,6 +31,8 @@ typedef union {
      (((uint32_t)(out) & 0xffu) << 8) | (((uint32_t)(hin) & 0x0fu) << 4) | ((uint32_t)(hout) & 0x0fu))
 
 enum { LSFG_NPU_RPC_CDSP = 3 };                         // the compute DSP's domain id
+enum { LSFG_NPU_RPC_GET_DSP_INFO = 2, LSFG_NPU_RPC_ARCH_VER = 6 };
+typedef struct { uint32_t domain, attribute, capability; } lsfg_npu_rpc_capability;
 enum { LSFG_NPU_RPC_HANDLE_LATENCY = 1 };               // handle control request: the RPC latency vote
 enum { LSFG_NPU_RPC_SESSION_UNSIGNED_MODULE = 2 };      // session control request: run unsigned modules (before the first open)
 enum { LSFG_NPU_RPC_SESSION_PROCESS_KILL = 6 };         // session control request: end this process's session on a DSP
@@ -67,12 +69,15 @@ typedef struct {
     int (*mem_to_fd)(void *p);
     int (*fastrpc_mmap)(int domain, int fd, void *addr, int offset, size_t length, int flags);
     int (*fastrpc_munmap)(int domain, int fd, void *addr, size_t length);
+    int (*dsp_control)(uint32_t req, void *data, uint32_t len);
 } lsfg_npu_rpc;
 
 // The provider this process can use, loaded once (thread-safe), or NULL with the reason in why (n bytes, may be NULL).
 // Today that is the vendor's library through the app's own linker namespace (dlopen "libcdsprpc.so"; from target SDK 31 the
 // manifest must name it: <uses-native-library android:name="libcdsprpc.so" android:required="false"/>).
 const lsfg_npu_rpc *lsfg_npu_rpc_get(char *why, size_t n);
+
+int lsfg_npu_rpc_dsp_arch(const lsfg_npu_rpc *p);
 
 // ---- the remote interface
 #define LSFG_NPU_THORFLOW_URI "file:///libthorflow_skel.so?thorflow_skel_handle_invoke&_modver=1.0"

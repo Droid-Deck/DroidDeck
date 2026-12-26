@@ -18,6 +18,7 @@ import java.io.File
 class UpscaleNpuPrepService : Service() {
     companion object {
         const val EXTRA_GRAPHS = "graphs"
+        const val EXTRA_NPU = "npu"
         internal const val PROCESS_SUFFIX = ":upscale_prep"
         private const val TAG = "UpscaleNpuPrep"
         @Volatile private var busy = false
@@ -25,14 +26,17 @@ class UpscaleNpuPrepService : Service() {
 
     private val main = Handler(Looper.getMainLooper())
     private var lastStartId = 0
+    @Volatile private var npu: UpscaleComponent.Npu? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    @Suppress("DEPRECATION")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         val ids = intent?.getStringArrayExtra(EXTRA_GRAPHS)?.toList().orEmpty()
         if (busy) return START_NOT_STICKY
         busy = true
+        npu = intent?.getSerializableExtra(EXTRA_NPU) as? UpscaleComponent.Npu
         Thread({
             val guard = UpscaleNpuCache.guardFile(applicationContext)
             try {
@@ -41,7 +45,7 @@ class UpscaleNpuPrepService : Service() {
                 run(ids)
             } catch (t: Throwable) {
                 Log.e(TAG, "NPU prep failed", t)
-                UpscaleNpuCache.writeStatus(applicationContext, "failed", null, t.message ?: t.javaClass.simpleName)
+                UpscaleNpuCache.writeStatus(applicationContext, "failed", null, t.message ?: t.javaClass.simpleName, npu = npu)
             } finally {
                 guard.delete()
                 // Starts that came in meanwhile asked for the same graphs (every caller asks for all). stopSelf only
@@ -57,14 +61,14 @@ class UpscaleNpuPrepService : Service() {
 
     private fun run(ids: List<String>) {
         val ctx = applicationContext
-        val npu = UpscaleComponent.npu() ?: return UpscaleNpuCache.writeStatus(ctx, "failed", null, "no usable NPU")
+        val npu = npu ?: return UpscaleNpuCache.writeStatus(ctx, "failed", null, "no usable NPU")
         val key = UpscaleNpuCache.currentKey(ctx, npu)
-            ?: return UpscaleNpuCache.writeStatus(ctx, "failed", null, "upscaler files not downloaded")
-        if (!UpscaleNpuCache.npuFilesReady(ctx, npu)) return UpscaleNpuCache.writeStatus(ctx, "failed", null, "NPU files not downloaded")
+            ?: return UpscaleNpuCache.writeStatus(ctx, "failed", null, "upscaler files not downloaded", npu = npu)
+        if (!UpscaleNpuCache.npuFilesReady(ctx, npu)) return UpscaleNpuCache.writeStatus(ctx, "failed", null, "NPU files not downloaded", npu = npu)
         val fsr4 = UpscaleNpuCache.fsr4Dir(ctx)
         val root = UpscaleNpuCache.root(ctx)
         val dir = UpscaleNpuCache.link(root, fsr4, npu.arch, key)
-            ?: return UpscaleNpuCache.writeStatus(ctx, "failed", null, "cache folder not linked")
+            ?: return UpscaleNpuCache.writeStatus(ctx, "failed", null, "cache folder not linked", npu = npu)
         UpscaleNpuCache.seed(ctx, dir, key)
 
         // What droiddeck-game-env gives the layer in a game (HTP arch, the bundled QNN libraries); the layer sets
@@ -78,7 +82,7 @@ class UpscaleNpuPrepService : Service() {
         val todo = wanted.filter { UpscaleNpuCache.cached(root, key, it) == null }
         var failed: String? = null
         for ((i, g) in todo.withIndex()) {
-            UpscaleNpuCache.writeStatus(ctx, "running", g.id, index = i, total = todo.size, expectMs = UpscaleNpuCache.expectedMs(ctx, g))
+            UpscaleNpuCache.writeStatus(ctx, "running", g.id, index = i, total = todo.size, expectMs = UpscaleNpuCache.expectedMs(ctx, g), npu = npu)
             val t0 = System.nanoTime()
             var rc = UpscaleNpuPrepNative.nativePrecompile(fsr4.absolutePath, g.wpack, g.cache, g.name, "balanced")
             if (rc == 0) rc = UpscaleNpuPrepNative.nativePrecompile(fsr4.absolutePath, g.fbWpack, g.fbCache, g.fbName, "balanced")
@@ -87,6 +91,6 @@ class UpscaleNpuPrepService : Service() {
             else if (rc == 1) UpscaleNpuCache.rememberMs(ctx, g, ms)
             Log.i(TAG, "NPU graph ${g.id}: ${if (rc == 0) "failed ($failed)" else "ready"} in $ms ms")
         }
-        UpscaleNpuCache.writeStatus(ctx, if (failed == null) "done" else "failed", null, failed)
+        UpscaleNpuCache.writeStatus(ctx, if (failed == null) "done" else "failed", null, failed, npu = npu)
     }
 }

@@ -145,7 +145,7 @@ class UpscaleLogComponent(private val logFile: File, private val since: Long = S
             offArch: String? = UpscaleComponent.npuOffArch(model, fastRpc),
         ): String {
             val state = when {
-                npu != null -> "ready (${npu.arch}, ${if (npu.systemLibs) "phone's QNN" else "DroidDeck's QNN"})"
+                npu != null -> "ready (${npu.arch}, ${if (npu.systemLibs) "phone's QNN" else "DroidDeck's QNN"}, architecture from ${npu.archSource})"
                 offArch != null -> "switched off ($offArch, no FastRPC)"
                 else -> "none for this chip"
             }

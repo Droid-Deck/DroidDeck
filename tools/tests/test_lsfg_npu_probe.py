@@ -53,11 +53,24 @@ static int handle_invoke(uint64_t h, uint32_t scalars, lsfg_npu_rpc_arg *args) {
 }
 static int handle_close(uint64_t h) { assert(h == 7); closes++; return 0; }
 static int handle_control(uint64_t h, uint32_t req, void *data, uint32_t len) { (void)h; (void)req; (void)data; (void)len; return 0; }
+static int info_rc;
+static uint32_t arch_word;
+static int dsp_control(uint32_t req, void *data, uint32_t len) {
+    uint32_t *c = data;
+    assert(req == 2 && len == 12 && c[0] == 3 && c[1] == 6 && c[2] == 0);
+    c[2] = arch_word;
+    return info_rc;
+}
+static int reported(int rc, uint32_t word) {
+    const lsfg_npu_rpc asked = {.dsp_control = dsp_control};
+    info_rc = rc; arch_word = word;
+    return lsfg_npu_rpc_dsp_arch(&asked);
+}
 static void *mem_alloc(int heap, uint32_t flags, int size) { (void)heap; (void)flags; (void)size; return NULL; }
 static void mem_free(void *p) { (void)p; }
 static int mem_to_fd(void *p) { (void)p; return -1; }
 static const lsfg_npu_rpc transport = {"stand-in", session_control, handle_open, handle_invoke, handle_close, handle_control,
-                                       mem_alloc, mem_free, mem_to_fd, NULL, NULL};
+                                       mem_alloc, mem_free, mem_to_fd, NULL, NULL, NULL};
 
 static lsfg_npu_local_state probe(const char *dsp_dir) {
     lsfg_npu_local_config config;
@@ -128,6 +141,11 @@ int main(int argc, char **argv) {
         const float want = (float)((int)codes[i] - 32768) / 256.0f;
         assert(fabsf(lsfg_npu_half_to(halves[i]) - want) <= fabsf(want) / 1024.0f);
     }
+
+    assert(reported(0, 0x73) == 73 && reported(0, 0x8a75) == 75 && reported(0, 0x8d79) == 79 && reported(0, 0x81) == 81);
+    assert(reported(0, 0) == 0 && reported(0, 0x7f) == 0 && reported(0, 0xffffffffu) == 0);
+    assert(reported(LSFG_NPU_AEE_EUNSUPPORTED, 0x73) == 0);
+    assert(lsfg_npu_rpc_dsp_arch(&transport) == 0 && lsfg_npu_rpc_dsp_arch(NULL) == 0);
     puts("PASS");
     return 0;
 }
