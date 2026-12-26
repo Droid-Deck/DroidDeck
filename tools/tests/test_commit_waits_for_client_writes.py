@@ -115,6 +115,9 @@ static struct { unsigned replaced; } g_pace;
 static struct { unsigned commit_waits, commit_wait_limits; int64_t commit_wait_ns, commit_wait_max_ns; } g_perf;
 static int logged;
 static void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; logged++; }
+static int state_allocations;
+static void *test_calloc(size_t n, size_t size) { state_allocations++; return calloc(n, size); }
+#define calloc test_calloc
 static void send_buffer_release(struct wl_resource *r) { r->released++; }
 static unsigned feedback_discard_all(struct wl_list *list) {
     unsigned n = 0; struct wl_resource *r, *t; wl_resource_for_each_safe(r, t, list) { wl_resource_destroy(r); n++; } return n;
@@ -190,11 +193,13 @@ int main(void) {
     ready[10] = 1;
     attach(&b1); frame(); commit();
     CHECK(applies == 1 && applied_buffer == &b1 && applied_frames == 1 && !surf.waiting && n_sources == 0, "ready buffer");
+    CHECK(state_allocations == 0, "ready commits avoid heap allocation");
 
     ready[11] = 0;
     clock_ns = 1000000;
     attach(&b2); frame(); damage(5); commit();
     CHECK(applies == 1 && surf.waiting && surf.waiting_fd >= 40 && dup_of[surf.waiting_fd] == 11, "held");
+    CHECK(state_allocations == 1, "a commit that waits allocates persistent state");
     CHECK(sources[0].armed_ms == 0 && sources[1].armed_ms == 1000, "waits on the buffer with a 1 s limit");
     dispatch(0);
     CHECK(applies == 1, "nothing before the writes end");
@@ -284,7 +289,7 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         functions = '\n'.join(re.search(pattern, source, re.M).group(0) for pattern in
                               (r'^#define COMMIT_WAIT_LIMIT_MS .*$', r'^static struct surface \*g_zero_copy_shown, \*g_unwaited;$')) + '\n' + '\n'.join(
             function(source, name) for name in
-            ('note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'state_unfinished_fd',
+            ('note_damage', 'on_state_buffer_destroyed', 'surface_state_take', 'surface_state_move', 'state_unfinished_fd',
              'surface_state_discard', 'surface_state_merge', 'surface_wait_stop', 'surface_wait_end', 'on_commit_ready',
              'on_commit_wait_limit', 'surface_wait_start', 'surface_commit'))
         probe = HARNESS.replace('STATE_STRUCT', block(source, 'struct surface_state {')).replace('FUNCTIONS', functions)

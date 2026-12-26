@@ -1012,6 +1012,38 @@ static void surface_state_take(struct surface *s, struct surface_state *st) {
     wl_list_init(&s->pending_feedback);
 }
 
+static void surface_state_move(struct surface_state *dst, struct surface_state *src) {
+    *dst = *src;
+    if (src->buffer) {
+        wl_list_remove(&src->buffer_destroy.link);
+        wl_list_init(&src->buffer_destroy.link);
+        wl_list_init(&dst->buffer_destroy.link);
+        dst->buffer_destroy.notify = on_state_buffer_destroyed;
+        wl_resource_add_destroy_listener(dst->buffer, &dst->buffer_destroy);
+    } else {
+        wl_list_init(&dst->buffer_destroy.link);
+        wl_list_init(&src->buffer_destroy.link);
+    }
+    if (src->frames.next == &src->frames) {
+        wl_list_init(&dst->frames);
+    } else {
+        dst->frames.next->prev = &dst->frames;
+        dst->frames.prev->next = &dst->frames;
+    }
+    if (src->feedback.next == &src->feedback) {
+        wl_list_init(&dst->feedback);
+    } else {
+        dst->feedback.next->prev = &dst->feedback;
+        dst->feedback.prev->next = &dst->feedback;
+    }
+    src->frame_acquire.fd_plus_one = 0;
+    src->buffer = NULL;
+    src->attach = 0;
+    wl_list_init(&src->buffer_destroy.link);
+    wl_list_init(&src->frames);
+    wl_list_init(&src->feedback);
+}
+
 static void fire_frames(struct wl_list *frames) {
     struct wl_resource *cb, *tmp;
     uint32_t t;
@@ -1793,27 +1825,42 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         s->toplevel_committed = 1;
         send_toplevel_configure(s);
     }
-    struct surface_state *st = calloc(1, sizeof(*st));
-    if (!st) {
-        struct surface_state now;
-        surface_state_take(s, &now);
-        surface_state_apply(s, &now);
-        return;
+    const int was_waiting = s->waiting != NULL;
+    struct surface_state local;
+    struct surface_state *st = &local;
+    if (was_waiting) {
+        st = calloc(1, sizeof(*st));
+        if (!st) {
+            struct surface_state now;
+            surface_state_take(s, &now);
+            surface_state_apply(s, &now);
+            return;
+        }
     }
     surface_state_take(s, st);
-    const int was_waiting = s->waiting != NULL;
     if (was_waiting) {
         surface_wait_stop(s);
         surface_state_merge(s->waiting, st);
         s->waiting = NULL;
     }
     int unwaited;
-    const int fd = state_unfinished_fd(s, st, &unwaited);
+    int fd = state_unfinished_fd(s, st, &unwaited);
     if (!was_waiting) s->waiting_since_ns = now_ns();
     const int64_t left_ms = COMMIT_WAIT_LIMIT_MS - (now_ns() - s->waiting_since_ns) / 1000000;
-    if (fd >= 0 && left_ms > 0 && surface_wait_start(s, fd, (int)left_ms) == 0) {
-        s->waiting = st;
-        return;
+    if (fd >= 0 && left_ms > 0) {
+        if (!was_waiting) {
+            struct surface_state *heap = malloc(sizeof(*heap));
+            if (heap) {
+                surface_state_move(heap, st);
+                st = heap;
+            } else {
+                fd = -1;
+            }
+        }
+        if (fd >= 0 && surface_wait_start(s, fd, (int)left_ms) == 0) {
+            s->waiting = st;
+            return;
+        }
     }
     const int attaches = st->attach;
     if (was_waiting) {
@@ -1821,7 +1868,7 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         surface_wait_end(s, fd >= 0 && left_ms <= 0);
     } else {
         surface_state_apply(s, st);
-        free(st);
+        if (st != &local) free(st);
     }
     if (unwaited) g_unwaited = s;
     else if (attaches && g_unwaited == s) g_unwaited = NULL;
