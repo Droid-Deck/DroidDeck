@@ -113,9 +113,18 @@ internal object HumbleApi {
 
     /** Runs a server action, finding its id again once when the cached one is refused (a site update renames them). */
     private fun withAction(context: Context, name: String, page: () -> String, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject {
-        read(call(actionId(context, name, page)))?.let { return it }
-        forget(context, name)
-        val answer = call(actionId(context, name, page))
+        return retried(name, { actionId(context, name, page) }, { forget(context, name) }, call, read)
+    }
+
+    internal fun retried(name: String, id: () -> String, forget: () -> Unit, call: (String) -> Answer, read: (Answer) -> JSONObject?): JSONObject {
+        val first = call(id())
+        if (first.ok || first.challenged) read(first)?.let { return it }
+        forget()
+        val fresh = try { id() } catch (e: IllegalStateException) {
+            if (!first.ok) read(first)
+            throw e
+        }
+        val answer = call(fresh)
         return read(answer) ?: throw actionFailed(name, answer)
     }
 

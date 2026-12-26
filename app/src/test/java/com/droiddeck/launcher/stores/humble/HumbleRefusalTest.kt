@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.stores.humble
 
 import android.app.Application
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -32,6 +33,44 @@ class HumbleRefusalTest {
     @Test fun acceptedAnswersPassWithoutAskingForTheSession() {
         HumbleApi.requireAccepted(HumbleApi.Answer(200, ""), "the library") { throw AssertionError() }
         HumbleApi.requireAccepted(HumbleApi.Answer(500, ""), "the library") { throw AssertionError() }
+    }
+
+    private fun run(answers: List<HumbleApi.Answer>, ids: List<String?> = listOf("old", "new"), signedOut: Boolean = false, used: MutableList<String> = mutableListOf()): JSONObject {
+        val nextId = ids.iterator()
+        val nextAnswer = answers.iterator()
+        return HumbleApi.retried("search", { nextId.next() ?: throw IllegalStateException("Humble action not found") }, { used += "forgotten" },
+            { used += it; nextAnswer.next() }) { answer ->
+            accept(answer, signedOut)
+            if (answer.ok) JSONObject(answer.text) else null
+        }
+    }
+
+    @Test fun aRefusedOldActionIsLookedUpAgain() {
+        for (code in listOf(401, 403, 404, 500)) {
+            val used = mutableListOf<String>()
+            assertTrue(run(listOf(HumbleApi.Answer(code, ""), HumbleApi.Answer(200, """{"found":true}""")), used = used).getBoolean("found"))
+            assertEquals(listOf("old", "forgotten", "new"), used)
+        }
+    }
+
+    @Test fun aRefusalThatStaysIsReported() {
+        val refused = listOf(HumbleApi.Answer(403, ""), HumbleApi.Answer(403, ""))
+        assertThrows(HumbleApi.SessionExpired::class.java) { run(refused, signedOut = true) }
+        assertEquals("Humble answered 403 for the library", assertThrows(IllegalStateException::class.java) { run(refused) }.message)
+        assertEquals("Humble action search failed (500)",
+            assertThrows(IllegalStateException::class.java) { run(listOf(HumbleApi.Answer(500, ""), HumbleApi.Answer(500, ""))) }.message)
+    }
+
+    @Test fun aSignOutIsSeenWhenTheActionCannotBeLookedUpAgain() {
+        assertThrows(HumbleApi.SessionExpired::class.java) { run(listOf(HumbleApi.Answer(403, "")), listOf("old", null), signedOut = true) }
+        assertEquals("Humble action not found", assertThrows(IllegalStateException::class.java) { run(listOf(HumbleApi.Answer(500, "")), listOf("old", null)) }.message)
+    }
+
+    @Test fun aBrowserCheckKeepsTheActionThatWorks() {
+        val used = mutableListOf<String>()
+        assertEquals("Humble answered 403 (browser check) for the library",
+            assertThrows(IllegalStateException::class.java) { run(listOf(HumbleApi.Answer(403, "", challenged = true)), used = used) }.message)
+        assertEquals(listOf("old"), used)
     }
 
     @Test fun anotherRefusalKeepsItsStatusForTheFinalError() {
