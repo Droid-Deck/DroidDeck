@@ -510,8 +510,10 @@ class SessionService : Service() {
         com.droiddeck.launcher.stores.battlenet.BattleNetClient.clearRequests(LinuxRuntime.sessionRoot(this))
         File(LinuxRuntime.sessionRoot(this), MACHLATOR_SYNC).delete()
         QuestSteamVrLaunch.clearRequest(this)
+        var startToken = 0L
         val gen = synchronized(SessionState.startLock) {
             synchronized(stopLock) {
+                startToken = ++activeStartToken
                 SessionState.steamClientArch = null
                 SessionState.gameZoom = 1.0f
                 SessionState.running = true
@@ -556,9 +558,11 @@ class SessionService : Service() {
         acquireLocks()
         val starter = Thread({
             ProtonExtras.awaitReplacement(120_000)
-            val stillMine = synchronized(stopLock) {
-                (gen == sessionGen && SessionState.running).also { active ->
-                    if (active) OrphanReaper.reap("session starting")
+            val stillMine = synchronized(SessionState.startLock) {
+                synchronized(stopLock) {
+                    (startToken == activeStartToken && gen == sessionGen && SessionState.running).also { active ->
+                        if (active) OrphanReaper.reap("session starting")
+                    }
                 }
             }
             if (!stillMine) return@Thread
@@ -3473,6 +3477,7 @@ class SessionService : Service() {
 
     companion object {
         private const val TAG = "SessionService"
+        @Volatile private var activeStartToken = 0L
         private const val TRACER_NICE = -6
         private const val MIC_RELEASE_TIMEOUT_MS = 5_000L
         private const val OUTPUT_RELEASE_TIMEOUT_MS = 2_000L
