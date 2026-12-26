@@ -266,7 +266,7 @@ if [ -z "${DD_INSIDE:-}" ]; then
   if [ "${DD_ZRAM:-0}" = 1 ]; then printf 0 > /tmp/.dd-zram; else rm -f /tmp/.dd-zram; fi
   # Without this file nothing moves memory, and no write into another process has to wait for a move.
   if [ "${DD_CLIENT_STORE:-1}" = 0 ]; then rm -f /tmp/.dd-zram.move; else : >> /tmp/.dd-zram.move; fi
-  rm -f /tmp/.dd-zram.hold /tmp/.dd-zram.hold.*
+  rm -f /tmp/.dd-zram.hold /tmp/.dd-zram.hold.* /tmp/.dd-zram.awake
   dd if=/dev/zero of=/tmp/.dd-clock bs=8 count=1 conv=notrunc status=none
 fi
 
@@ -1889,10 +1889,11 @@ case $mode in
           if [ -n "$_dd_slept" ]; then
             # Woken, by the app or above, but one that wrote its memory may still be reading it back.
             for _p in $_dd_slept; do
-              _type=
-              { read -r _type < "/tmp/.dd-zram.ack.$_p"; } 2>/dev/null || :
+              _type=none
+              [ ! -e "/tmp/.dd-zram.ack.$_p" ] || { read -r _type < "/tmp/.dd-zram.ack.$_p"; } 2>/dev/null || :
               case $_type in
-                -1|[1-9]*) [ -e "/tmp/.dd-zram.restored.$_p" ] || ! kill -0 "$_p" 2>/dev/null || return 0 ;;
+                # Empty: still writing.
+                ''|[1-9]*) [ -e "/tmp/.dd-zram.restored.$_p" ] || ! kill -0 "$_p" 2>/dev/null || return 0 ;;
               esac
             done
             # A helper's own request file would outrank the next suspend's.
@@ -1932,6 +1933,10 @@ case $mode in
             echo "4 $_count" > "/tmp/.dd-zram.hold.$_p"
           done
           [ -e /tmp/.dd-zram.asleep ] || return 0
+          if [ -e /tmp/.dd-zram.awake ]; then
+            rm -f /tmp/.dd-zram.asleep
+            return 0
+          fi
           kill -URG "${_ask[@]}" 2>/dev/null || :
           step "memory: Steam's web helpers $_dd_slept to storage while the game is in front"
         }

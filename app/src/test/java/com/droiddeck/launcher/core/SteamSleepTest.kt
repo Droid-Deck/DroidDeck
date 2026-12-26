@@ -74,4 +74,16 @@ class SteamSleepTest {
         assertFalse(file("hold.12").exists())
         assertFalse(SteamSleep.wake(60))
     }
+
+    @Test fun `a helper that is still writing is held`() {
+        session()
+        file("asleep").writeText("12")
+        file("hold.12").writeText("4 0")
+        file("ack.12").writeText("")
+        assertFalse(SteamSleep.awake(60))
+        assertTrue(file("hold.12").exists())
+        file("ack.12").writeText("-2")
+        assertTrue(SteamSleep.awake(60))
+        assertTrue(SteamSleep.awake(60))
+    }
 }

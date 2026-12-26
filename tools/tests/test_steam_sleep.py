@@ -44,6 +44,9 @@ FRONT=0
 dd_steam_sleep
 cat "$DIR/.dd-zram.resume"
 ls -A "$DIR" | grep -c hold || :
+: > "$DIR/.dd-zram.ack.102"
+dd_steam_sleep
+ls -A "$DIR" | grep -c hold || :
 echo 4096 > "$DIR/.dd-zram.ack.102"
 dd_steam_sleep
 ls -A "$DIR" | grep -c hold || :
@@ -52,7 +55,7 @@ FRONT=0
 dd_steam_sleep
 ls -A "$DIR" | grep -c hold || :
 ''')
-        self.assertEqual(out, ['4', '0', '4', '0', '-URG', '101', '102', '1', '2', '2', '0'])
+        self.assertEqual(out, ['4', '0', '4', '0', '-URG', '101', '102', '1', '2', '2', '2', '0'])
 
     def test_stays_awake_while_the_app_shows_steam_beside_the_game(self):
         out = self.run_shell('''
@@ -73,6 +76,15 @@ dd_steam_sleep
 [ -e "$DIR/signals" ] && echo signalled || echo cancelled
 ''')
         self.assertEqual(out, ['cancelled'])
+
+    def test_the_app_wanting_steam_while_the_helpers_are_being_asked_cancels_the_request(self):
+        out = self.run_shell('''
+rm() { command rm "$@"; case $* in *ack.102*) : > "$DIR/.dd-zram.awake" ;; esac; }
+dd_steam_sleep
+[ -e "$DIR/signals" ] && echo signalled || echo cancelled
+ls -A "$DIR" | grep -c asleep || :
+''')
+        self.assertEqual(out, ['cancelled', '0'])
 
     def test_leaves_the_helpers_in_memory_when_storage_is_nearly_full(self):
         out = self.run_shell('''

@@ -38,8 +38,14 @@ object SteamSleep {
                 val count = if (resume.isFile) resume.readText().trim().toLong() else 0L
                 val fresh = sibling(control, "resume.new")
                 fresh.writeText((count + 1).toString())
-                Files.move(fresh.toPath(), resume.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                // The marker goes first: the session either sees it gone and asks nobody, or asked with the old count.
                 marker.delete()
+                try {
+                    Files.move(fresh.toPath(), resume.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } catch (e: IOException) {
+                    marker.writeText(asked.joinToString(" "))
+                    throw e
+                }
                 waking = asked
                 asked
             } catch (_: IOException) {
@@ -64,15 +70,22 @@ object SteamSleep {
         return true
     }
 
-    // Writing (-1) or written (the size), and not read back yet. Any other answer, or none, holds nothing.
+    // Wakes them and tells whether none is held any more, also when none was.
+    fun awake(waitMs: Long): Boolean {
+        wake(waitMs)
+        val control = control ?: return true
+        return synchronized(this) { waking.isEmpty() && !sibling(control, "asleep").isFile }
+    }
+
+    // Writing (an empty answer) or written (the size), and not read back yet. Any other answer, or none, holds nothing.
     private fun held(control: File, pid: Int): Boolean {
         if (!sibling(control, "hold.$pid").isFile || sibling(control, "restored.$pid").isFile) return false
         val answer = try {
-            sibling(control, "ack.$pid").readText().trim().toLongOrNull()
+            sibling(control, "ack.$pid").readText().trim()
         } catch (_: IOException) {
-            null
+            return false
         }
-        return answer != null && (answer == -1L || answer > 0)
+        return answer.isEmpty() || (answer.toLongOrNull() ?: 0) > 0
     }
 
     private fun sibling(control: File, suffix: String) = File(control.parentFile, "${control.name}.$suffix")
