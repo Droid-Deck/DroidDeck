@@ -38,7 +38,7 @@ object StoreLaunch {
         val needs = sidecar.args.isNotEmpty() || sidecar.env.isNotEmpty() || sidecar.store == Store.EPIC || sidecar.store == Store.EA || sidecar.store == Store.UBISOFT || sidecar.store == Store.ROCKSTAR
         val file = File(folder, LAUNCHER)
         if (sidecar.store == Store.ROCKSTAR && java.nio.file.Files.isSymbolicLink(file.toPath())) return sidecar.copy(launcher = null)
-        if (!needs) { file.delete(); return sidecar.copy(launcher = null) }
+        if (!needs || sidecar.isMac) { file.delete(); return sidecar.copy(launcher = null) }
         file.writeText(launcherText(sidecar))
         return sidecar.copy(launcher = LAUNCHER)
     }
@@ -170,7 +170,13 @@ object StoreLaunch {
         val exe = metadataExe ?: if (wrongExe) StoreExe.pick(folder, null, sidecar.title).ifEmpty { sidecar.exe } else sidecar.exe
         if (exe == sidecar.exe && sidecar.launcher == LAUNCHER &&
             runCatching { File(folder, LAUNCHER).readText() }.getOrNull() == launcherText(sidecar)) return sidecar
-        return runCatching { writeLauncher(folder, sidecar.copy(exe = exe)).also { it.write(folder) } }.getOrDefault(sidecar)
+        return runCatching {
+            StoreGameSidecar.withoutUpdates {
+                val now = StoreGameSidecar.read(folder)
+                if (now != null && now.toJson().toString() != sidecar.toJson().toString()) now
+                else writeLauncher(folder, sidecar.copy(exe = exe)).also { it.write(folder) }
+            }
+        }.getOrDefault(sidecar)
     }
 
     private val SESSION_LAUNCHERS = setOf(Store.EA)

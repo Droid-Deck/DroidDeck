@@ -24,6 +24,7 @@ class CopyCadenceTest(unittest.TestCase):
 #define ASC_VISIBILITY_SHOW 1
 #define ASC_VISIBILITY_HIDE 0
 #define ASC_TRANSPARENCY_OPAQUE 1
+#define DROIDDECK_ADATASPACE_SRGB 142671872
 typedef int ASurfaceTransaction, AHardwareBuffer;
 typedef struct { int a,b,c,d; } ARect;
 static struct layer { int shown; } g_layers[2];
@@ -41,8 +42,8 @@ static struct {
     int *(*txCreate)(void), *(*createFromWindow)(int, const char *);
     void (*txApply)(int *), (*setVisibility)(int *, int *, int);
     void (*txDelete)(int *, ...), (*setBuffer)(int *, ...), (*setBufferTransparency)(int *, ...),
-         (*setZOrder)(int *, ...), (*setGeometry)(int *, ...), (*reparent)(int *, ...), (*release)(int *, ...);
-} api = {create, surface, apply, visibility, noop, noop, noop, noop, noop, noop, noop};
+         (*setZOrder)(int *, ...), (*setGeometry)(int *, ...), (*reparent)(int *, ...), (*release)(int *, ...), (*setColor)(int *, ...);
+} api = {create, surface, apply, visibility, noop, noop, noop, noop, noop, noop, noop, noop};
 static int load_api(void) { return 0; }
 static int vkp_window(void) { return 1; }
 static int *g_blank = objects;
@@ -120,7 +121,12 @@ int main(void) {
         program = """
 #include <assert.h>
 #include <stddef.h>
+#include <stdint.h>
 struct copy_cadence { int steady; };
+static int64_t took;
+static int measured, dropped;
+static int64_t sc_layer_copy_ns(void) { return dropped ? -1 : 7; }
+static void ahb_swapchain_copied(int64_t took_ns) { measured++; took = took_ns; }
 struct surface { struct copy_cadence copy_cadence; };
 struct vkp_draw;
 struct vkp_hdr_frame;
@@ -141,10 +147,11 @@ static void run(int fifo, int outcome, int child_result) {
     result = outcome;
     struct surface s = {{1}}, *ls = &s;
     int rendered, copy = 0;
-    int fg_pass = 0, generated = 0, r = -1, li = fifo_copy ? 0 : -1, fx_on = 0, ov_done = 0;
+    int fg_pass = 0, generated = 0, r = -1, li = fifo_copy ? 0 : -1, fx_on = 0, ov_done = 0, copy_chosen = 1;
     const char *hdr_copy = 0;
-    hidden = attempted = child = 0;
+    hidden = attempted = child = measured = took = 0;
 """ + attempt + """
+    assert(measured == (child && !child_result && !dropped) && took == 7 * measured);
     if (fifo_copy && result == VKP_FIFO_DECLINED) {
         assert(child == 1 && r == child_result && ov_done && !hidden && !s.copy_cadence.steady);
         if (!r) return;
@@ -161,6 +168,8 @@ int main(void) {
     run(1, -1, 0); run(1, 0, 0);
     run(1, VKP_FIFO_DECLINED, 0); run(1, VKP_FIFO_DECLINED, -1);
     run(0, -1, 0); run(0, 0, 0);
+    dropped = 1;
+    run(1, VKP_FIFO_DECLINED, 0);
 }
 """
         self.compile_and_run(program)

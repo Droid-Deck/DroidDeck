@@ -38,7 +38,7 @@ class App : Application() {
         Thread({ runCatching { EnhancedSessionLogShare.cleanupAbandonedStages(this) } }, "diagnostic-stage-cleanup").start()
         com.droiddeck.launcher.ui.Themes.loadGradient(this)
         com.droiddeck.launcher.ui.BuildWatermark.install(this)
-        HomeApp.trackRecents(this)
+        HomeApp.trackActivities(this)
         if (process == "$packageName:xboxlogin") {
             if (android.os.Build.VERSION.SDK_INT >= 28) android.webkit.WebView.setDataDirectorySuffix("xbox")
             return

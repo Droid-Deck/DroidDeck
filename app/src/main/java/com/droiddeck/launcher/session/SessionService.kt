@@ -94,6 +94,7 @@ class SessionService : Service() {
     private var activityDisplayId = Display.DEFAULT_DISPLAY
     private var xrActivityVisible = false
     private var signInHold = false
+    private var signInNeedsSession = false
     private val browserHandoff = BrowserHandoff(BROWSER_HANDOFF_TIMEOUT_MS)
     private val browserHandoffExpired = Runnable {
         suspendAttemptFailed = false
@@ -124,8 +125,12 @@ class SessionService : Service() {
     private var freezePending = false
     private var freezeCancelled = false
     private var pendingSteamGameId: String? = null
+    private var pendingSteamTrainers: String? = null
+    private var pendingSteamTrainerGame: String? = null
     private var pendingSteamPreviousGameId: String? = null
     private var pendingSteamPreviousGamePending = false
+    private var launchTrainers: String? = null
+    private var launchTrainerGame: String? = null
     private var pendingSteamGameGeneration = -1
     private var pendingSteamGameExitWatchToken = -1
     @Volatile private var gameExitWatchToken = 0
@@ -171,6 +176,12 @@ class SessionService : Service() {
         }
     }
 
+    private fun isXclipseRadvSelection(linuxDriverId: String?): Boolean {
+        if (com.droiddeck.launcher.gpu.DriverPairs.isXclipseRadv(linuxDriverId)) return true
+        val bundleId = linuxDriverId?.let { com.droiddeck.launcher.gpu.DriverBundle.containing(this, it, true)?.id }
+        return com.droiddeck.launcher.gpu.DriverPairs.isXclipseRadv(bundleId)
+    }
+
     private fun readScreenOn(interactive: Boolean? = null): Boolean {
         val id = sessionDisplayId
         val state = if (id == Display.DEFAULT_DISPLAY) null
@@ -195,6 +206,7 @@ class SessionService : Service() {
         suspendAttemptFailed = false
         updateSuspendPolicy()
     }
+    @Volatile private var openedGen = -1
     @Volatile private var sessionGen = 0
     // What this session's agent observer is told when a game comes to the front (null in a thawed session)
     private var gameFocusListener: ((Long) -> Unit)? = null
@@ -216,7 +228,11 @@ class SessionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_LAUNCH_GAME -> {
-                queueSteamGame(intent.getStringExtra(EXTRA_GAME_ID))
+                queueSteamGame(
+                    intent.getStringExtra(EXTRA_GAME_ID),
+                    intent.getStringExtra(EXTRA_TRAINERS),
+                    intent.getStringExtra(EXTRA_TRAINER_GAME),
+                )
                 return START_NOT_STICKY
             }
             ACTION_TRACK_AUXILIARY -> {
@@ -330,9 +346,11 @@ class SessionService : Service() {
             }
             ACTION_SIGN_IN_HOLD -> {
                 val hold = intent?.getBooleanExtra(EXTRA_HOLD, false) == true
-                if (hold == signInHold) return START_NOT_STICKY
+                val resumes = hold && intent?.getBooleanExtra(EXTRA_HOLD_RESUMES, true) != false
+                if (hold == signInHold && !resumes) return START_NOT_STICKY
                 signInHold = hold
-                if (hold) {
+                signInNeedsSession = hold && (resumes || signInNeedsSession)
+                if (resumes) {
                     manualPauseRequested = false
                     manualHold = false
                     SessionState.manualPause = false
@@ -379,7 +397,7 @@ class SessionService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_PAUSE_NOW -> {
-                if (!SessionState.running || SessionState.suspended || signInHold) return START_NOT_STICKY
+                if (!SessionState.running || SessionState.suspended || signInNeedsSession) return START_NOT_STICKY
                 manualHold = true
                 SessionState.manualPause = true
                 suspendAttemptFailed = false
@@ -414,6 +432,7 @@ class SessionService : Service() {
         // chosen and held in one step, so a Discard cannot take it in between
         restoreFrom = if (thaw) SessionSnapshots.reserve(this, thawSlot) else null
         restoreMissing = thaw && restoreFrom == null
+        if (restoreFrom != null) File(LinuxRuntime.sessionRoot(this), "steam-stop").delete()
         if (restoreFrom == null) SessionSnapshots.held = null
         // A game started afresh rewrites caches in its Wine prefix that the frozen sessions of that game have
         // mapped, so those cannot be thawed any more: in a fresh session a game coming to the front takes them.
@@ -435,6 +454,7 @@ class SessionService : Service() {
         activityVisible = true
         xrActivityVisible = false
         signInHold = false
+        signInNeedsSession = false
         browserHandoff.clear()
         mainHandler.removeCallbacks(browserHandoffExpired)
         sessionDisplayId = intent?.getIntExtra(EXTRA_DISPLAY_ID, Display.DEFAULT_DISPLAY) ?: Display.DEFAULT_DISPLAY
@@ -465,6 +485,8 @@ class SessionService : Service() {
         pipTask = false
         SessionState.program = intent?.getStringExtra(EXTRA_PROGRAM)
         SessionState.programArgs = intent?.getStringArrayExtra(EXTRA_PROGRAM_ARGS)?.toList().orEmpty()
+        launchTrainers = intent?.getStringExtra(EXTRA_TRAINERS)
+        launchTrainerGame = intent?.getStringExtra(EXTRA_TRAINER_GAME)
         SessionState.steamUi = intent?.getStringExtra(EXTRA_STEAM_UI)
         val launchSteamUrl = intent?.getStringExtra(EXTRA_STEAM_URL)
         val frontendSteamGame = intent?.getBooleanExtra(EXTRA_FRONTEND_STEAM_GAME, false) == true
@@ -500,13 +522,20 @@ class SessionService : Service() {
                 SessionState.running = true
                 // where the generation is taken: an older generation's startup thread can no longer clear a newer session's record
                 com.droiddeck.launcher.gpu.VkBridgeComponent.newSession()
-                ++sessionGen
+                synchronized(saveStateLock) {
+                    snapshotSaved = false
+                    ++sessionGen
+                }
             }
         }
         val trimGen = gen
         PageCacheTrim.start(
             localRoot = File(filesDir, "linuxfs"),
             libraryRoot = { GameStorage.effective(applicationContext)?.let { File(it.path) } },
+            gameCores = {
+                val single = GameEnvironmentStore.read(applicationContext).run { games.values + shared }
+                CpuCores.gameCores(SessionPrefs.gameCpus(applicationContext), single.mapNotNull { it["DROIDDECK_GAME_CORES"] })
+            },
             alive = { SessionState.running && sessionGen == trimGen },
         )
         if (SessionState.stopRequested) {
@@ -530,7 +559,7 @@ class SessionService : Service() {
             resolvedGameId?.let { watchGameExit(it, gen, ++gameExitWatchToken) }
         }
         acquireLocks()
-        Thread({
+        val starter = Thread({
             OrphanReaper.reap("session starting")
             ProtonExtras.awaitReplacement(120_000)
             runCatching { ProtonExtras.dropDeclinedRequests(this) }.onFailure { Log.w(TAG, "declined Proton requests", it) }
@@ -539,7 +568,9 @@ class SessionService : Service() {
                 if (appId != null) SteamInputOverride.clearEmptyGamepadOverrides(this, appId)
             }
             runSession(gen, launchSteamUrl, frontendSteamGame)
-        }, "session-start").start()
+        }, "session-start")
+        starter.start()
+        StartStallWatch.watch(starter, { gen != sessionGen || openedGen == gen })
         return START_NOT_STICKY
     }
 
@@ -639,10 +670,10 @@ class SessionService : Service() {
         val runtimeDir = File(filesDir, ".wayland-rt").apply { mkdirs() }
         killStragglers()
         val stillStarting = { gen == sessionGen && SessionState.running }
-        val prootPack = LinuxRuntime.patchedProot(this) || AddonPack.PROOT.await(this, stillStarting)
-        val directAudioPack = AddonPack.DIRECTAUDIO.await(this, stillStarting)
+        val prootPack = LinuxRuntime.patchedProot(this) || AddonPack.PROOT.awaitNow(this, stillStarting)
+        val directAudioPack = AddonPack.DIRECTAUDIO.awaitNow(this, stillStarting)
         val systemVulkan = SystemVulkanDriver.usesDefault(SessionPrefs.linuxDriver(this))
-        val powerVrPack = !systemVulkan || (stillStarting() && AddonPack.POWERVR.await(this, stillStarting))
+        val powerVrPack = !systemVulkan || (stillStarting() && AddonPack.POWERVR.awaitNow(this, stillStarting))
         if (!stillStarting()) {
             Log.i(TAG, "session stopped while add-on packs were downloading")
             return
@@ -700,12 +731,12 @@ class SessionService : Service() {
             Log.i(TAG, "session stopped while its files were staging")
             return
         }
-        SessionArtifacts.awaitCollections()
+        SessionArtifacts.hurried { SessionArtifacts.awaitCollections() }
         if (!stillStarting()) {
             Log.i(TAG, "session stopped while earlier session logs were being collected")
             return
         }
-        SessionArtifacts.finishAbandoned(this, beforeGuestStart = true)
+        SessionArtifacts.hurried { SessionArtifacts.finishAbandoned(this, beforeGuestStart = true) }
         VacDiagnostics.arm(this)
         com.droiddeck.launcher.agent.AgentGuest.reset(this, gameFocusListener)
         com.droiddeck.launcher.stores.gog.GogComet.begin()
@@ -714,6 +745,7 @@ class SessionService : Service() {
 
         com.droiddeck.launcher.runtime.HostWatchdog.acquire(this, gen)
         val sessionDir = openSessionFolder()
+        openedGen = gen
         try {
             SessionEvents.step("game-environment") {
                 com.droiddeck.launcher.runtime.BattleNet.ensureDefaults(this, SessionState.program)
@@ -893,6 +925,27 @@ class SessionService : Service() {
         }
         // Proton builds up to 11.12 report X11 text fields under this name.
         guest.add("BL_LAUNCH_DIR=" + sessionRoot.path)
+        // Trainers come with the launch intent in every mode: a Steam session starts the added game through
+        // the client, so it needs the same list the no-steam path can look up again by app id.
+        val added = if (SessionState.mode == MODE_RUN && SessionState.program == NoSteamLaunch.PROTON_RUN) {
+            runCatching { NoSteamLaunch.addedGame(this, SessionState.programArgs) }.getOrNull()
+        } else null
+        val trainers = launchTrainers?.takeIf { it.isNotEmpty() } ?: added?.let { game ->
+            runCatching { com.droiddeck.launcher.frontend.Trainers.entriesJson(this, game) }
+                .onFailure { Log.w(TAG, "could not read the game's trainers", it) }
+                .getOrDefault("")
+        }.orEmpty()
+        val exe = launchTrainerGame?.takeIf { it.isNotEmpty() } ?: added?.let { com.droiddeck.launcher.frontend.Trainers.gameExe(this, it) }.orEmpty()
+        sessionRoot.listFiles { file -> file.name.startsWith(TRAINERS_LIST) }?.forEach { it.delete() }
+        val trainerList = File(sessionRoot, "trainers.json")
+        if (trainers.isNotEmpty() && exe.isNotEmpty() && runCatching { trainerList.writeText(trainers) }.isSuccess) {
+            guest.add("DD_TRAINERS=" + trainerList.path)
+            guest.add("DD_TRAINER_GAME=" + exe)
+            Log.i(TAG, "trainers: ${trainers.length} bytes after $exe")
+        } else {
+            trainerList.delete()
+            File(sessionRoot, "trainers.log").delete()
+        }
         GameStorage.effective(this)?.let { guest.add("DD_LIBRARY_LABEL=" + it.label.replace('"', ' ')) }
         if (SessionState.mode == MODE_STEAM && SessionState.steamUi == "desktop") guest.add("DD_STEAM_UI=desktop")
         if (SessionPrefs.desktopAsUser(this)) guest.add("DD_DESKTOP_USER=1")
@@ -964,7 +1017,8 @@ class SessionService : Service() {
         if (sharedStorage == null) guest.indexOf(LinuxRuntime.SESSION_SCRIPT).takeIf { it >= 0 }?.let { guest.add(it, "DD_SHARED_STORAGE=0") }
         val nativeUserland = NativeGuest.enabled(this)
         val fastPath = ProotFastPath.enabled(this, nativeUserland)
-        val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir, sharedStorage, fastPath)
+        val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir, sharedStorage, fastPath,
+            if (activeNpu != null) 1 else 0)
         activeNpu?.let { binds.add(it.layerBind) }
         synchronized(stopLock) {
             if (gen == sessionGen && SessionState.running) com.droiddeck.launcher.runtime.NativeGuest.sessionMode = nativeUserland
@@ -1117,6 +1171,10 @@ class SessionService : Service() {
             synchronized(saveStateLock) {
                 deferred = snapshotSaving && savingGen == gen
                 saved = snapshotSaved
+            }
+            if (program == null && !deferred && !saved) synchronized(stopLock) {
+                if (gen == sessionGen && SessionState.running && !SessionState.stopRequested)
+                    SessionState.endedByChildLimit = com.droiddeck.launcher.core.PhantomProcessLimit.noteSessionEnd(this, code)
             }
             if (deferred) {
                 mainHandler.post {
@@ -1402,9 +1460,13 @@ class SessionService : Service() {
             linuxDriverId,
         )
         val bridge = com.droiddeck.launcher.core.DeviceSupport.vkBridge(this)
-        if (SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId)) {
+        val systemDriverSteamPath = SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId)
+        if (systemDriverSteamPath) {
             SystemVulkanDriver.addEnvironment(this, guest)
             if (SessionPrefs.steamGpuCompositingChosen(this, SessionState.mode)) guest.add("DD_STEAM_GPU_COMPOSITING=1")
+        }
+        if (usesFirefoxSoftwareRender(bridge, venus, systemDriverSteamPath, isXclipseRadvSelection(linuxDriverId))) {
+            guest.add("DD_FIREFOX_SOFTWARE_RENDER=1")
         }
         com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetDisplayBufferDriver(
             !bridge && !venus && LinuxVulkanDriverManager(this).rendersToDisplayBuffers(linuxDriverId),
@@ -1477,6 +1539,9 @@ class SessionService : Service() {
         guest.add("DD_SYNC_FALLBACK=" + (if (SessionPrefs.syncFallback(this)) "1" else "0"))
         guest.add("DD_FSYNC_FIRST=" + (if (SessionPrefs.fsyncFirst(this)) "1" else "0"))
         guest.add("DD_PACE_CORES=" + (if (SessionPrefs.paceCores(this)) "1" else "0"))
+        if (SessionState.mode == MODE_STEAM && SessionPrefs.steamSleep(this)) guest.add("DD_STEAM_SLEEP=1")
+        com.droiddeck.launcher.core.SteamSleep.control = File(filesDir, "${LinuxRuntime.DIR}/tmp/.dd-zram")
+        File(filesDir, "${LinuxRuntime.DIR}/tmp/.dd-zram.awake").delete()
         guest.add("DD_GAMESCOPE_REALTIME=" + (if (SessionPrefs.gamescopeRealtime(this)) "1" else "0"))
         if (SessionPrefs.cursorComposite(this)) guest.add("DD_CURSOR_COMPOSITE=1")
         relativeMouseForSession().takeIf { it != 0 }?.let { guest.add("gamescope_relative_mouse=$it") }
@@ -1698,8 +1763,12 @@ class SessionService : Service() {
         runtimeDir: File,
         sharedStorage: File?,
         fastPath: Boolean,
+        reservedBinds: Int,
     ): ArrayList<String> {
         val binds = ArrayList<String>()
+        fun bindRoom() = if (fastPath) {
+            ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
+        } else Int.MAX_VALUE
         if (controllersOn) binds.add(fakeInputDir.path + ":/dev/input")
         if (controllersOn) binds.addAll(deckBinds)
         if (controllersOn) inputSysfs?.let {
@@ -1752,7 +1821,9 @@ class SessionService : Service() {
         if (sharedStorage != null) {
             binds.add(sharedStorage.path + ":/root/Storage")
         } else {
-            for (folder in addedExeFolders) {
+            val trainerFolders = com.droiddeck.launcher.frontend.Trainers.folders(this)
+                .filter { folder -> addedExeFolders.none { folder.startsWith(it) } }
+            for (folder in addedExeFolders + trainerFolders) {
                 val guest = com.droiddeck.launcher.frontend.AddedGames.guestPath(this, folder) ?: continue
                 if (!guest.startsWith("/root/Storage/") || !folder.isDirectory) continue
                 File(LinuxRuntime.rootDir(this), guest.removePrefix("/")).mkdirs()
@@ -1761,6 +1832,7 @@ class SessionService : Service() {
             }
         }
         val library = GameStorage.effective(this)
+        val staged = ArrayList<Pair<File, List<String>>>()
         steamLibraryMounts = emptyMap()
         var storageDiagnosticLibrary: File? = null
         if (library != null) {
@@ -1771,7 +1843,8 @@ class SessionService : Service() {
                 try {
                     val configured = File(library.path)
                     val content = SecondaryLibrary.contentPath(configured) { Log.i(TAG, "game storage: native card path not used: $it") }
-                    binds.addAll(SecondaryLibrary.binds(filesDir, configured, content = content))
+                    binds.addAll(SecondaryLibrary.binds(filesDir, configured, content = content, problem = stagingProblem(configured)))
+                    staged.add(configured to SecondaryLibrary.CARD_GUESTS)
                     storageDiagnosticLibrary = content
                     steamLibraryMounts = SecondaryLibrary.CARD_GUESTS.associateWith { content }
                     val route = if (content === configured) "configured" else "verified-native"
@@ -1812,7 +1885,7 @@ class SessionService : Service() {
                 Log.w(TAG, "added games: ${root.host} is not a readable folder this session")
             }
         }
-        for ((host, guest) in com.droiddeck.launcher.stores.StoreInstallRoot.externalRootsForXodus(this)) {
+        for ((host, guest) in com.droiddeck.launcher.stores.StoreInstallRoot.externalRootsForSession(this)) {
             if (host.isDirectory && host.canRead()) {
                 File(LinuxRuntime.rootDir(this), guest.removePrefix("/")).mkdirs()
                 binds.add(host.path + ":" + guest)
@@ -1832,9 +1905,7 @@ class SessionService : Service() {
         if (storageDiagnosticLibrary != null && library != null) libraries.add(SecondaryLibrary.CARD_GUESTS[0] to library.label)
         val gamesLibraries = GameStorage.gamesFolderLibraries(this)
         if (gamesLibraries.isNotEmpty()) {
-            var room = if (fastPath) {
-                ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
-            } else Int.MAX_VALUE
+            var room = bindRoom()
             for (games in gamesLibraries) {
                 if (games.host.path + ":" + games.guest !in binds) continue
                 val problem = GameStorage.prepare(this, games.host.path)
@@ -1843,13 +1914,14 @@ class SessionService : Service() {
                     continue
                 }
                 try {
-                    val extra = SecondaryLibrary.binds(filesDir, games.host, listOf(games.guest)).drop(1)
+                    val extra = SecondaryLibrary.binds(filesDir, games.host, listOf(games.guest), problem = stagingProblem(games.host)).drop(1)
                     if (extra.size > room) {
                         Log.w(TAG, "steam library: ${games.host} needs ${extra.size} binds, $room left for the fast path; not a library this session")
                         continue
                     }
                     binds.addAll(extra)
                     room -= extra.size
+                    staged.add(games.host to listOf(games.guest))
                     libraries.add(games.guest to games.label)
                     Log.i(TAG, "steam library: ${games.host} -> ${games.guest} (\"${games.label}\")")
                 } catch (e: Exception) {
@@ -1874,17 +1946,16 @@ class SessionService : Service() {
                 continue
             }
             try {
-                val room = if (fastPath) {
-                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
-                } else Int.MAX_VALUE
+                val room = bindRoom()
                 val content = SecondaryLibrary.contentPath(entry.host) { Log.i(TAG, "added steam library: native card path not used: $it") }
-                val extra = SecondaryLibrary.binds(filesDir, entry.host, listOf(entry.guest), content = content)
+                val extra = SecondaryLibrary.binds(filesDir, entry.host, listOf(entry.guest), content, stagingProblem(entry.host))
                 if (extra.size > room) {
                     Log.w(TAG, "added steam library: ${entry.path} needs ${extra.size} binds, $room left for the fast path; not a library this session")
                     continue
                 }
                 File(LinuxRuntime.rootDir(this), entry.guest.removePrefix("/")).mkdirs()
                 binds.addAll(extra)
+                staged.add(entry.host to listOf(entry.guest))
                 libraries.add(entry.guest to entry.label)
                 steamLibraryMounts = steamLibraryMounts + (entry.guest to content)
                 addedLibraries.add(entry)
@@ -1903,14 +1974,13 @@ class SessionService : Service() {
             if (problem != null) {
                 Log.w(TAG, "x86-64 steam library: $problem")
             } else try {
-                val room = if (fastPath) {
-                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
-                } else Int.MAX_VALUE
-                val extra = SecondaryLibrary.binds(filesDir, x64, listOf(GameStorage.X64_CARD_GUEST)).drop(1)
+                val room = bindRoom()
+                val extra = SecondaryLibrary.binds(filesDir, x64, listOf(GameStorage.X64_CARD_GUEST), problem = stagingProblem(x64)).drop(1)
                 if (extra.size > room) {
                     Log.w(TAG, "x86-64 steam library: $x64 needs ${extra.size} binds, $room left for the fast path; not a library this session")
                 } else {
                     binds.addAll(extra)
+                    staged.add(x64 to listOf(GameStorage.X64_CARD_GUEST))
                     x64Libraries.put(org.json.JSONObject().put("path", GameStorage.X64_CARD_GUEST).put("label", library.label.replace('"', ' ').replace('\\', ' ')))
                     Log.i(TAG, "x86-64 steam library: $x64 -> ${GameStorage.X64_CARD_GUEST} (\"${library.label}\")")
                 }
@@ -1925,15 +1995,14 @@ class SessionService : Service() {
                 continue
             }
             try {
-                val room = if (fastPath) {
-                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
-                } else Int.MAX_VALUE
-                val extra = SecondaryLibrary.binds(filesDir, entry.x64Host, listOf(entry.x64Guest)).drop(1)
+                val room = bindRoom()
+                val extra = SecondaryLibrary.binds(filesDir, entry.x64Host, listOf(entry.x64Guest), problem = stagingProblem(entry.x64Host)).drop(1)
                 if (extra.size > room) {
                     Log.w(TAG, "x86-64 steam library: ${entry.x64Host} needs ${extra.size} binds, $room left for the fast path; not a library this session")
                     continue
                 }
                 binds.addAll(extra)
+                staged.add(entry.x64Host to listOf(entry.x64Guest))
                 x64Libraries.put(org.json.JSONObject().put("path", entry.x64Guest).put("label", entry.label))
             } catch (e: Exception) {
                 Log.w(TAG, "x86-64 steam library: ${entry.x64Host} private directories could not be prepared", e)
@@ -1961,9 +2030,7 @@ class SessionService : Service() {
             try {
                 val listing = File(filesDir, "session/desktop-volumes.json").apply { parentFile?.mkdirs() }
                 val volumes = org.json.JSONArray()
-                var room = if (fastPath) {
-                    ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
-                } else Int.MAX_VALUE
+                var room = bindRoom()
                 for (root in com.droiddeck.launcher.files.StorageRoots.list(this)) {
                     if (!root.removable || !root.readable) continue
                     val path = root.dir.absolutePath
@@ -1979,8 +2046,17 @@ class SessionService : Service() {
                 Log.w(TAG, "desktop volumes: the list could not be written", e)
             }
         }
+        for ((host, guests) in staged) {
+            try {
+                binds.addAll(SecondaryLibrary.runtimeBinds(filesDir, host, guests, bindRoom() - reservedBinds, binds.toSet(), stagingProblem(host)))
+            } catch (e: Exception) {
+                Log.w(TAG, "steam library: $host runtime directories could not be prepared", e)
+            }
+        }
         return binds
     }
+
+    private fun stagingProblem(library: File): (String) -> Unit = { Log.w(TAG, "steam library: $library: $it") }
 
     // The workers' session number of the session running now (GuestWorkers.serve)
     @Volatile private var guestWorkerSession = 0
@@ -2002,6 +2078,12 @@ class SessionService : Service() {
 
     private fun saveSnapshot() {
         if (!SessionState.running || !SessionState.snapshotsOn || snapshotSaving) return
+        if (SessionState.closing) {
+            SessionSnapshots.pendingFrame = null
+            SessionState.snapshotFailure = "the session is closing"
+            SessionState.snapshotSaves++
+            return
+        }
         val gen = sessionGen
         val root = SessionState.guestPid
         // A thawed session's programs still name the session they were first started in.
@@ -2039,6 +2121,9 @@ class SessionService : Service() {
                 val until = android.os.SystemClock.elapsedRealtime() + 30_000
                 while (asleep() && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
             }
+            // The same holds for Steam's web helpers while their memory is in storage beside a game.
+            com.droiddeck.launcher.core.SteamSleep.keepAwake(true, by = "save")
+            val steamAwake = com.droiddeck.launcher.core.SteamSleep.awake(SAVE_STEAM_WAKE_MS)
             // A process that ends while it is being saved fails the save; the session goes on (its GPU state
             // built again), so a second attempt usually gets it.
             // The activity waits on the hand-off until this thread reports the end of the save, whatever it was.
@@ -2046,14 +2131,15 @@ class SessionService : Service() {
                 noRelay -> SessionSnapshots.Failure("the session's display relay did not start", untouched = true)
                 noShim -> SessionSnapshots.Failure("the session's Vulkan programs run without the snapshot shim", untouched = true)
                 asleep() -> SessionSnapshots.Failure("the session did not wake up", untouched = true)
+                !steamAwake -> SessionSnapshots.Failure("Steam's memory did not come back from storage", untouched = true)
                 // ddsnap takes the guest's preloaded processes, not only this session's
                 gen != sessionGen || !SessionState.running -> SessionSnapshots.Failure("the session ended", untouched = true)
                 else -> {
-                    snapshotSaved = true
+                    synchronized(saveStateLock) { if (gen == sessionGen) snapshotSaved = true }
                     runCatching {
                         SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout)?.let { first ->
                             if (first.final || gen != sessionGen || !SessionState.running) first
-                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout))
+                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout, again = true))
                         }
                     }.getOrElse { e ->
                         Log.w(TAG, "saving the session failed", e)
@@ -2061,14 +2147,16 @@ class SessionService : Service() {
                     }
                 }
             }
+            com.droiddeck.launcher.core.SteamSleep.keepAwake(false, by = "save")
             // tells the activity and the launcher this session left as a frozen card, for their hand-off
             if (failure == null) com.droiddeck.launcher.ui.FrozenHandoff.frozen(slot) else com.droiddeck.launcher.ui.FrozenHandoff.failed()
+            if (failure?.untouched == false) SessionSnapshots.clearFailedStage(this)
             SessionState.snapshotFailure = failure?.why
             SessionState.snapshotSaves++
             mainHandler.post {
                 synchronized(saveStateLock) {
                     snapshotSaving = false
-                    if (failure != null) snapshotSaved = false
+                    if (failure != null && gen == sessionGen) snapshotSaved = false
                 }
                 SessionState.savingSnapshot = false
                 val exited = exitDuringSave
@@ -2200,7 +2288,7 @@ class SessionService : Service() {
         return !File("/proc/$pid").exists()
     }
 
-    private fun queueSteamGame(gameId: String?) {
+    private fun queueSteamGame(gameId: String?, trainers: String? = null, trainerGame: String? = null) {
         SessionState.gameLaunchPending = false
         if (!GameLaunchLink.validId(gameId.orEmpty()) || !SessionState.running ||
             SessionState.mode != MODE_STEAM || SessionState.stopRequested) {
@@ -2220,6 +2308,8 @@ class SessionService : Service() {
         if (pendingSteamGameId != null) {
             Log.i(TAG, "replacing queued game ${pendingSteamGameId} with $accepted")
         }
+        pendingSteamTrainers = trainers?.takeIf { it.isNotEmpty() }
+        pendingSteamTrainerGame = trainerGame?.takeIf { it.isNotEmpty() }
         pendingSteamGameExitWatchToken = ++gameExitWatchToken
         SessionState.gameId = accepted
         val effectsProfileId = SessionPrefs.screenEffectsProfileId(MODE_STEAM, accepted, null)
@@ -2274,8 +2364,19 @@ class SessionService : Service() {
         val directory = LinuxRuntime.sessionRoot(this)
         val staged = File(directory, STEAM_GAME_REQUEST + ".tmp")
         val request = File(directory, STEAM_GAME_REQUEST)
+        val trainers = pendingSteamTrainers
+        val trainerGame = pendingSteamTrainerGame
         val written = runCatching {
             directory.mkdirs()
+            val trainerRequest = File(directory, TRAINERS_REQUEST)
+            val trainerStaged = File(directory, TRAINERS_REQUEST + ".tmp")
+            if (trainers != null && trainerGame != null) {
+                // Its own list: the guest may still have to read the one of the launch before, of the same game too.
+                val list = "$TRAINERS_LIST$gameId-${System.nanoTime()}.json"
+                File(directory, list).writeText(trainers)
+                trainerStaged.writeText("$trainerGame\n$list\n")
+                check(trainerStaged.renameTo(trainerRequest)) { "could not publish trainer request" }
+            } else trainerRequest.delete()
             staged.writeText("$gameId\n")
             check(staged.renameTo(request)) { "could not publish Steam game request" }
         }.onFailure { Log.w(TAG, "could not queue Steam game $gameId", it) }.isSuccess
@@ -2284,6 +2385,8 @@ class SessionService : Service() {
             return
         }
         pendingSteamGameId = null
+        pendingSteamTrainers = null
+        pendingSteamTrainerGame = null
         pendingSteamGameGeneration = -1
         pendingSteamGameExitWatchToken = -1
         SessionEvents.record("steam.game_launch_requested", mapOf("gameId" to gameId, "generation" to gen))
@@ -2405,6 +2508,11 @@ class SessionService : Service() {
                 return@postDelayed
             }
 
+            if (snapshotSaving && savingGen == gen || snapshotSaved) {
+                returnAfterGame(gameId, gen, token, syncDeadline)
+                return@postDelayed
+            }
+
             if (steamGameRunning(gameId)) {
                 Log.i(TAG, "game $gameId is running again; restarting its exit watcher")
                 watchGameExit(gameId, gen, token)
@@ -2484,6 +2592,8 @@ class SessionService : Service() {
     private fun cancelQueuedSteamGame(clearMailbox: Boolean = true) {
         mainHandler.removeCallbacks(flushSteamGame)
         pendingSteamGameId = null
+        pendingSteamTrainers = null
+        pendingSteamTrainerGame = null
         pendingSteamPreviousGameId = null
         pendingSteamPreviousGamePending = false
         pendingSteamGameGeneration = -1
@@ -2496,6 +2606,8 @@ class SessionService : Service() {
         val directory = LinuxRuntime.sessionRoot(this)
         File(directory, STEAM_GAME_REQUEST).delete()
         File(directory, STEAM_GAME_REQUEST + ".tmp").delete()
+        File(directory, TRAINERS_REQUEST).delete()
+        File(directory, TRAINERS_REQUEST + ".tmp").delete()
     }
 
     private fun killGuestLeftovers(ended: File?) {
@@ -2970,14 +3082,15 @@ class SessionService : Service() {
         // a stop of an older session that races a newer one's start must not release the newer one's slot
         synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return
+            // Held processes cannot answer the request to exit.
+            com.droiddeck.launcher.core.SteamSleep.wake()
             gameFocusListener = null
             SessionSnapshots.held = null
         }
-        restoreFrom?.takeIf { !snapshotSaved && !thawCancelled && SessionState.firstFrameSeen }?.let { thawed ->
-            restoreFrom = null
-            val app = applicationContext
-            Thread({ SessionSnapshots.purge(app, thawed.id) }, "snapshot-purge").start()
-        }
+        val ranFrom = restoreFrom?.takeIf { !snapshotSaved && !thawCancelled && SessionState.firstFrameSeen }
+        if (ranFrom != null) restoreFrom = null
+        val app = applicationContext
+        Thread({ SessionSnapshots.sessionEnded(app, ranFrom) }, "snapshot-settle").start()
         var workers = 0
         val (ended, endedArch) = synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return
@@ -3351,6 +3464,9 @@ class SessionService : Service() {
 
     companion object {
         private const val TAG = "SessionService"
+
+        internal fun usesFirefoxSoftwareRender(bridge: Boolean, venus: Boolean, systemDriverSteamPath: Boolean, xclipseRadv: Boolean): Boolean =
+            !bridge && !venus && !systemDriverSteamPath && xclipseRadv
         private const val TRACER_NICE = -6
         private const val MIC_RELEASE_TIMEOUT_MS = 5_000L
         private const val OUTPUT_RELEASE_TIMEOUT_MS = 2_000L
@@ -3375,6 +3491,7 @@ class SessionService : Service() {
         const val EXTRA_SNAPSHOT_SLOT = "com.droiddeck.launcher.SNAPSHOT_SLOT"
         private const val STEAM_UI_APP = 769L
         private const val SNAPSHOT_SEALED_MS = 900L
+        private const val SAVE_STEAM_WAKE_MS = 15_000L
         private const val RELAY_LISTEN_TIMEOUT_MS = 3_000L
         const val ACTION_SUSPEND_NOW = "com.droiddeck.launcher.SUSPEND_NOW"
         private const val ACTION_PAUSE_NOW = "com.droiddeck.launcher.PAUSE_NOW"
@@ -3394,6 +3511,7 @@ class SessionService : Service() {
         private const val ACTION_XR_ACTIVITY_HIDDEN = "com.droiddeck.launcher.XR_ACTIVITY_HIDDEN"
         private const val ACTION_SIGN_IN_HOLD = "com.droiddeck.launcher.SIGN_IN_HOLD"
         private const val EXTRA_HOLD = "hold"
+        private const val EXTRA_HOLD_RESUMES = "holdResumes"
         private const val ACTION_BROWSER_HANDOFF = "com.droiddeck.launcher.BROWSER_HANDOFF"
         private const val BROWSER_HANDOFF_TIMEOUT_MS = 10 * 60_000L
         private const val ACTION_TRACK_AUXILIARY = "com.droiddeck.launcher.TRACK_AUXILIARY"
@@ -3410,6 +3528,8 @@ class SessionService : Service() {
         private const val GAME_LAUNCH_RETRY_MS = 250L
         private const val DOWNLOAD_POLL_MS = 2_000L
         private const val STEAM_GAME_REQUEST = "steam-game"
+        private const val TRAINERS_REQUEST = "trainers-game"
+        private const val TRAINERS_LIST = "trainers-for-"
         private const val GAME_URL_PREFIX = "steam://rungameid/"
         private const val GAME_START_TIMEOUT_MS = 20 * 60_000L
         private const val GAME_EXIT_GRACE_MS = 10_000L
@@ -3436,6 +3556,10 @@ class SessionService : Service() {
         // Never copied from an exported intent or Agent command.
         internal const val EXTRA_FRONTEND_STEAM_GAME = "com.droiddeck.launcher.FRONTEND_STEAM_GAME"
         const val EXTRA_GAME_ID = "gameId"
+        // The added game's trainers, written by the frontend when it launches the game: the session
+        // cannot look the game up again, and an empty list must mean "no trainers", not "not found".
+        const val EXTRA_TRAINERS = "trainers"
+        const val EXTRA_TRAINER_GAME = "trainerGame"
 
         fun start(
             context: Context, mode: String = MODE_STEAM, program: String? = null,
@@ -3445,6 +3569,8 @@ class SessionService : Service() {
             frontendSteamGame: Boolean = false,
             restore: Boolean = false,
             restoreSlot: String? = null,
+            trainers: String? = null,
+            trainerGame: String? = null,
         ) {
             SteamClientPrefetch.cancel()
             SessionState.activityDisplayId = displayId
@@ -3459,6 +3585,8 @@ class SessionService : Service() {
             if (steamUrl != null) intent.putExtra(EXTRA_STEAM_URL, steamUrl)
             if (frontendSteamGame) intent.putExtra(EXTRA_FRONTEND_STEAM_GAME, true)
             if (gameId != null) intent.putExtra(EXTRA_GAME_ID, gameId)
+            if (trainers != null) intent.putExtra(EXTRA_TRAINERS, trainers)
+            if (trainerGame != null) intent.putExtra(EXTRA_TRAINER_GAME, trainerGame)
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
             else context.startService(intent)
         }
@@ -3524,9 +3652,13 @@ class SessionService : Service() {
             context.startService(Intent(context, SessionService::class.java).setAction(action))
         }
 
-        fun holdForSignIn(context: Context, hold: Boolean) {
+        fun holdForSignIn(context: Context, hold: Boolean, resume: Boolean = true) {
             if (!SessionState.running) return
-            context.startService(Intent(context, SessionService::class.java).setAction(ACTION_SIGN_IN_HOLD).putExtra(EXTRA_HOLD, hold))
+            context.startService(
+                Intent(context, SessionService::class.java).setAction(ACTION_SIGN_IN_HOLD)
+                    .putExtra(EXTRA_HOLD, hold)
+                    .putExtra(EXTRA_HOLD_RESUMES, resume),
+            )
         }
 
         fun holdForBrowserHandoff(context: Context) {
@@ -3544,7 +3676,10 @@ class SessionService : Service() {
             context.startService(Intent(context, SessionService::class.java).setAction(ACTION_RESUME))
         }
 
-        fun launchGame(context: Context, gameId: String): Boolean {
+        fun launchGame(
+            context: Context, gameId: String,
+            trainers: String? = null, trainerGame: String? = null,
+        ): Boolean {
             synchronized(SessionState.launchLock) {
                 if (!GameLaunchLink.validId(gameId) || !SessionState.running ||
                     SessionState.mode != MODE_STEAM || SessionState.stopRequested) return false
@@ -3554,7 +3689,9 @@ class SessionService : Service() {
                 context.startService(
                     Intent(context, SessionService::class.java)
                         .setAction(ACTION_LAUNCH_GAME)
-                        .putExtra(EXTRA_GAME_ID, gameId),
+                        .putExtra(EXTRA_GAME_ID, gameId)
+                        .putExtra(EXTRA_TRAINERS, trainers)
+                        .putExtra(EXTRA_TRAINER_GAME, trainerGame),
                 )
                 true
             }.getOrElse {

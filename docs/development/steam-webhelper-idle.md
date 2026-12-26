@@ -67,3 +67,12 @@ by about 2 %.
 The home screen on Thor is about 40 % with or without the pacer, while Steam's animated library
 background (or its screensaver) plays at the panel's 120 Hz. That cost is the compositor drawing
 the animation, not this task.
+
+## The home screen's picture zoom
+
+Big Picture zooms the focused game's picture for 50 s with keyframes that also move
+`transform-origin`, which Chromium runs on the renderer's main thread. `droiddeck-steam-compat`
+rewrites such a zoom into plain transforms along the same path, which run on the compositor, and
+pauses it while its picture is faded out, resuming at the time it would have reached. On the
+Retroid Pocket Duo, screenshots of both held at 6, 16 and 24.5 s differ by at most 2 of 255.
+The home screen's resting CPU is the same with and without it.

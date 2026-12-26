@@ -9,7 +9,9 @@
 #include <android/rect.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
+#include <linux/sync_file.h>
 #include <math.h>
 #include <poll.h>
 #include <pthread.h>
@@ -56,6 +58,7 @@ static struct {
     void (*setVisibility)(ASurfaceTransaction *, ASurfaceControl *, int8_t);
     void (*setGeometry)(ASurfaceTransaction *, ASurfaceControl *, const ARect *, const ARect *, int32_t);
     void (*setBufferTransparency)(ASurfaceTransaction *, ASurfaceControl *, int8_t);
+    void (*setColor)(ASurfaceTransaction *, ASurfaceControl *, float, float, float, float, int32_t);
     void (*reparent)(ASurfaceTransaction *, ASurfaceControl *, ASurfaceControl *);
     void (*setOnComplete)(ASurfaceTransaction *, void *, sc_complete_fn);
     int (*prevReleaseFence)(ASurfaceTransactionStats *, ASurfaceControl *);
@@ -101,6 +104,7 @@ static int load_api(void) {
     SYM(setVisibility, "ASurfaceTransaction_setVisibility");
     SYM(setGeometry, "ASurfaceTransaction_setGeometry");
     SYM(setBufferTransparency, "ASurfaceTransaction_setBufferTransparency");
+    SYM(setColor, "ASurfaceTransaction_setColor");
     SYM(reparent, "ASurfaceTransaction_reparent");
     SYM(setOnComplete, "ASurfaceTransaction_setOnComplete");
     SYM(prevReleaseFence, "ASurfaceTransactionStats_getPreviousReleaseFenceFd");
@@ -245,6 +249,7 @@ static pthread_mutex_t g_timeline_lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t g_timeline_present_ns, g_timeline_deadline_ns, g_timeline_period_ns;
 static int g_timeline_late;
 static int64_t g_cadence_seen_ns, g_cadence_gap_ns, g_cadence_target_ns;
+static int64_t g_game_applied_ns;
 static int g_group_frames = 1, g_group_index;
 static int g_showing_queued;
 static int g_group_cut;        /* the group being shown left a generated image out */
@@ -338,7 +343,6 @@ static int64_t cadence_target(int64_t now, int64_t earliest, int64_t period) {
     if (steps >= 1 && llabs(g_cadence_gap_ns - steps * period) < period / 8 &&
         even > earliest + period / 2 && even < earliest + steps * period + period / 2) {
         target = even;
-        g_stat_aimed_even++;
     }
     g_cadence_target_ns = target;
     return target;
@@ -379,7 +383,18 @@ static int64_t separate_present_target(int64_t target, int64_t period, int64_t g
     return target;
 }
 
-static void apply_present_time(ASurfaceTransaction *tx, int game) {
+static int fence_wait(int fd, int timeout_ms) {
+    struct pollfd p = {.fd = fd, .events = POLLIN};
+    int r;
+    do { r = poll(&p, 1, timeout_ms); } while (r < 0 && errno == EINTR);
+    return r;
+}
+
+static int fence_signalled(int fd) {
+    return fence_wait(fd, 0) > 0;
+}
+
+static void apply_present_time(ASurfaceTransaction *tx, int game, int unfinished) {
     pthread_mutex_lock(&g_lock);
     const int64_t planned = game ? g_planned_next_ns : 0;
     if (game) {
@@ -391,12 +406,15 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
     const int64_t present = g_timeline_present_ns, deadline = g_timeline_deadline_ns, period = g_timeline_period_ns;
     pthread_mutex_unlock(&g_timeline_lock);
     const int64_t now = now_ns();
+    const int64_t since_previous = now - g_game_applied_ns;
+    if (game) g_game_applied_ns = now;
     if (period <= 0 || now - deadline > 4 * period) return;
     int64_t ahead = now > deadline ? (now - deadline + period - 1) / period : -((deadline - now) / period);
     const int64_t slack = deadline + ahead * period - now;
     g_timeline_late = slack < (g_timeline_late ? period * 5 / 8 : period / 8);
-    if (g_timeline_late) { ahead++; g_stat_aimed_later++; } else g_stat_aimed_next++;
+    if (g_timeline_late) ahead++;
     int64_t target = present + ahead * period;
+    int even = 0;
     if (game && g_group_index > 0) {
         int64_t steps = (g_group_index * g_cadence_gap_ns / g_group_frames + period / 2) / period;
         if (steps < g_group_index || g_group_cut) steps = g_group_index;
@@ -404,6 +422,7 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
     } else if (game) {
         const int64_t earliest = target;
         target = cadence_target(now, target, period);
+        even = target > earliest;
         if (g_cut_next_ns) {
             /* The group before this one left an image out and showed the rest back to back: this one starts one refresh
              * before its even step, whether that step or the picture before it would have set its start. Each such
@@ -426,6 +445,7 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
     if (game)
         target = separate_present_target(target, period, g_cadence_gap_ns,
                                          !planned && !g_showing_queued && g_group_frames == 1);
+    const int alone = g_group_frames == 1;
     if (game && g_group_frames > 1 && ++g_group_index >= g_group_frames) { g_group_index = 0; g_group_frames = 1; }
     if (game && g_group_cut && g_group_index == 0) {
         /* A group that left an image out: the next one is to start one refresh before its even step from this group's
@@ -435,7 +455,20 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
     }
     if (planned > 0) {
         target = planned;
+    } else if (unfinished && !g_showing_queued && g_group_frames == 1 &&
+               !(even && g_cadence_gap_ns > period + period / 2)) {
+        /* SurfaceFlinger's back pressure, one buffer a refresh and none dropped, ignores a transaction that asks for a
+         * time. Two unfinished frames that finish before the same refresh would show as one. */
+        return;
     }
+    if (game && !planned && !g_showing_queued && alone && g_cadence_gap_ns > period + period / 8 &&
+        since_previous < period + period / 2) {
+        /* The same loss for a slow game's frame close behind the one before it, whose time SurfaceFlinger may still be
+         * waiting for: with a time of its own this frame would replace that one. */
+        return;
+    }
+    if (g_timeline_late) g_stat_aimed_later++; else g_stat_aimed_next++;
+    if (even) g_stat_aimed_even++;
     api.setDesiredPresentTime(tx, target - period / 2);
 }
 
@@ -561,8 +594,13 @@ static ASurfaceTransaction *take_hide(int i) {
 static int stage_cover(ASurfaceTransaction *tx, int width, int height, struct cover *cover) {
     if (width <= 0 || height <= 0 || prepare_cover() != 0) return -1;
     ARect src = {0, 0, 16, 16}, dst = {0, 0, width, height};
-    api.setBuffer(tx, g_base_sc, g_blank, -1);
-    api.setBufferTransparency(tx, g_base_sc, ASC_TRANSPARENCY_OPAQUE);
+    /* The 16x16 buffer stretched over the screen is beyond a display's scaling limit: the GPU would compose it every frame. */
+    if (api.setColor) {
+        api.setColor(tx, g_base_sc, 0.0f, 0.0f, 0.0f, 1.0f, DROIDDECK_ADATASPACE_SRGB);
+    } else {
+        api.setBuffer(tx, g_base_sc, g_blank, -1);
+        api.setBufferTransparency(tx, g_base_sc, ASC_TRANSPARENCY_OPAQUE);
+    }
     api.setZOrder(tx, g_base_sc, 0);
     api.setGeometry(tx, g_base_sc, &src, &dst, 0);
     api.setVisibility(tx, g_base_sc, ASC_VISIBILITY_SHOW);
@@ -862,17 +900,6 @@ static int alloc_slot(struct layer *l, struct slot *s, int w, int h, uint32_t fm
     }
     g_alloc_failed = 1;
     return -1;
-}
-
-static int fence_wait(int fd, int timeout_ms) {
-    struct pollfd p = {.fd = fd, .events = POLLIN};
-    int r;
-    do { r = poll(&p, 1, timeout_ms); } while (r < 0 && errno == EINTR);
-    return r;
-}
-
-static int fence_signalled(int fd) {
-    return fence_wait(fd, 0) > 0;
 }
 
 static void slot_keep_fence(struct slot *s, int fd) {
@@ -1198,7 +1225,7 @@ static int present_slot_xform(struct layer *l, int idx, const int r[8], const st
     l->cur_slot = idx;
     l->cur_t2_in_slot = -1;
     pthread_mutex_unlock(&g_lock);
-    apply_present_time(tx, l == &g_layers[SC_LAYER_GAME]);
+    apply_present_time(tx, l == &g_layers[SC_LAYER_GAME], 0);
     apply_covered(tx, cover);
     l->cur_token = NULL;
     if (!l->shown) { l->shown = 1; droiddeck_log("layer", "%s: layer shown", l->name); }
@@ -1243,7 +1270,7 @@ static int present_t2_in_slot(struct layer *l, int t2_idx, const int r[8]) {
     l->cur_slot = -1;
     l->cur_t2_in_slot = t2_idx;
     pthread_mutex_unlock(&g_lock);
-    apply_present_time(tx, l == &g_layers[SC_LAYER_GAME]);
+    apply_present_time(tx, l == &g_layers[SC_LAYER_GAME], 0);
     apply_covered(tx, cover);
     l->cur_token = NULL;
     if (!l->shown) { l->shown = 1; droiddeck_log("layer", "%s: layer shown", l->name); }
@@ -1301,6 +1328,8 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     const float hr_applied = l->hr_applied;
     ASurfaceControl *old = swap_sc_begin(l);
     if (old) api.setZOrder(tx, l->sc, l->z);
+    /* The transaction owns the fence from here on. */
+    const int unfinished = acquire_fd >= 0 && !fence_signalled(acquire_fd);
     api.setBuffer(tx, l->sc, ahb, acquire_fd);
     if (api.setEnableBackPressure) api.setEnableBackPressure(tx, l->sc, true);
     api.setBufferTransparency(tx, l->sc, ASC_TRANSPARENCY_OPAQUE);
@@ -1316,7 +1345,7 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     apply_geometry(tx, l, r);
     apply_frame_rate(tx, l);
     apply_colour(tx, l, color);
-    apply_present_time(tx, 1);
+    apply_present_time(tx, 1, unfinished);
     apply_covered(tx, cover);
     pthread_mutex_lock(&g_lock);
     l->cur_slot = -1;
@@ -1333,10 +1362,27 @@ unavailable:
     return -1;
 }
 
-int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const struct vkp_draw *draw,
+static int64_t g_copy_ns;
+
+int64_t sc_layer_copy_ns(void) { return g_copy_ns; }
+
+/* When a fence signalled, 0 when that is not known. */
+static int64_t fence_signalled_ns(int fd) {
+    struct sync_fence_info fences[8] = {0};
+    struct sync_file_info info = {.num_fences = 8, .sync_fence_info = (uintptr_t)fences};
+    int64_t at = 0;
+    if (fd < 0 || ioctl(fd, SYNC_IOC_FILE_INFO, &info) != 0 || info.status != 1) return 0;
+    for (uint32_t i = 0; i < info.num_fences && i < 8; i++)
+        if ((int64_t)fences[i].timestamp_ns > at) at = (int64_t)fences[i].timestamp_ns;
+    return at;
+}
+
+/* The copy waits for src_fence, which stays the caller's, on the GPU. Its time counts from when the frame was finished. */
+int sc_layer_present(struct vkp_image *src, int src_fence, int scene_w, int scene_h, const struct vkp_draw *draw,
                      const struct droiddeck_color *color, const struct vkp_draw *over, int *over_shown) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     *over_shown = 0;
+    g_copy_ns = -1;
     queue_drop(l);
     if (!src || ensure_sc(l) != 0) return -1;
     int sw = vkp_image_width(src), sh = vkp_image_height(src);
@@ -1351,7 +1397,8 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
         return 0;
     }
 
-    struct vkp_blit blits[2] = {{.src = src, .wait_fd = -1}, {.src = over ? over->img : NULL, .wait_fd = -1}};
+    struct vkp_blit blits[2] = {{.src = src, .wait_fd = -1, .src_fd = -1},
+                                {.src = over ? over->img : NULL, .wait_fd = -1, .src_fd = -1}};
     int idx = take_free_slot(l, sw, sh, AHB_RGBA8, &blits[0].wait_fd);
     if (idx < 0) {
         log_drop(l);
@@ -1360,6 +1407,11 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
         return 0;
     }
     blits[0].dst = l->slots[idx].img;
+    if (src_fence >= 0 && !fence_signalled(src_fence) && (blits[0].src_fd = fcntl(src_fence, F_DUPFD_CLOEXEC, 0)) < 0 &&
+        fence_wait(src_fence, 100) <= 0) {
+        slot_keep_fence(&l->slots[idx], blits[0].wait_fd);
+        return -1;
+    }
     struct layer *ol = layer_of(SC_LAYER_OVERLAY);
     int over_idx = -1;
     if (over) {
@@ -1368,7 +1420,10 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
         *over_shown = taken == 0 ? SC_OVERLAY_DROPPED : taken;
         if (taken > 0) blits[1].dst = ol->slots[over_idx].img;
     }
+    const int64_t t_copy = now_ns();
     if (vkp_blit_images(blits, over_idx >= 0 ? 2 : 1) != 0) return -1;
+    const int64_t t_ready = fence_signalled_ns(src_fence);
+    g_copy_ns = now_ns() - (t_ready > t_copy ? t_ready : t_copy);
     if (present_slot(l, idx, r, color, 0) != 0) return -1;
     if (color && color->dataspace) droiddeck_color_frame_shown(color, DROIDDECK_HDR_LAYER_COPY, AHB_RGBA8);
     if (!l->first_logged) {
@@ -2361,7 +2416,7 @@ int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int transl
     struct layer *l = layer_of(SC_LAYER_OVERLAY);
     if (!geo) return -1;
     int idx;
-    struct vkp_blit blit = {.src = src, .wait_fd = -1};
+    struct vkp_blit blit = {.src = src, .wait_fd = -1, .src_fd = -1};
     const int taken = overlay_slot(l, src, &idx, &blit.wait_fd);
     if (taken <= 0) return taken == 0 ? SC_OVERLAY_DROPPED : SC_OVERLAY_FAILED;
     blit.dst = l->slots[idx].img;

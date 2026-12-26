@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.os.Process
+import com.droiddeck.launcher.core.SteamSleep
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -89,6 +90,9 @@ internal class SessionSuspendController(
         submit({
             guestLost = false
             lossWatch = emptyList()
+            // Held web helpers stay held: they stand still already, and their memory is what the app in front now
+            // needs. Only a move to storage of the whole session has to ask them itself.
+            if (spill || !steamHeld()) zramControl?.let { SteamSleep.wake(STEAM_WAKE_MS) }
             val records = frozen.associateByTo(LinkedHashMap()) { it.pid to it.started }
             var complete = false
             var interrupted = false
@@ -340,8 +344,25 @@ internal class SessionSuspendController(
             if (spill) spill(control, records, root, helpers) else pageOut(control, records, root, helpers)
         } catch (_: IOException) {
         } finally {
-            hold.delete()
+            endRequest(control)
         }
+    }
+
+    private fun endRequest(control: File) {
+        val hold = holdFile(control)
+        if (write(control, NO_REQUEST)) hold.delete() else write(hold, NO_REQUEST)
+    }
+
+    private fun endScopedRequests(requests: List<File>) = requests.forEach {
+        write(it, "")
+        it.delete()
+    }
+
+    private fun write(file: File, request: String) = try {
+        file.writeText(request)
+        true
+    } catch (_: IOException) {
+        false
     }
 
     private fun holdFile(control: File) = File(control.parentFile, "${control.name}.hold")
@@ -359,8 +380,18 @@ internal class SessionSuspendController(
         }
     }
 
-    private fun isSpillHelper(record: ProcessRecord) = try {
-        File(procRoot, "${record.pid}/comm").readText().trim() == SPILL_HELPER_NAME
+    private fun steamHeld() = zramControl != null && SteamSleep.holds()
+
+    // By its tracer: the session may know the process by another pid.
+    private fun isHeldSteam(record: ProcessRecord): Boolean {
+        val tracer = try { readProcess(record.pid)?.tracer ?: 0 } catch (_: IOException) { 0 }
+        return tracer > 0 && isSpillHelper(tracer) && steamHeld()
+    }
+
+    private fun isSpillHelper(record: ProcessRecord) = isSpillHelper(record.pid)
+
+    private fun isSpillHelper(pid: Int) = try {
+        File(procRoot, "$pid/comm").readText().trim() == SPILL_HELPER_NAME
     } catch (_: IOException) {
         false
     }
@@ -465,6 +496,8 @@ internal class SessionSuspendController(
     // put in place whole, so a failed write leaves the one before.
     private fun bumpResume(): Boolean {
         val control = zramControl?.takeIf { it.isFile } ?: return spillAsked.isEmpty()
+        // Nobody waits for the count but Steam's held web helpers, which the game coming back must not wake.
+        if (spillAsked.isEmpty() && steamHeld()) return true
         // A late answer of 0 or a cancellation already let its process go: it needs no count.
         val answered = spillAsked.filter {
             val ack = readAck(ackFile(control, "ack", it))
@@ -583,7 +616,7 @@ internal class SessionSuspendController(
 
     private fun pageOut(control: File, records: MutableMap<Pair<Int, Long>, ProcessRecord>, root: Int, helpers: List<Int>) {
         addSnapshot(records, root, helpers)
-        val targets = preloaded(records.values)
+        val targets = preloaded(records.values).filterNot(::isHeldSteam)
         if (targets.isEmpty()) return
         pagedOutTargets = (pagedOutTargets + targets).distinct()
         val acks = targets.associateWith { File(control.parentFile, "${control.name}.ack.${it.pid}") }
@@ -616,42 +649,62 @@ internal class SessionSuspendController(
         pagedOutTargets = emptyList()
         val control = zramControl?.takeIf { it.isFile } ?: return
         if (targets.isEmpty() || closing) return
-        val before = memoryKb(targets).second
+        val swapKb = targets.associateWith { memoryKb(listOf(it)).second }
+        val before = swapKb.values.sum()
         val (total, available) = meminfoKb()
-        if (!canTake(before, total, available)) {
+        val chosen = readBackTargets(swapKb, total, available)
+        if (chosen.isEmpty()) {
             pagedIn(0, before, before, available, 0)
             return
         }
         val hold = holdFile(control)
+        val requests = chosen.map { File(control.parentFile, "${hold.name}.${it.pid}") }
         try {
-            hold.writeText(READ_BACK_REQUEST)
+            hold.writeText(NO_REQUEST)
+            requests.forEach { it.writeText("$READ_BACK_REQUEST ${total / READ_BACK_FREE_SHARE}") }
         } catch (_: IOException) {
-            hold.delete()
+            endScopedRequests(requests)
+            endRequest(control)
             return
         }
         val start = nowMillis()
-        for (record in targets) send(record, SIGURG)
-        var swap = before
-        var unchanged = 0
         try {
-            while (!closing && nowMillis() - start < READ_BACK_TIMEOUT_MS) {
-                sleep(READ_BACK_POLL_MS)
-                val current = memoryKb(targets).second
-                unchanged = if (current == swap) unchanged + 1 else 0
-                swap = current
-                if (swap == 0L || unchanged >= READ_BACK_STABLE_POLLS) break
+            // The largest one, the game, gets the free memory first, for at most half of the time.
+            for ((index, group) in listOf(chosen.take(1), chosen.drop(1)).withIndex()) {
+                val end = start + READ_BACK_TIMEOUT_MS * (index + 1) / 2
+                for (record in group) send(record, SIGURG)
+                var swap = memoryKb(group).second
+                var unchanged = 0
+                while (group.isNotEmpty() && !closing && nowMillis() < end) {
+                    sleep(READ_BACK_POLL_MS)
+                    val current = memoryKb(group).second
+                    unchanged = if (current == swap) unchanged + 1 else 0
+                    swap = current
+                    if (swap == 0L || unchanged >= READ_BACK_STABLE_POLLS) break
+                }
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         } finally {
-            hold.delete()
+            endScopedRequests(requests)
+            endRequest(control)
         }
-        pagedIn(targets.size, swap, before, available, nowMillis() - start)
+        pagedIn(chosen.size, memoryKb(targets).second, before, available, nowMillis() - start)
     }
 
-    private fun canTake(swapKb: Long, totalKb: Long, availableKb: Long): Boolean =
-        availableKb >= swapKb * READ_BACK_AVAILABLE_FACTOR &&
-            availableKb - swapKb >= maxOf(READ_BACK_HEADROOM_KB, totalKb / READ_BACK_TOTAL_SHARE)
+    private fun readBackTargets(swapKb: Map<ProcessRecord, Long>, totalKb: Long, availableKb: Long): List<ProcessRecord> {
+        var budget = minOf(
+            availableKb / READ_BACK_AVAILABLE_FACTOR,
+            availableKb - maxOf(READ_BACK_HEADROOM_KB, totalKb / READ_BACK_TOTAL_SHARE),
+        )
+        val chosen = ArrayList<ProcessRecord>()
+        for ((record, swap) in swapKb.entries.sortedByDescending { it.value }) {
+            if (swap > budget) continue
+            chosen += record
+            budget -= swap
+        }
+        return chosen
+    }
 
     private fun meminfoKb(): Pair<Long, Long> = try {
         val values = HashMap<String, Long>()
@@ -765,7 +818,7 @@ internal class SessionSuspendController(
     private fun isRunningOrGone(record: ProcessRecord): Boolean {
         val current = try { readProcess(record.pid) } catch (_: Exception) { return false }
         if (current == null || current.started != record.started) return true
-        val spilled = record in spilledTargets
+        val spilled = record in spilledTargets || isHeldSteam(record)
         if (current.state == 'T' || (current.state == 't' && !spilled)) return false
         return File(procRoot, "${record.pid}/task").listFiles().orEmpty().none { entry ->
             entry.name.toIntOrNull() != null &&
@@ -780,9 +833,11 @@ internal class SessionSuspendController(
         const val PAGE_OUT_ACK = "1"
         const val PAGE_OUT_REQUEST = "1"
         const val READ_BACK_REQUEST = "0"
+        const val NO_REQUEST = "2 0"
         const val SPILL_REQUEST = "4"
         const val SPILL_CANCELLED = -2L
         const val SPILL_HELPER_NAME = "zr-spill"
+        private const val STEAM_WAKE_MS = 3_000L
         const val SPILL_TIMEOUT_MS = 30_000L
         const val RESTORE_TIMEOUT_MS = 30_000L
         const val MARKER_GRACE_MS = 1_000L
@@ -795,6 +850,7 @@ internal class SessionSuspendController(
         const val READ_BACK_HEADROOM_KB = 1_048_576L
         const val READ_BACK_AVAILABLE_FACTOR = 2L
         const val READ_BACK_TOTAL_SHARE = 10L
+        const val READ_BACK_FREE_SHARE = 8L
         const val RESTORE_CHECKS = 80
         const val FREEZE_TIMEOUT_MS = 8_000L
         const val FREEZE_MAX_PASSES = 256

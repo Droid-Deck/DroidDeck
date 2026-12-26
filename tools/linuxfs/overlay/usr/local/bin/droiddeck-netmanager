@@ -7,7 +7,6 @@ import socket
 import struct
 import sys
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 import gi
 
@@ -301,7 +300,7 @@ def settings(state):
 
 
 def interface_info(interface, values):
-    props = "".join(f'<property name="{escape(key)}" type="{value.get_type_string()}" access="read"/>'
+    props = "".join(f'<property name="{key}" type="{value.get_type_string()}" access="read"/>'
                     for key, value in values.items())
     node = Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{interface}">{METHODS.get(interface, "")}{props}</interface></node>')
     return node.interfaces[0]

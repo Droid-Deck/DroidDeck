@@ -12,10 +12,14 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.core.AddonPack
+import com.droiddeck.launcher.runtime.GuestDnsServer
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.runtime.LinuxRuntimeInstaller
 import com.droiddeck.launcher.session.OrphanReaper
 import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 /**
@@ -65,6 +69,7 @@ object AgentHost {
     internal const val GUEST_PATH = "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     private const val TICK_MS = 1_000L
     private const val IDLE_TICK_MS = 5_000L
+    private const val RUNTIME_POLL_MS = 200L
 
     /** Where the agent runs and what the user sees, which no file in the checkout tells it. */
     @VisibleForTesting
@@ -148,14 +153,14 @@ object AgentHost {
      * The CLI process when it takes its messages over stdin. It outlives a turn, so work it started in the
      * background can wake it: the answer to a finished task then arrives without a message from the user.
      */
-    private var session: Turn? = null
+    private var session by mutableStateOf<Turn?>(null)
     private var sessionKey: String? = null
     /** The running turn is one the CLI started itself, not an answer to the user. */
     private var background = false
     private val reap = Runnable { if (state != State.WORKING) dropSession() }
     /** Counts turns, so a process that starts after its turn was stopped is not adopted by the next one. */
-    private var generation = 0
-    private var labProcess: Process? = null
+    @Volatile private var generation = 0
+    private var labProcess by mutableStateOf<Process?>(null)
     /** The turn now running resends a message that got no reply, so it is not resent again. */
     private var retrying = false
     private var resend: Runnable? = null
@@ -169,6 +174,7 @@ object AgentHost {
     private var launchedBackground = false
 
     val turnPid: Int get() = turn?.pid ?: 0
+    val usesRuntime: Boolean get() = state == State.WORKING || session != null || labProcess != null
 
     fun seen() {
         unseen = false
@@ -393,10 +399,8 @@ object AgentHost {
         Thread({
             runCatching { current.prepare(LinuxRuntime.rootDir(app)) }
             runCatching { AgentSetup.installHelpers(app) }
-            // Without a session nothing else keeps the userland's resolver current.
-            runCatching { com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent(app, LinuxRuntime.rootDir(app)).publish() }
             val child = try {
-                guest(app, command, workdir).start()
+                guest(app, command, workdir, requirePatchedProot = true, stillRunning = { generation == gen && state == State.WORKING })
             } catch (e: Exception) {
                 Log.w(TAG, "could not start ${current.name}", e)
                 main.post { if (generation == gen) finish(app, e.message ?: "could not start") }
@@ -404,6 +408,11 @@ object AgentHost {
             }
             val started = Turn(child, AgentProcesses.pidOf(child), protocol, child.outputStream).apply {
                 if (current === ClaudeCode) costs = AgentCostTracker()
+            }
+            if (generation != gen || state != State.WORKING) {
+                AgentProcesses.killTree(started.pid)
+                child.destroy()
+                return@Thread
             }
             OrphanReaper.keep(started.pid)
             main.post {
@@ -413,7 +422,13 @@ object AgentHost {
                     sessionKey = key
                 } else AgentProcesses.killTree(started.pid)
             }
-            runCatching { started.write(protocol.input(prompt, resumed, options, started = true)) }.onFailure { lost(app, started, current, it) }
+            if (generation == gen && state == State.WORKING) {
+                runCatching { started.write(protocol.input(prompt, resumed, options, started = true)) }
+                    .onFailure { lost(app, started, current, it) }
+            } else {
+                AgentProcesses.killTree(started.pid)
+                child.destroy()
+            }
             val raw = runCatching {
                 val log = File(app.filesDir, TURN_LOG).apply { parentFile?.mkdirs() }
                 log.renameTo(File(app.filesDir, "$TURN_LOG.1"))
@@ -552,8 +567,47 @@ object AgentHost {
      * proot over the installed rootfs, without a session. Loopback adb is connected first so
      * droiddeckctl reaches the app.
      */
-    fun guest(app: Context, command: List<String>, workdir: String = "/root", connectAdb: Boolean = true, fakeRoot: Boolean = false): ProcessBuilder {
+    fun guest(
+        app: Context, command: List<String>, workdir: String = "/root", connectAdb: Boolean = true,
+        fakeRoot: Boolean = false, requirePatchedProot: Boolean = false, stillRunning: () -> Boolean = { true },
+        configure: ProcessBuilder.() -> Unit = {},
+    ): Process {
+        while (requirePatchedProot && stillRunning() && LinuxRuntimeInstaller.isBusy()) Thread.sleep(RUNTIME_POLL_MS)
+        if (!stillRunning()) throw IOException("The command was stopped before it started.")
+        if (requirePatchedProot && (!AddonPack.PROOT.await(app, stillRunning) || !LinuxRuntime.patchedProot(app))) throw IOException(
+            "Couldn't install the pinned PRoot runtime with DNS redirection. Check your connection and try again. ${AddonPack.PROOT.failure.orEmpty()}")
         val adb = AgentAdb.prepare(app)
+        val root = LinuxRuntime.rootDir(app)
+        runCatching { com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent(app, root).publish(details = false) }
+        GuestDnsServer.acquire(root)
+        var child: Process? = null
+        try {
+            child = guestBuilder(app, command, workdir, connectAdb, fakeRoot, requirePatchedProot, stillRunning, adb, root).apply(configure).start()
+            return child
+        } finally {
+            if (child == null) GuestDnsServer.release(root) else releaseDnsAfter(child, root)
+        }
+    }
+
+    private fun releaseDnsAfter(child: Process, root: File) {
+        Thread({
+            try {
+                child.waitFor()
+            } finally {
+                GuestDnsServer.release(root)
+            }
+        }, "agent-dns").apply { isDaemon = true; start() }
+    }
+
+    private fun guestBuilder(
+        app: Context, command: List<String>, workdir: String, connectAdb: Boolean, fakeRoot: Boolean,
+        requirePatchedProot: Boolean, stillRunning: () -> Boolean, adb: AgentAdb.Link, root: File,
+    ): ProcessBuilder {
+        val dnsPort = runCatching {
+            if (requirePatchedProot) GuestDnsServer.awaitPort(root, running = stillRunning) else GuestDnsServer.currentPort(root)
+        }.getOrNull()
+        if (!stillRunning()) throw IOException("The command was stopped before it started.")
+        if (requirePatchedProot && dnsPort == null) Log.w(TAG, "Starting without DNS redirection: the guest DNS server is not ready")
         val env = listOf(
             "/usr/bin/env", "HOME=/root", "PATH=$GUEST_PATH", "LANG=C.UTF-8",
             "ADB_SERIAL=${adb.serial}", "ADB_VENDOR_KEYS=${adb.vendorKeys}", "DROIDDECK_PACKAGE=${app.packageName}",
@@ -571,6 +625,7 @@ object AgentHost {
                 remove("LD_PRELOAD"); remove("LD_AUDIT"); remove("LD_LIBRARY_PATH")
                 put("PROOT_LOADER", LinuxRuntime.prootLoader(app).path)
                 put("PROOT_TMP_DIR", LinuxRuntime.prootTempDir(app).path)
+                dnsPort?.let { put("PROOT_DNS_PORT", it.toString()) }
                 LinuxRuntime.prootLibraryPath(app).takeIf { it.isNotEmpty() }?.let { put("LD_LIBRARY_PATH", it) }
             }
         }
@@ -792,7 +847,7 @@ object AgentHost {
         Thread({
             runCatching {
                 val child = guest(app, listOf("sh", "-c",
-                    "mkdir -p /root/.cache; DD_LAB_DETACHED=1 exec dd-lab-build \"\$@\" > /root/.cache/dd-lab-build.log 2>&1", "dd-lab-build") + args, cwd).start()
+                    "mkdir -p /root/.cache; DD_LAB_DETACHED=1 exec dd-lab-build \"\$@\" > /root/.cache/dd-lab-build.log 2>&1", "dd-lab-build") + args, cwd)
                 main.post { labProcess = child }
                 val pid = AgentProcesses.pidOf(child)
                 OrphanReaper.keep(pid)

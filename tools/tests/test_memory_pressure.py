@@ -62,6 +62,15 @@ class MemoryPressureTest(unittest.TestCase):
         self.assertEqual(['7340032 1234 32 -200000', '0 -1 32 -131072'],
                          self.run_policy(sample + '_dd_page_kb=4\n' + show + missing + show))
 
+    def test_the_file_cache_is_read_and_a_missing_stall_is_known(self):
+        show = 'dd_memory_read; echo "$_dd_file $_dd_psi"\n'
+        files = f"printf '%s\\n' 'Active(anon): 7 kB' 'Active(file): 1000 kB' 'Inactive(file):   234 kB' >> {self.root}/meminfo\n"
+        # A share needs two readings.
+        self.assertEqual(['-1 -1', '1234 50', '1234 -1', '1234 -1', '1234 0'], self.run_policy(
+            self.sample(stall=5) + show + files + 'NOW=5\n' + f"echo 'some total=25005' > {self.root}/pressure\n" + show +
+            f'rm {self.root}/pressure\nNOW=10\n' + show + f"echo 'some total=25005' > {self.root}/pressure\nNOW=15\n" + show +
+            'NOW=20\n' + show))
+
     def test_game_start_samples_faster_without_scanning_processes_more_often(self):
         body = """
 dd_zram_scan() { _dd_game=$game; echo scan:$NOW; }
@@ -69,6 +78,8 @@ dd_game_focused() { :; }
 dd_memory_relieve() { _dd_need=0; }
 dd_memory_note() { :; }
 dd_client_readback() { :; }
+dd_client_store() { :; }
+dd_steam_sleep() { :; }
 sample() { dd_memory_tick; dd_memory_poll_interval; echo "$NOW:$_dd_poll_seconds"; }
 game=0; sample
 NOW=5 game=1; sample
@@ -138,6 +149,8 @@ dd_zram_scan() { NOW=6; _dd_game=0; }
 dd_memory_relieve() { echo "$_dd_sample_at $_dd_rate $_dd_need $_dd_psi $_dd_returned"; }
 dd_memory_note() { :; }
 dd_client_readback() { :; }
+dd_client_store() { :; }
+dd_steam_sleep() { :; }
 NOW=5; dd_memory_tick
 ''')
         self.assertEqual([f'6 {24 * MB} {36 * MB} 100 {33 * MB}'],
@@ -147,7 +160,7 @@ NOW=5; dd_memory_tick
         body = (self.sample(stall=1000) + 'dd_memory_read; echo $_dd_psi\n' +
                 self.sample(stall=41000) + 'NOW=2; dd_memory_read; echo $_dd_psi\n' +
                 'NOW=3; dd_memory_read; echo $_dd_psi\n')
-        self.assertEqual(['0', '200', '0'], self.run_policy(body))
+        self.assertEqual(['-1', '200', '0'], self.run_policy(body))
 
     def test_room_counts_zram_only_and_keeps_a_reserve(self):
         body = (self.sample(zram=(6144, 1024)) + 'dd_memory_read; echo $((_dd_swap_room / 1024))\n' +
@@ -321,6 +334,11 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
         self.assertEqual(['trim:2:100:10 20', 'step:memory: available 800 MB and zRAM has no room left'], self.relieve(
             self.sample(available=800, zram=(6144, 3586)) + 'relieve 800\n' +
             self.sample(available=800, zram=(6144, 3710)) + 'relieve 800\nNOW=30; relieve 800\n'))
+
+    def test_a_forced_pass_keeps_the_reserve_however_low_memory_is(self):
+        self.assertEqual(['step:memory: available 200 MB and zRAM has no room left'], self.relieve(
+            self.sample(available=200, zram=(6144, 4200)) +
+            'dd_memory_read; _dd_psi=500; _dd_rate=0 _dd_target=$_dd_floor; dd_memory_need; dd_memory_relieve\n'))
 
     def test_small_trims_are_not_logged(self):
         self.assertEqual(['step:memory: available 1000 MB, falling 30 MB/s, compressed 20 MB of the client and 0 MB of the session'],

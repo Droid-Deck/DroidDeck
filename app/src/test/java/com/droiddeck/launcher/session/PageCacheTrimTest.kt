@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.session.PageCacheTrim.Scan
+import com.droiddeck.launcher.core.CpuCores
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -16,6 +17,12 @@ class PageCacheTrimTest {
 
     @Test fun parsesFreeAndFileLru() = assertEquals(PageCacheTrim.Mem(1048576, 3145728), PageCacheTrim.parse(meminfo))
     @Test fun rejectsMissingFields() = assertNull(PageCacheTrim.parse("MemFree: 1 kB\n"))
+    @Test fun parsesOnlyTheBytesThatWereRead() {
+        val buffer = ByteArray(512)
+        val whole = "MemTotal: 9 kB\n$meminfo".toByteArray().also { it.copyInto(buffer) }
+        assertEquals(PageCacheTrim.Mem(1048576, 3145728), PageCacheTrim.parse(buffer, whole.size))
+        assertNull(PageCacheTrim.parse(buffer, whole.size - 20))
+    }
     @Test fun trimsWhenCacheBuiltUpAndFreeIsLow() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2000 * 1024, 2000 * 1024), 1000 * 1024))
     @Test fun skipsSmallBuildUp() = assertFalse(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2000 * 1024, 1200 * 1024), 1000 * 1024))
     @Test fun aQuarterGigabyteReadSinceTheLastTrimCounts() = assertTrue(PageCacheTrim.shouldTrim(PageCacheTrim.Mem(2200 * 1024, 1300 * 1024), 1000 * 1024))
@@ -198,6 +205,92 @@ class PageCacheTrimTest {
       assertSame(current, session().forTrim(card, PageCacheTrim.RESCAN_MS)?.files)
       recent.expire(PageCacheTrim.RESCAN_MS + 1000)
       assertNull(session().forTrim(card, PageCacheTrim.RESCAN_MS + 1000))
+    }
+
+    @Test fun nothingIsRescannedUntilATrimAsks() {
+      val refresh = java.util.concurrent.LinkedBlockingQueue<Unit>(1)
+      val waiter = Thread { PageCacheTrim.awaitTrim(refresh, { true }) {} }.apply { isDaemon = true; start() }
+      waiter.join(2500)
+      assertTrue(waiter.isAlive)
+      refresh.offer(Unit)
+      waiter.join(5000)
+      assertFalse(waiter.isAlive)
+    }
+
+    @Test fun aTrimLongAfterTheScanUsesTheOldListAndIsOwedTheNewFiles() {
+      val lists = session()
+      lists.publish(Scan(local, 0, paths("/old"))) { true }
+      val late = 10 * PageCacheTrim.RESCAN_MS
+      val batch = requireNotNull(lists.forTrim(local, late))
+      assertEquals(listOf("/old"), batch.files.names())
+      lists.finish(batch, emptyList())
+      assertTrue(lists.needsScan(local, late))
+      lists.publish(Scan(local, late, paths("/old", "/new"))) { true }
+      assertEquals(listOf("/new"), lists.takeLate().single().files.names())
+      assertFalse(lists.needsScan(local, late + 1))
+    }
+
+    @Test fun anOldLocalListReplacedDuringATrimStillRetriesTheFailedFile() {
+      val lists = session()
+      lists.publish(Scan(local, 0, paths("/kept", "/gone"))) { true }
+      val late = 10 * PageCacheTrim.RESCAN_MS
+      val batch = requireNotNull(lists.forTrim(local, late))
+      lists.publish(Scan(local, late, paths("/kept", "/new"))) { true }
+      assertEquals(listOf("/new"), lists.takeLate().single().files.names())
+      lists.finish(batch, batch.files)
+      assertEquals(listOf("/kept"), lists.takeLate().single().files.names())
+    }
+
+    @Test fun onlyACardWithAListCanWait() {
+      val first = session()
+      assertFalse(first.canWait(card, 0))
+      first.publish(Scan(card, 0, emptyList())) { true }
+      assertFalse(first.canWait(card, 1))
+      first.publish(Scan(card, 1, paths("/game"))) { true }
+      assertTrue(first.canWait(card, 2 * PageCacheTrim.RESCAN_MS))
+      first.publish(Scan(local, 1, paths("/private"))) { true }
+      assertFalse(first.canWait(local, 2 * PageCacheTrim.RESCAN_MS))
+      assertFalse(session().canWait(card, 2 * PageCacheTrim.RESCAN_MS))
+    }
+
+    private val sizes = (0..7).associateWith { if (it < 3) 300 else 1024 }
+    private val everyCore = List(8) { -1 }
+
+    private fun walkCores(bound: ArrayList<List<Int>>, result: Int = 0, allowed: ByteArray? = byteArrayOf(-1, 0, 0, 0, 0, 0, 0, 0)) =
+      PageCacheTrim.WalkCores({ CpuCores.GameCores(setOf(3, 4, 5, 6, 7)) }, { sizes }, { allowed }) { bound += it.map(Byte::toInt); result }
+
+    @Test fun aWalkBesideTheGameIsBoundAndGetsEveryCoreBack() {
+      val bound = ArrayList<List<Int>>()
+      val smallCores = listOf(7, 0, 0, 0, 0, 0, 0, 0)
+      assertEquals("list", walkCores(bound).besideGames { assertEquals(listOf(smallCores), bound); "list" })
+      assertEquals(listOf(smallCores, everyCore), bound)
+
+      bound.clear()
+      val failure = IllegalStateException("walk")
+      assertEquals(failure, runCatching { walkCores(bound).besideGames { throw failure } }.exceptionOrNull())
+      assertEquals(listOf(smallCores, everyCore), bound)
+    }
+
+    @Test fun theCoresOfAWalkAreReadFromTheKernel() {
+      var mask: ByteArray? = byteArrayOf(-1, 0, 0, 0, 0, 0, 0, 0)
+      val cores = PageCacheTrim.WalkCores({ CpuCores.GameCores(setOf(3, 4, 5, 6, 7)) }, { sizes }, { mask }) { mask = it; 0 }
+      assertEquals("0,1,2,3,4,5,6,7", cores.current())
+      cores.besideGames { assertEquals("0,1,2", cores.current()) }
+      mask = null
+      assertEquals("unknown", cores.current())
+      assertEquals("unknown", PageCacheTrim.WalkCores({ error("") }, { sizes }, { error("") }) { 0 }.current())
+    }
+
+    @Test fun aWalkThatCannotBeBoundRunsAsBefore() {
+      val bound = ArrayList<List<Int>>()
+      var walks = 0
+      walkCores(bound, result = 22).besideGames { walks++ }
+      assertEquals(1, bound.size)
+      walkCores(bound, allowed = null).besideGames { walks++ }
+      walkCores(bound, allowed = byteArrayOf(0x78, 0, 0, 0, 0, 0, 0, 0)).besideGames { walks++ }
+      PageCacheTrim.WalkCores({ error("settings") }, { sizes }, { ByteArray(8) { -1 } }) { bound += everyCore; 0 }.besideGames { walks++ }
+      assertEquals(1, bound.size)
+      assertEquals(4, walks)
     }
 
     @Test fun bigFilesSkipLinksButEnterALinkedRoot() {

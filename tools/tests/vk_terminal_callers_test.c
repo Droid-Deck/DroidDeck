@@ -128,8 +128,7 @@ void vkp_framegen_completed(void) {}
 void vkp_framegen_timing_submitted(void) { record_timing(TIMING_SUBMITTED); }
 void vkp_framegen_timing_completed(void) { record_timing(TIMING_COMPLETED); }
 void vkp_framegen_timing_aborted(void) { record_timing(TIMING_ABORTED); }
-void adrenotools_set_context_priority(uint32_t priority) { (void)priority; }
-uint32_t adrenotools_context_priority_raised(void) { return 0; }
+void vkp_framegen_forget_views(void) {}
 void zfg_discard_history_update(void) {}
 void zfg_commit_history_update(void) {}
 int vkp_framegen_lsfg_npu(void) { return 0; }
@@ -234,7 +233,7 @@ static void setup(int extra) {
 /* Probe the public GPU entry points after a terminal result. This includes an
  * active off-screen pass and consumed release fds, not just the render guard. */
 static int blit_one(struct vkp_image *src, struct vkp_image *dst, int wait_fd) {
-    const struct vkp_blit b = {.src = src, .dst = dst, .wait_fd = wait_fd};
+    const struct vkp_blit b = {.src = src, .dst = dst, .wait_fd = wait_fd, .src_fd = -1};
     return vkp_blit_images(&b, 1);
 }
 
@@ -359,10 +358,12 @@ int main(int argc, char **argv) {
         struct vkp_image b = {.image = (VkImage)(uintptr_t)8, .w = 1, .h = 1};
         struct vkp_image da = {.image = (VkImage)(uintptr_t)9, .w = 4, .h = 4, .blit_dst = 1};
         struct vkp_image db = {.image = (VkImage)(uintptr_t)10, .w = 1, .h = 1, .blit_dst = 1};
-        const struct vkp_blit both[2] = {{.src = &a, .dst = &da, .wait_fd = -1}, {.src = &b, .dst = &db, .wait_fd = -1}};
+        const struct vkp_blit both[2] = {{.src = &a, .dst = &da, .wait_fd = -1, .src_fd = -1},
+                                         {.src = &b, .dst = &db, .wait_fd = -1, .src_fd = -1}};
         assert(vkp_blit_images(both, 2) == 0);
         assert(g_dev_state == 1 && submits == 1 && waits == 1 && destroys == 0);
-        const struct vkp_blit bad[2] = {{.src = &a, .dst = &da, .wait_fd = -1}, {.src = &b, .dst = &b, .wait_fd = -1}};
+        const struct vkp_blit bad[2] = {{.src = &a, .dst = &da, .wait_fd = -1, .src_fd = -1},
+                                        {.src = &b, .dst = &b, .wait_fd = -1, .src_fd = -1}};
         assert(vkp_blit_images(bad, 2) == -1);
         assert(submits == 1 && waits == 1);
         free(g_images);

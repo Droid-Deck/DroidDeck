@@ -239,6 +239,19 @@ class DriverPairsTest {
     }
 
     @Test
+    fun xclipseRadvDriverIdsAreRecognized() {
+        assertTrue(DriverPairs.isXclipseRadv(DriverPairs.NAD_RADV_XCLIPSE))
+        assertTrue(DriverPairs.isXclipseRadv(DriverPairs.NAD_RADV_XCLIPSE_UPSTREAM))
+        assertTrue(DriverPairs.isXclipseRadv("RADV-Xclipse-Pair"))
+        assertTrue(DriverPairs.isXclipseRadv("RADV-Xclipse-upstream"))
+        assertTrue(DriverPairs.isXclipseRadv("RADV_Xclipse_Mesa_27.0.0-devel-269238e"))
+        assertFalse(DriverPairs.isXclipseRadv(DriverPairs.NAD_MALI_G720))
+        assertFalse(DriverPairs.isXclipseRadv(DriverPairs.DD_TURNIP))
+        assertFalse(DriverPairs.isXclipseRadv("PanVK-Mali-G720"))
+        assertFalse(DriverPairs.isXclipseRadv(null))
+    }
+
+    @Test
     fun autoEligibilityDoesNotDependOnPublishedXclipsePairs() {
         fun mali(name: String) = GpuInfo(name, 0, GpuInfo.familyOf(false, 0, mali = name), "", false)
         val xclipse540 = GpuInfo("Samsung Xclipse 540", 0, Family.POWERVR, "", false)

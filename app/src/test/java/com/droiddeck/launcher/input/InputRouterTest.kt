@@ -4,11 +4,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class InputRouterTest {
-    private class Output : InputOutput {
+    private open class Output : InputOutput {
         val events = mutableListOf<String>()
         override fun key(code: Int, down: Boolean) { events += "key $code $down" }
         override fun button(code: Int, down: Boolean) { events += "button $code $down" }
-        override fun pointer(dx: Float, dy: Float) { events += "pointer $dx $dy" }
+        open override fun pointer(dx: Float, dy: Float) { events += "pointer $dx $dy" }
         override fun scroll(steps: Int) { events += "scroll $steps" }
         override fun scrollHorizontal(steps: Int) { events += "horizontal $steps" }
         override fun command(command: InputCommand) { events += command.name }
@@ -267,9 +267,9 @@ class InputRouterTest {
 
         pad.update(0f, 0f, true)
         now += 10_000_000L
-        pad.update(0.05f, 0.02f, true)
+        pad.update(0.08f, 0.032f, true)
         now += 10_000_000L
-        pad.update(0.10f, 0.04f, true)
+        pad.update(0.16f, 0.064f, true)
         now += 5_000_000L
         out.events.clear()
 
@@ -328,6 +328,53 @@ class InputRouterTest {
         out.events.clear()
         assertFalse(timed.tick(0.016f))
         assertTrue(out.events.isEmpty())
+    }
+
+    /** Finger travel a lifted move coasts for, in mm (160 dp to the inch), on a pad [spanPx] wide. */
+    private fun coastMm(density: Float, spanPx: Float, mm: Float, millis: Int, easing: Boolean = false, momentum: Boolean = true, gain: Float = 1f): Float {
+        var now = 1_000_000_000L
+        var travelled = 0f
+        val out = object : Output() {
+            override fun pointer(dx: Float, dy: Float) { travelled += dx }
+        }
+        val timed = InputRouter(out, momentum = { momentum }) { now }
+        timed.setProfile(InputProfile.defaults(InputProfile.DESKTOP))
+        val pad = timed.channel(InputRole.SECONDARY, InputControl.RIGHT_PAD)
+        val spanDp = spanPx / density
+        val px = mm * 160f / 25.4f * density
+        val samples = millis / 8
+        // Easing slows evenly to a stop, as when aiming at a target.
+        val weights = (0 until samples).map { if (easing) (samples - it - .5f) else 1f }
+        pad.update(0f, 0f, true)
+        for (weight in weights) {
+            now += 8_000_000L
+            val step = px * weight / weights.sum()
+            pad.pointerDelta(2 * step * gain / spanPx, 0f, step / density, 0f)
+        }
+        now += 4_000_000L
+        travelled = 0f
+        pad.update(0f, 0f, false)
+        var ticks = 0
+        while (ticks++ < 500 && timed.tick(0.016f)) Unit
+        return travelled / 900f * spanDp / 2f * 25.4f / 160f
+    }
+
+    @Test fun onlyAFlickLaunchesTheTrackpadPointer() {
+        for ((density, spanPx) in listOf(1.5f to 420f, 2f to 540f, 2.625f to 600f, 3f to 900f)) {
+            val at = "density $density, pad $spanPx px"
+            assertEquals("3 mm nudge, $at", 0f, coastMm(density, spanPx, 3f, 120))
+            assertEquals("10 mm aimed move, $at", 0f, coastMm(density, spanPx, 10f, 200, easing = true))
+            assertEquals("12 mm swipe, $at", 0f, coastMm(density, spanPx, 12f, 152))
+            assertEquals("25 mm reposition, $at", 0f, coastMm(density, spanPx, 25f, 248))
+            val flick = coastMm(density, spanPx, 15f, 80)
+            val hard = coastMm(density, spanPx, 25f, 64)
+            println("$at: 15 mm flick coasts $flick mm, 25 mm flick coasts $hard mm")
+            assertTrue("flick, $at: $flick", flick in 25f..45f)
+            assertTrue("hard flick is faster and capped, $at: $hard", hard >= flick && hard < 80f)
+            assertEquals("momentum off, $at", 0f, coastMm(density, spanPx, 25f, 64, momentum = false))
+            // The largest acceleration of a mouse-gesture pad moves the pointer further, not the launch speed.
+            assertEquals("accelerated reposition, $at", 0f, coastMm(density, spanPx, 25f, 248, gain = 2.875f))
+        }
     }
 
     @Test fun pausedOrSlowTrackpadLiftDoesNotCoast() {

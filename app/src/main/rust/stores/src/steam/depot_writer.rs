@@ -8,11 +8,12 @@
 //! fetched once and written to every place it belongs. On resume, chunks already on disk are
 //! read back and checked before anything is fetched.
 
-use crate::fetch_core::{run_fetch, FetchItem, FetchOptions, FetchSink, SinkError};
+use crate::fetch_core::{run_fetch_with_access, FetchItem, FetchOptions, FetchSink, SinkError, HOSTS_REFUSED};
 use crate::grow_write::{holes_supported, GrowFront};
 use crate::steam::cdn;
 use crate::steam::content_manifest::{ChunkData, ContentManifest};
 use crate::steam::depot_chunk::{process_depot_chunk, steam_adler_hash};
+use crate::steam::host_access::CdnAccess;
 use crate::steam::pb::ccontentserverdirectory::CContentServerDirectoryServerInfo;
 use crate::steam::safe_fs::Root;
 use sha1::{Digest, Sha1};
@@ -37,6 +38,8 @@ pub struct DepotWriteRequest<'a> {
     /// Filenames already decrypted (see `ContentManifest::decrypt_filenames`).
     pub manifest: &'a ContentManifest,
     pub depot_key: &'a [u8],
+    pub app_id: u32,
+    pub access: &'a CdnAccess<'a>,
     pub servers: &'a [CContentServerDirectoryServerInfo],
     pub target_dir: &'a Path,
     pub ca_bundle_path: &'a str,
@@ -220,6 +223,7 @@ struct ChunkSink<'a> {
     files: &'a DepotFiles,
     depot_key: &'a [u8],
     cancel: &'a AtomicBool,
+    done: Vec<AtomicBool>,
 }
 
 impl FetchSink for ChunkSink<'_> {
@@ -247,6 +251,7 @@ impl FetchSink for ChunkSink<'_> {
                 .map_err(SinkError::Fatal)?;
             credited += processed.data.len() as u64;
         }
+        self.done[item.id as usize].store(true, Ordering::Relaxed);
         Ok(credited)
     }
 }
@@ -471,7 +476,6 @@ pub fn write_depot(
         chunks.len()
     ));
 
-    let hosts: Vec<String> = servers.iter().map(cdn::host_key).collect();
     let opts = FetchOptions {
         max_workers: request.max_workers.max(1),
         timeout: CHUNK_TIMEOUT,
@@ -485,6 +489,7 @@ pub fn write_depot(
         files: &files,
         depot_key: request.depot_key,
         cancel,
+        done: chunks.iter().map(|_| AtomicBool::new(false)).collect(),
     };
     let depot_id = manifest.metadata.depot_id;
     let done_before = AtomicU64::new(bytes_verified);
@@ -498,9 +503,23 @@ pub fn write_depot(
                 error: None,
             };
         }
+        let open = request.access.open(request.app_id, depot_id, &servers);
+        let servers: Vec<_> = open.into_iter().take(cdn::MAX_CDN_HOSTS).map(|i| servers[i].clone()).collect();
+        if servers.is_empty() {
+            return DepotWriteOutcome {
+                bytes_done: done_before.load(Ordering::Relaxed),
+                bytes_verified,
+                cancelled: false,
+                error: Some(request.access.refusal(request.app_id, depot_id)),
+            };
+        }
+        let hosts: Vec<String> = servers.iter().map(cdn::host_key).collect();
         let end = (start + FETCH_BATCH_ITEMS).min(chunks.len());
         let mut items = Vec::with_capacity(end - start);
         for (idx, chunk) in chunks.iter().enumerate().take(end).skip(start) {
+            if sink.done[idx].load(Ordering::Relaxed) {
+                continue;
+            }
             let mut urls = Vec::with_capacity(servers.len());
             for server in &servers {
                 match cdn::build_chunk_url(server, depot_id, &chunk.sha) {
@@ -517,7 +536,18 @@ pub fn write_depot(
         }
         let base = done_before.load(Ordering::Relaxed);
         let batch_progress = |credited: u64, _items: u64| progress(base + credited);
-        let outcome = run_fetch(items, &hosts, &opts, &sink, cancel, &batch_progress, log);
+        let access = request.access.for_depot(request.app_id, depot_id, &servers);
+        let outcome = run_fetch_with_access(
+            items,
+            &hosts,
+            &opts,
+            &sink,
+            cancel,
+            &batch_progress,
+            log,
+            &|_: usize| true,
+            Some(&access),
+        );
         done_before.fetch_add(outcome.bytes_credited, Ordering::Relaxed);
         if outcome.cancelled {
             return DepotWriteOutcome {
@@ -526,6 +556,10 @@ pub fn write_depot(
                 cancelled: true,
                 error: None,
             };
+        }
+        if outcome.error.as_deref() == Some(HOSTS_REFUSED) {
+            // The same batch again, for what is missing, on the servers not tried yet.
+            continue;
         }
         if let Some(error) = outcome.error {
             return DepotWriteOutcome {
@@ -660,14 +694,27 @@ fn pread_exact_at(file: &File, offset: u64, buf: &mut [u8]) -> std::io::Result<(
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub fn available_space_bytes(path: &Path) -> Option<u64> {
+fn filesystem(path: &Path) -> Option<libc::statvfs> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c_path.as_ptr(), &mut st) } != 0 {
-        return None;
-    }
+    (unsafe { libc::statvfs(c_path.as_ptr(), &mut st) } == 0).then_some(st)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn allocation_unit(path: &Path) -> u64 {
+    filesystem(path).map_or(1, |st| (st.f_frsize as u64).max(1))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub fn allocation_unit(_path: &Path) -> u64 {
+    1
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn available_space_bytes(path: &Path) -> Option<u64> {
+    let st = filesystem(path)?;
     Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
 }
 
@@ -679,6 +726,7 @@ pub fn available_space_bytes(_path: &Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::steam::host_access::testing::{content_host, ContentHost, FakeSteam};
     use crate::steam::content_manifest::FileMapping;
 
     #[test]
@@ -800,9 +848,13 @@ mod tests {
             }],
             ..Default::default()
         };
+        let steam = FakeSteam::new(|_| true);
+        let access = CdnAccess::new(&steam, &|_| {});
         let request = DepotWriteRequest {
             manifest: &manifest,
             depot_key: &key,
+            app_id: 10,
+            access: &access,
             servers: &[],
             target_dir: &dir,
             ca_bundle_path: "",
@@ -857,9 +909,13 @@ mod tests {
             ],
             ..Default::default()
         };
+        let steam = FakeSteam::new(|_| true);
+        let access = CdnAccess::new(&steam, &|_| {});
         let request = DepotWriteRequest {
             manifest: &manifest,
             depot_key: &key,
+            app_id: 10,
+            access: &access,
             servers: &[],
             target_dir: &dir,
             ca_bundle_path: "",
@@ -881,6 +937,7 @@ mod tests {
             files: &prepared.files,
             depot_key: &key,
             cancel: &cancel,
+            done: prepared.chunks.iter().map(|_| AtomicBool::new(false)).collect(),
         };
         let item = |id: u64| FetchItem {
             id,
@@ -901,6 +958,7 @@ mod tests {
             files: &prepared.files,
             depot_key: &key,
             cancel: &cancel,
+            done: prepared.chunks.iter().map(|_| AtomicBool::new(false)).collect(),
         };
         assert!(matches!(
             wrong_sink.process(&item(0), encrypted_chunk(&key, b"HELLO")),
@@ -984,9 +1042,13 @@ mod tests {
             ],
             ..Default::default()
         };
+        let steam = FakeSteam::new(|_| true);
+        let access = CdnAccess::new(&steam, &|_| {});
         let request = DepotWriteRequest {
             manifest: &manifest,
             depot_key: &key,
+            app_id: 10,
+            access: &access,
             servers: &[],
             target_dir: &dir,
             ca_bundle_path: "",
@@ -1022,5 +1084,250 @@ mod tests {
         assert!(!outside.join("sub").exists() && !outside.join("f.bin").exists() && !outside.join("x").exists());
         assert!(root.open_rw(Path::new("sub/f.bin"), 0o644).is_ok());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    const APP: u32 = 10;
+    const DEPOT: u32 = 11;
+    const KEY: [u8; 32] = [3u8; 32];
+
+    fn part(i: usize) -> Vec<u8> {
+        format!("part {i:04}").into_bytes()
+    }
+
+    /// One file of `parts` chunks, and what a content host sends for each chunk path.
+    fn depot(parts: usize) -> (ContentManifest, Arc<HashMap<String, Vec<u8>>>) {
+        let chunks: Vec<ChunkData> = (0..parts).map(|i| chunk(&part(i), i as u64 * 9)).collect();
+        let bodies = (0..parts)
+            .map(|i| {
+                let path = format!("/depot/{DEPOT}/chunk/{}", cdn::hex_encode(&chunks[i].sha));
+                (path, encrypted_chunk(&KEY, &part(i)))
+            })
+            .collect();
+        let mut manifest = ContentManifest {
+            files: vec![FileMapping {
+                filename: "game.pak".into(),
+                size: parts as u64 * 9,
+                chunks,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        manifest.metadata.depot_id = DEPOT;
+        (manifest, Arc::new(bodies))
+    }
+
+    fn open_host(bodies: &Arc<HashMap<String, Vec<u8>>>, signed: impl Fn(&str) -> bool + Send + Sync + 'static) -> ContentHost {
+        let bodies = Arc::clone(bodies);
+        content_host(move |path, query| {
+            if signed(query) {
+                bodies.get(path).map_or((404, Vec::new()), |b| (200, b.clone()))
+            } else {
+                (403, Vec::new())
+            }
+        })
+    }
+
+    struct Ran {
+        outcome: DepotWriteOutcome,
+        lines: Vec<String>,
+        file: Option<Vec<u8>>,
+    }
+
+    fn run(name: &str, manifest: &ContentManifest, steam: &FakeSteam, hosts: &[&ContentHost], cancel: &AtomicBool) -> Ran {
+        let dir = std::env::temp_dir().join(format!("droiddeck_steam_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let lines = Mutex::new(Vec::new());
+        let log = |l: &str| lines.lock().unwrap().push(l.to_string());
+        let access = CdnAccess::new(steam, &log);
+        let servers: Vec<_> = hosts.iter().map(|h| h.server()).collect();
+        let request = DepotWriteRequest {
+            manifest,
+            depot_key: &KEY,
+            app_id: APP,
+            access: &access,
+            servers: &servers,
+            target_dir: &dir,
+            ca_bundle_path: "",
+            max_workers: 4,
+            process_workers: 2,
+            skip_symlinks: false,
+        };
+        let outcome = write_depot(&request, cancel, &|_| {}, &log);
+        let file = fs::read(dir.join("game.pak")).ok();
+        let _ = fs::remove_dir_all(&dir);
+        let lines = lines.into_inner().unwrap();
+        assert!(lines.iter().all(|l| !l.contains("secret")), "{lines:?}");
+        assert!(outcome.error.as_ref().is_none_or(|e| !e.contains("secret")), "{outcome:?}");
+        Ran { outcome, lines, file }
+    }
+
+    fn whole(parts: usize) -> Option<Vec<u8>> {
+        Some((0..parts).flat_map(part).collect())
+    }
+
+    #[test]
+    fn a_host_that_wants_a_token_gets_one_and_the_depot_completes() {
+        let (manifest, bodies) = depot(40);
+        let host = open_host(&bodies, |query| query == "t=secret1");
+        let steam = FakeSteam::new(|_| true);
+        let ran = run("token", &manifest, &steam, &[&host], &AtomicBool::new(false));
+        assert!(ran.outcome.ok(), "{:?} {:?}", ran.outcome, ran.lines);
+        assert_eq!(ran.file, whole(40));
+        assert_eq!(*steam.asked.lock().unwrap(), [(APP, DEPOT, host.host.clone())]);
+        let asked = format!("cdn-refused host={} type=CDN depot=11 status=403 signed=no next=ask-steam", host.host);
+        assert_eq!(ran.lines.iter().filter(|l| **l == asked).count(), 1, "{:?}", ran.lines);
+    }
+
+    #[test]
+    fn a_token_that_runs_out_during_the_download_is_replaced() {
+        let (manifest, bodies) = depot(120);
+        // Every token is good for 400 ms from its first use, whatever Steam said.
+        let first_use: Mutex<HashMap<String, std::time::Instant>> = Mutex::new(HashMap::new());
+        let host = open_host(&bodies, move |query| {
+            std::thread::sleep(Duration::from_millis(25));
+            let mut seen = first_use.lock().unwrap();
+            query.starts_with("t=")
+                && seen.entry(query.to_string()).or_insert_with(std::time::Instant::now).elapsed()
+                    < Duration::from_millis(400)
+        });
+        for life in [None, Some(Duration::from_millis(400))] {
+            let mut steam = FakeSteam::new(|_| true);
+            steam.life = life;
+            steam.issued.store(if life.is_some() { 1000 } else { 0 }, Ordering::SeqCst);
+            let ran = run("expiry", &manifest, &steam, &[&host], &AtomicBool::new(false));
+            assert!(ran.outcome.ok(), "{:?} {:?}", ran.outcome, ran.lines);
+            assert_eq!(ran.file, whole(120));
+            assert!(steam.asked.lock().unwrap().len() > 1);
+        }
+    }
+
+    #[test]
+    fn a_host_that_always_refuses_is_left_out_and_another_serves_the_depot() {
+        let (manifest, bodies) = depot(40);
+        let refusing = open_host(&bodies, |_| false);
+        let no_token = open_host(&bodies, |_| false);
+        let good = open_host(&bodies, |query| query.is_empty());
+        let mut steam = FakeSteam::new(|_| true);
+        let ran = run("one", &manifest, &steam, &[&refusing, &good], &AtomicBool::new(false));
+        assert!(ran.outcome.ok(), "{:?} {:?}", ran.outcome, ran.lines);
+        assert_eq!(ran.file, whole(40));
+        let dropped = format!("cdn-dropped host={} type=CDN depot=11 reason=refused-while-signed status=403", refusing.host);
+        assert!(ran.lines.contains(&dropped), "{:?}", ran.lines);
+        // At most a full set of requests unsigned and one signed.
+        assert!(refusing.hits() <= 12, "{}", refusing.hits());
+
+        steam.grants = |_| false;
+        let ran = run("none", &manifest, &steam, &[&no_token, &good], &AtomicBool::new(false));
+        assert!(ran.outcome.ok(), "{:?} {:?}", ran.outcome, ran.lines);
+        assert!(ran.lines.iter().any(|l| l.contains("reason=steam-refused-access eresult=15 AccessDenied")), "{:?}", ran.lines);
+    }
+
+    #[test]
+    fn servers_past_the_first_set_are_tried_before_giving_up() {
+        let (manifest, bodies) = depot(30);
+        let refusing: Vec<ContentHost> = (0..cdn::MAX_CDN_HOSTS).map(|_| open_host(&bodies, |_| false)).collect();
+        let good = open_host(&bodies, |query| query.is_empty());
+        let hosts: Vec<&ContentHost> = refusing.iter().chain([&good]).collect();
+        let steam = FakeSteam::new(|_| true);
+        let ran = run("reserve", &manifest, &steam, &hosts, &AtomicBool::new(false));
+        assert!(ran.outcome.ok(), "{:?} {:?}", ran.outcome, ran.lines);
+        assert_eq!(ran.file, whole(30));
+    }
+
+    #[test]
+    fn a_depot_every_host_refuses_fails_and_says_so() {
+        let (manifest, bodies) = depot(40);
+        let hosts = [open_host(&bodies, |_| false), open_host(&bodies, |_| false)];
+        let steam = FakeSteam::new(|_| true);
+        let ran = run("all", &manifest, &steam, &[&hosts[0], &hosts[1]], &AtomicBool::new(false));
+        assert_eq!(
+            ran.outcome.error.as_deref(),
+            Some("Steam's download servers refused these files (HTTP 403). Servers tried: 2 (refused even with access from Steam: 2)")
+        );
+        assert!(!ran.outcome.cancelled);
+    }
+
+    #[test]
+    fn a_cancel_while_steam_is_asked_for_a_token_stops_the_download() {
+        let (manifest, bodies) = depot(40);
+        let host = open_host(&bodies, |_| false);
+        let mut steam = FakeSteam::new(|_| true);
+        steam.hangs = true;
+        let cancel = AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        let ran = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while steam.asked.lock().unwrap().is_empty() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                cancel.store(true, Ordering::Relaxed);
+            });
+            run("cancel", &manifest, &steam, &[&host], &cancel)
+        });
+        assert!(ran.outcome.cancelled, "{:?}", ran.outcome);
+        assert_eq!(ran.outcome.error, None);
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_download_that_finishes_elsewhere_does_not_wait_for_a_token() {
+        let (manifest, bodies) = depot(40);
+        let host = open_host(&bodies, |_| false);
+        let good = open_host(&bodies, |query| query.is_empty());
+        let mut steam = FakeSteam::new(|_| true);
+        steam.hangs = true;
+        let started = std::time::Instant::now();
+        let ran = run("elsewhere", &manifest, &steam, &[&host, &good], &AtomicBool::new(false));
+        assert!(ran.outcome.ok(), "{:?} {:?}", ran.outcome, ran.lines);
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn one_object_every_host_refuses_does_not_take_the_hosts_from_another_depot() {
+        let (broken, bodies) = depot(40);
+        let (mut other, _) = depot(40);
+        other.metadata.depot_id = DEPOT + 1;
+        let bad = format!("/depot/{DEPOT}/chunk/{}", cdn::hex_encode(&broken.files[0].chunks[7].sha));
+        let hosts: Vec<ContentHost> = (0..3)
+            .map(|_| {
+                let (bodies, bad) = (Arc::clone(&bodies), bad.clone());
+                let other_depot = format!("/depot/{}/", DEPOT + 1);
+                content_host(move |path, _| {
+                    let known = path.replace(&other_depot, &format!("/depot/{DEPOT}/"));
+                    match bodies.get(&known) {
+                        Some(body) if path != bad => (200, body.clone()),
+                        _ => (403, Vec::new()),
+                    }
+                })
+            })
+            .collect();
+        let servers: Vec<_> = hosts.iter().map(|h| h.server()).collect();
+        let steam = FakeSteam::new(|_| true);
+        let access = CdnAccess::new(&steam, &|_| {});
+        let dir = std::env::temp_dir().join(format!("droiddeck_steam_badobj_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cancel = AtomicBool::new(false);
+        let write = |manifest: &ContentManifest| {
+            let request = DepotWriteRequest {
+                manifest,
+                depot_key: &KEY,
+                app_id: APP,
+                access: &access,
+                servers: &servers,
+                target_dir: &dir.join(manifest.metadata.depot_id.to_string()),
+                ca_bundle_path: "",
+                max_workers: 4,
+                process_workers: 2,
+                skip_symlinks: false,
+            };
+            write_depot(&request, &cancel, &|_| {}, &|_| {})
+        };
+        let refused = write(&broken);
+        assert!(refused.error.as_deref().is_some_and(|e| e.contains("Servers tried: 3")), "{refused:?}");
+        let served = write(&other);
+        let file = fs::read(dir.join((DEPOT + 1).to_string()).join("game.pak")).ok();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(served.ok(), "{served:?}");
+        assert_eq!(file, whole(40));
     }
 }

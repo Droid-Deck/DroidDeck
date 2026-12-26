@@ -20,6 +20,7 @@ object DownloadQueue {
         val isCancelled: Boolean get() = cancelled.get()
         fun stage(stage: DownloadStage, detail: String = "") = enter(key, stage, stripSpeed(detail))
         fun stageProgress(done: Long, total: Long, items: Int = 0, itemsTotal: Int = 0, bytes: Boolean = false) = stageCount(key, done, total, items, itemsTotal, bytes)
+        fun waitingForNetwork() = update(key) { it.copy(waitingForNetwork = true, speedBps = 0, etaSeconds = -1) }
         fun diskSize(bytes: Long) = update(key) { if (bytes > 0) it.copy(diskBytes = bytes) else it }
         fun progress(bytesDone: Long, bytesTotal: Long, detail: String? = null, @Suppress("UNUSED_PARAMETER") speedBps: Long = -1L) = measure(key, bytesDone, bytesTotal, detail?.let(::stripSpeed))
         fun log(line: String) = StoresState.logLine(line)
@@ -35,9 +36,9 @@ object DownloadQueue {
     private fun enter(key: String, stage: DownloadStage, detail: String) {
         synchronized(lock) {
             val item = items[key] ?: return
-            val moved = item.entry.stage != stage || item.entry.state != DownloadState.RUNNING
+            val moved = item.entry.stage != stage || item.entry.state != DownloadState.RUNNING || item.entry.waitingForNetwork
             transitionLocked(item, stage)
-            item.entry = item.entry.copy(detail = detail.ifEmpty { item.entry.detail }, state = DownloadState.RUNNING)
+            item.entry = item.entry.copy(detail = detail.ifEmpty { item.entry.detail }, state = DownloadState.RUNNING, waitingForNetwork = false)
             publishLocked(progressOnly = !moved)
         }
     }
@@ -94,8 +95,8 @@ object DownloadQueue {
             if (bytesDone >= 0) sample(item, done)
             val speed = item.speedEwma.toLong()
             val eta = if (speed > 0 && total > done) (total - done) / speed else -1L
-            val moved = e.stage != DownloadStage.DOWNLOAD || e.state != DownloadState.RUNNING
-            item.entry = e.copy(state = DownloadState.RUNNING, stage = DownloadStage.DOWNLOAD, bytesDone = done, bytesTotal = total, detail = detail ?: e.detail, speedBps = speed, etaSeconds = eta)
+            val moved = e.stage != DownloadStage.DOWNLOAD || e.state != DownloadState.RUNNING || e.waitingForNetwork
+            item.entry = e.copy(waitingForNetwork = false, state = DownloadState.RUNNING, stage = DownloadStage.DOWNLOAD, bytesDone = done, bytesTotal = total, detail = detail ?: e.detail, speedBps = speed, etaSeconds = eta)
             publishLocked(progressOnly = !moved)
         }
     }
@@ -267,6 +268,22 @@ object DownloadQueue {
         return true
     }
 
+    /** The queued ones first, so that none starts in the place of a paused running one. False when none was paused. */
+    fun pauseAll(which: (DownloadEntry) -> Boolean): Boolean =
+        synchronized(lock) {
+            items.values.map { it.entry }.filter { it.isActive && which(it) }
+                .sortedBy { it.state != DownloadState.QUEUED }.map { it.key }
+        }.count { pause(it) } > 0
+
+    /** Pauses these when at least one waits for a connection and none is doing anything else; false otherwise. */
+    fun pauseWaiting(which: (DownloadEntry) -> Boolean): Boolean = synchronized(lock) {
+        val running = items.values.map { it.entry }.filter { which(it) && it.state == DownloadState.RUNNING }
+        running.isNotEmpty() && running.all { it.waitingForNetwork } && pauseAll(which)
+    }
+
+    /** False for a paused job, which keeps its files. */
+    internal fun isDiscarded(key: String): Boolean = synchronized(lock) { items[key]?.let { it.cancelled.get() && !it.pauseRequested } == true }
+
     fun resume(context: Context, key: String) {
         val app = context.applicationContext
         val retry: (() -> Unit)?
@@ -321,7 +338,7 @@ object DownloadQueue {
         StoresState.logLine("cancelled \"${item.entry.name}\"")
         StoreDownloadService.finish(app, key)
         advance(app)
-        Thread({ Thread.sleep(3000); synchronized(lock) { if (items[key]?.entry?.state == DownloadState.CANCELLED) { items.remove(key); publishLocked() } } }, "store-dl-cancelled").start()
+        Thread({ Thread.sleep(3000); synchronized(lock) { if (items[key]?.entry?.state == DownloadState.CANCELLED) { items.remove(key); publishLocked(save = false) } } }, "store-dl-cancelled").start()
     }
 
     fun clear(context: Context, key: String) {
@@ -374,7 +391,7 @@ object DownloadQueue {
     private var publishPending = false
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
-    private fun publishLocked(progressOnly: Boolean = false) {
+    private fun publishLocked(progressOnly: Boolean = false, save: Boolean = !progressOnly) {
         val now = android.os.SystemClock.uptimeMillis()
         if (progressOnly) {
             val wait = lastPublishAt + PROGRESS_PUBLISH_MS - now
@@ -387,7 +404,7 @@ object DownloadQueue {
             }
         }
         lastPublishAt = now
-        if (!progressOnly) SavedQueue.save(savedEntriesLocked())
+        if (save) SavedQueue.save(savedEntriesLocked())
         val list = items.values.map { it.entry }.sortedByDescending { it.startedAt }
         StoresState.post { StoresState.publishDownloads(list) }
     }

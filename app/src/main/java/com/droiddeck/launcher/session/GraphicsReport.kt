@@ -167,10 +167,20 @@ object GraphicsReport {
 
     private fun read(path: String): String? = FileUtils.readString(File(path))?.trim()?.takeIf { it.isNotEmpty() }
 
+    private const val XWAYLAND_FALLBACK = "== Xwayland: ended twice"
+    private const val XWAYLAND_PRIVATE_START = "== Xwayland redraw fix: starting"
+
     internal fun desktopDriverRoute(log: File): String? = runCatching {
         val prefix = "== droiddeck-desktop: "
         log.takeIf { it.isFile }?.useLines { lines ->
-            lines.firstOrNull { it.startsWith("${prefix}KWin uses MaliBridge") }?.removePrefix(prefix)
+            var route: String? = null
+            var fallback: String? = null
+            for (line in lines) {
+                if (route == null && line.startsWith("${prefix}KWin uses MaliBridge")) route = line.removePrefix(prefix)
+                if (line.startsWith(XWAYLAND_FALLBACK)) fallback = line.removePrefix("== ")
+                if (line.startsWith(XWAYLAND_PRIVATE_START)) fallback = null
+            }
+            listOfNotNull(route, fallback).joinToString("\n").ifEmpty { null }
         }
     }.getOrNull()
 
@@ -292,40 +302,50 @@ object GraphicsReport {
                 file.setLength(max)
                 return
             }
-            var headEnd = lastLineEnd(file, 0, content / 2) ?: firstLineEnd(file, 0, content) ?: (content / 2)
-            val nearTail = firstLineEnd(file, size - (content - headEnd) - 1, size - 1)
-            val lastLine = if (nearTail == null) lastLineEnd(file, size - content - 1, size - 1) else null
-            if (lastLine != null) headEnd = lastLineEnd(file, 0, content - (size - lastLine)) ?: 0
-            val tailStart = nearTail ?: lastLine ?: (size - (content - headEnd))
-            file.seek(headEnd)
-            file.write(marker)
-            var dest = headEnd + marker.size
-            var src = tailStart
-            val buffer = ByteArray(LINE_SCAN)
-            while (src < size) {
-                file.seek(src)
-                val read = file.read(buffer, 0, minOf(buffer.size.toLong(), size - src).toInt())
-                if (read <= 0) break
-                file.seek(dest)
-                file.write(buffer, 0, read)
-                src += read
-                dest += read
-            }
-            file.setLength(dest)
+            val (headEnd, tailStart) = headAndTail(file, 0, size, content)
+            cutMiddle(file, headEnd, tailStart, marker)
         }
+    }
+
+    internal fun cutMiddle(file: RandomAccessFile, headEnd: Long, tailStart: Long, marker: ByteArray) {
+        val size = file.length()
+        file.seek(headEnd)
+        file.write(marker)
+        var dest = headEnd + marker.size
+        var src = tailStart
+        val buffer = ByteArray(LINE_SCAN)
+        while (src < size) {
+            file.seek(src)
+            val read = file.read(buffer, 0, minOf(buffer.size.toLong(), size - src).toInt())
+            if (read <= 0) break
+            file.seek(dest)
+            file.write(buffer, 0, read)
+            src += read
+            dest += read
+        }
+        file.setLength(dest)
+    }
+
+    internal fun headAndTail(file: RandomAccessFile, from: Long, size: Long, content: Long): Pair<Long, Long> {
+        val headEnd = lastLineEnd(file, from, from + content / 2)
+            ?: firstLineEnd(file, from, from + content)
+            ?: from
+        val nearTail = firstLineEnd(file, size - (content - (headEnd - from)) - 1, size - 1)
+        if (nearTail != null) return headEnd to nearTail
+        val lastLine = lastLineEnd(file, size - content - 1, size - 1)
+            ?: return headEnd to size
+        return (lastLineEnd(file, from, from + content - (size - lastLine)) ?: from) to lastLine
     }
 
     private const val LINE_SCAN = 64 * 1024
 
     private fun lastLineEnd(file: RandomAccessFile, from: Long, until: Long): Long? {
-        val buffer = ByteArray(LINE_SCAN)
         var end = until
         while (end > from) {
             val start = maxOf(end - LINE_SCAN, from)
             val count = (end - start).toInt()
-            file.seek(start)
-            file.readFully(buffer, 0, count)
-            val last = (count - 1 downTo 0).firstOrNull { buffer[it] == '\n'.code.toByte() }
+            val bytes = readWithNext(file, start, count)
+            val last = (count - 1 downTo 0).firstOrNull { endsLine(bytes, it) }
             if (last != null) return start + last + 1
             end = start
         }
@@ -333,16 +353,27 @@ object GraphicsReport {
     }
 
     private fun firstLineEnd(file: RandomAccessFile, from: Long, until: Long): Long? {
-        val buffer = ByteArray(LINE_SCAN)
         var start = from
         while (start < until) {
             val count = minOf(LINE_SCAN.toLong(), until - start).toInt()
-            file.seek(start)
-            file.readFully(buffer, 0, count)
-            val first = (0 until count).firstOrNull { buffer[it] == '\n'.code.toByte() }
+            val bytes = readWithNext(file, start, count)
+            val first = (0 until count).firstOrNull { endsLine(bytes, it) }
             if (first != null) return start + first + 1
             start += count
         }
         return null
+    }
+
+    private fun readWithNext(file: RandomAccessFile, start: Long, count: Int): ByteArray {
+        val bytes = ByteArray(minOf(count + 1L, file.length() - start).toInt())
+        file.seek(start)
+        file.readFully(bytes)
+        return bytes
+    }
+
+    private fun endsLine(bytes: ByteArray, at: Int): Boolean = when (bytes[at]) {
+        '\n'.code.toByte() -> true
+        '\r'.code.toByte() -> bytes.getOrNull(at + 1) != '\n'.code.toByte()
+        else -> false
     }
 }

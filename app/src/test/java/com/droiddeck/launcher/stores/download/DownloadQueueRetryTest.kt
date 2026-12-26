@@ -315,12 +315,15 @@ class DownloadQueueRetryTest {
     @Test fun earlyCancelledStoreInstallersDoNotCreateInstallingRecord() {
         val base = File(app.cacheDir, "early-cancel-installers-${System.nanoTime()}").apply { mkdirs() }
         try {
+            fun place(item: CatalogItem, folder: File) = com.droiddeck.launcher.stores.StoreJobFolder(app, item, folder)
+            val ubisoft = CatalogItem(Store.UBISOFT, "ub-1", "Ubi", imageUrl = null)
+            val rockstar = CatalogItem(Store.ROCKSTAR, "rs-1", "R*", imageUrl = null)
             val jobs = listOf(
                 "amazon" to { f: File -> com.droiddeck.launcher.stores.amazon.AmazonInstaller(app, CatalogItem(Store.AMAZON, "amz-1", "Amz", imageUrl = null), f) },
                 "ea" to { f: File -> com.droiddeck.launcher.stores.ea.EaInstaller(app, CatalogItem(Store.EA, "ea-1", "EA", imageUrl = null), f) },
                 "epic" to { f: File -> com.droiddeck.launcher.stores.epic.EpicInstaller(app, CatalogItem(Store.EPIC, "ep-1", "Epic", imageUrl = null), f) },
-                "ubisoft" to { f: File -> com.droiddeck.launcher.stores.ubisoft.UbisoftInstaller(app, CatalogItem(Store.UBISOFT, "ub-1", "Ubi", imageUrl = null), f) },
-                "rockstar" to { f: File -> com.droiddeck.launcher.stores.rockstar.RockstarInstaller(app, CatalogItem(Store.ROCKSTAR, "rs-1", "R*", imageUrl = null), f) },
+                "ubisoft" to { f: File -> com.droiddeck.launcher.stores.ubisoft.UbisoftInstaller(app, ubisoft, place(ubisoft, f)) },
+                "rockstar" to { f: File -> com.droiddeck.launcher.stores.rockstar.RockstarInstaller(app, rockstar, place(rockstar, f)) },
                 "itch" to { f: File -> com.droiddeck.launcher.stores.itch.ItchInstaller(app, CatalogItem(Store.ITCH, "it-1", "Itch", imageUrl = null), f) },
             )
             for ((name, make) in jobs) {
@@ -334,5 +337,22 @@ class DownloadQueueRetryTest {
         } finally {
             base.deleteRecursively()
         }
+    }
+
+    @Test fun aJobCancelledBeforeItExistsKnowsItsFilesAreDiscarded() {
+        fun discarded(id: String, stop: (String) -> Unit): Boolean? {
+            val entry = DownloadEntry(Store.GOG, id, id)
+            val seen = java.util.concurrent.LinkedBlockingQueue<Boolean>()
+            DownloadQueue.enqueue(app, entry) {
+                stop(entry.key)
+                object : DownloadQueue.DownloadJob {
+                    override fun run(handle: DownloadQueue.JobHandle): String? { seen += DownloadQueue.isDiscarded(handle.key); return null }
+                    override fun cancel(deleteFiles: Boolean) {}
+                }
+            }
+            return seen.poll(5, TimeUnit.SECONDS)
+        }
+        assertEquals(true, discarded("cancelled-before-job") { DownloadQueue.cancel(app, it) })
+        assertEquals(false, discarded("paused-before-job") { assertTrue(DownloadQueue.pause(it)) })
     }
 }

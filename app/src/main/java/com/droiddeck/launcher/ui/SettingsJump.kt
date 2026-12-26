@@ -72,7 +72,7 @@ internal fun Modifier.searchTarget(label: String): Modifier {
     claimed?.let { mine ->
         LaunchedEffect(mine) {
             withFrameNanos { }
-            reveal.bringIntoView(row[0]?.takeIf { it.isAttached }?.let(::pageAround))
+            reveal.scrollIntoView(row[0]?.takeIf { it.isAttached }?.let(::pageAround))
             repeat(2) {
                 flash.animateTo(1f, tween(220))
                 flash.animateTo(0f, tween(420))

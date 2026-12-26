@@ -72,7 +72,7 @@ class LiveGameCpusTest(unittest.TestCase):
         self.assertIn('exec ' + through_fex + '"$tool/proton"', COMPAT["DD_ANTICHEAT_SETUP"])
         self.assertIn('dd_run ' + through_fex + '"$here/', COMPAT["EXTRA_WRAPPER_SH"])
         machlator = COMPAT["MAC_LAUNCHER_SH"]
-        self.assertEqual(machlator.count('"${DD_TASKSET[@]}" ' + COMPAT["MAC_RUNTIME"]), 2)
+        self.assertEqual(machlator.count('"${DD_TASKSET[@]}" ' + COMPAT["MAC_RUNTIME"]), 3)
         subprocess.run(["bash", "-n"], input=machlator, text=True, check=True)
 
     def test_a_change_made_during_the_session_wins_over_the_session_value(self):

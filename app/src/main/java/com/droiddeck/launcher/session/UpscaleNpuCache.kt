@@ -47,8 +47,11 @@ internal object UpscaleNpuCache {
 
     fun root(context: Context) = File(context.filesDir, "upscale/npu-cache")
     fun fsr4Dir(context: Context) = File(UpscaleComponent.dataDir(context), "fsr4")
-    private fun statusFile(context: Context) = File(context.filesDir, "upscale/npu-prep-status")
+    internal fun statusFile(context: Context) = File(context.filesDir, "upscale/npu-prep-status")
     private fun timesFile(context: Context) = File(context.filesDir, "upscale/npu-prep-times.properties")
+
+    /** Holds the prep process's pid while it is in Qualcomm's libraries; still there afterwards = it died in them. */
+    fun guardFile(context: Context) = File(context.filesDir, "upscale/npu-prep-guard")
 
     /** The pinned upscaler data the graphs are built from ([UpscaleComponent.UPSTREAM_COMMIT]). */
     val dataVersion: String get() = "neuralscale-" + UpscaleComponent.UPSTREAM_COMMIT.take(8)
@@ -133,7 +136,7 @@ internal object UpscaleNpuCache {
                 val key = currentKey(app, npu) ?: return@runCatching
                 val dir = link(root(app), fsr4Dir(app), npu.arch, key) ?: return@runCatching
                 seed(app, dir, key)
-                if (prep && npuFilesReady(app, npu) && GRAPHS.any { cached(root(app), key, it) == null }) prepare(app)
+                if (prep && !guardFile(app).exists() && npuFilesReady(app, npu) && GRAPHS.any { cached(root(app), key, it) == null }) prepare(app)
             }.onFailure { Log.w(TAG, "NPU cache setup failed", it) }
         }, "upscale-npu-cache").start()
     }
@@ -155,13 +158,14 @@ internal object UpscaleNpuCache {
     fun state(context: Context, nowMs: Long = System.currentTimeMillis()): PrepState {
         val key = runCatching { currentKey(context) }.getOrNull()
         val ready = if (key == null) emptySet() else GRAPHS.filter { cached(root(context), key, it) != null }.map { it.id }.toSet()
-        return prepState(key != null, ready, readStatus(context), nowMs)
+        val pid = runCatching { guardFile(context).readText().toInt() }.getOrNull()
+        return prepState(key != null, ready, readStatus(context), nowMs, died = pid != null && !File("/proc/$pid").exists())
     }
 
-    internal fun prepState(known: Boolean, ready: Set<String>, st: Map<String, String>, nowMs: Long): PrepState {
-        val fresh = nowMs - (st["ts"]?.toLongOrNull() ?: 0L) < PREP_STALE_MS
+    internal fun prepState(known: Boolean, ready: Set<String>, st: Map<String, String>, nowMs: Long, died: Boolean = false): PrepState {
+        val fresh = !died && nowMs - (st["ts"]?.toLongOrNull() ?: 0L) < PREP_STALE_MS
         val running = if (st["state"] == "running" && fresh) st["graph"].orEmpty() else null
-        val failed = if (st["state"] == "failed") st["error"].orEmpty() else null
+        val failed = if (st["state"] == "failed") st["error"].orEmpty() else if (died && st["state"] == "running") "" else null
         return PrepState(known, ready, running, failed, if (running == null) null else fraction(st, nowMs))
     }
 

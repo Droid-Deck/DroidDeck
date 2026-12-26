@@ -21,6 +21,7 @@
 #include <sys/system_properties.h>
 #include <unistd.h>
 #include <errno.h>
+#include <stdatomic.h>
 #include <poll.h>
 #include <linux/sync_file.h>
 #include <sys/ioctl.h>
@@ -34,9 +35,6 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGE(...) droiddeck_log("error", __VA_ARGS__)
 #define MOD_INVALID VKP_MOD_INVALID
-#include "../../adrenotools/include/adrenotools/driver.h"
-/* KGSL: 1 highest .. 15 lowest, default 8. */
-#define VKP_KGSL_PRIORITY 4
 
 enum vkp_image_source {
     VKP_IMAGE_SOURCE_NONE = 0,
@@ -201,6 +199,8 @@ static int g_first_frame_done;
 static int g_base_black;
 static int g_fifo_backdrop;
 static int g_fifo_fault;
+static int g_swap_released, g_released_w, g_released_h;
+static atomic_int g_display_rotated;
 static int64_t g_backdrop_retry_ns, g_backdrop_wait_ns;
 static int g_backdrop_wait_w, g_backdrop_wait_h;
 
@@ -374,8 +374,10 @@ static void reset_sync(void) {
     for (int k = 0; k < MAX_PRESENTS; k++) {
         if (g_acqs[k]) g_vk.DestroySemaphore(g_dev, g_acqs[k], NULL);
         g_acqs[k] = VK_NULL_HANDLE;
-        if (g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_acqs[k]) != VK_SUCCESS)
+        if (g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_acqs[k]) != VK_SUCCESS) {
+            g_acqs[k] = VK_NULL_HANDLE;
             droiddeck_log("error", "present: failed to recreate acquire semaphore %d", k);
+        }
     }
 }
 
@@ -413,6 +415,7 @@ static int create_present_semaphores(void) {
 
 static void destroy_swapchain(void) {
     g_base_black = 0;
+    g_swap_released = 0;
     if (g_dev_state != 1) return;
     VkResult idle = g_vk.DeviceWaitIdle(g_dev);
     if (idle != VK_SUCCESS) {
@@ -849,12 +852,9 @@ static VkResult create_device(const VkDeviceCreateInfo *dci, VkDeviceQueueCreate
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
         .globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT};
     qci->pNext = *high_priority ? &gp : NULL;
-    /* Turnip on KGSL accepts the request without acting on it. */
-    adrenotools_set_context_priority(*high_priority ? VKP_KGSL_PRIORITY : 0);
     VkResult dr = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
     if (dr == VK_ERROR_NOT_PERMITTED_EXT && *high_priority) {
         qci->pNext = NULL;
-        adrenotools_set_context_priority(0);
         const VkResult plain = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
         if (plain == VK_SUCCESS) {
             droiddeck_log("gpu", "the driver refused a high-priority compositor queue (%s); using the default priority",
@@ -863,7 +863,6 @@ static VkResult create_device(const VkDeviceCreateInfo *dci, VkDeviceQueueCreate
         }
         dr = plain;
     }
-    adrenotools_set_context_priority(0);
     qci->pNext = NULL;
     return dr;
 }
@@ -1044,7 +1043,6 @@ static int dev_init_once(void) {
     VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = fg_features,
                               .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
                               .enabledExtensionCount = n_dev_exts, .ppEnabledExtensionNames = dev_exts};
-    const uint32_t kgsl_raised_before = adrenotools_context_priority_raised();
     VkResult dr = create_device(&dci, &qci, &high_priority);
     if (dr != VK_SUCCESS && fg_features) {
         droiddeck_log("framegen", "the driver refused the LSFG feature set (%s); device created without it",
@@ -1060,8 +1058,6 @@ static int dev_init_once(void) {
     }
     vk_loader_load_device(g_dev);
     if (high_priority) droiddeck_log("gpu", "compositor queue runs at high GPU priority");
-    const uint32_t kgsl_raised = adrenotools_context_priority_raised() - kgsl_raised_before;
-    if (kgsl_raised) droiddeck_log("gpu", "compositor KGSL contexts at priority %d: %u", VKP_KGSL_PRIORITY, kgsl_raised);
     log_display_driver();
     g_vk.GetDeviceQueue(g_dev, g_qfam, 0, &g_queue);
     vkp_gpu_busy_device(g_pd, g_dev, g_qfam);
@@ -1271,6 +1267,7 @@ static void release_lost_device(void) {
     g_swap_retry_at_ns = 0;
     g_swap_fail_logged = 0;
     g_base_black = 0;
+    g_swap_released = 0;
     g_fifo_backdrop = 0;
     g_fifo_fault = 0;
     g_queued_upscale = (struct queued_upscale){0};
@@ -1314,6 +1311,7 @@ static int swap_init(void) {
     struct timespec ts;
     int64_t now;
     if (!g_window || g_dev_state != 1) return -1;
+    g_swap_released = 0;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     now = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
     if (now < g_swap_retry_at_ns) return -1;
@@ -1425,6 +1423,9 @@ static int swap_init_locked(void) {
     if (!sup) { SWLOGE("present: queue can't present to the window"); return -1; }
 
     VkSurfaceCapabilitiesKHR caps;
+    atomic_store(&g_display_rotated, 0);
+    g_released_w = ANativeWindow_getWidth(g_window);
+    g_released_h = ANativeWindow_getHeight(g_window);
     g_vk.GetPhysicalDeviceSurfaceCapabilitiesKHR(g_pd, g_surface, &caps);
     g_surface_transform = caps.currentTransform;
     g_surface_transform_known = 1;
@@ -1857,6 +1858,11 @@ static void destroy_image_objects(struct vkp_image *img) {
     img->staged = 0; img->in_general = 0;
 }
 
+static void close_refused_import_fd(int dupfd, int fd) {
+    if (vkp_fds_name_same_file(dupfd, fd)) close(dupfd);
+    else droiddeck_log("error", "dmabuf: the driver closed the descriptor of an import it refused");
+}
+
 static int import_linear_dmabuf(struct vkp_image *img, int fd, const VkBufferImageCopy *copy, VkDeviceSize need) {
     int dupfd = dup(fd);
     if (dupfd < 0) return -1;
@@ -1930,7 +1936,7 @@ static int import_linear_dmabuf(struct vkp_image *img, int fd, const VkBufferIma
 fail:
     LOGE("dmabuf: %s the linear %dx%d buffer at its row pitch failed (%s)",
          img->blit_dst ? "writing" : "reading", img->w, img->h, vk_result_name(r));
-    if (dupfd >= 0) close(dupfd);
+    if (dupfd >= 0) close_refused_import_fd(dupfd, fd);
     destroy_image_objects(img);
     return -1;
 }
@@ -2048,6 +2054,7 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
     }
 
     int dupfd = dup(fd);
+    if (dupfd < 0) { g_vk.DestroyImage(g_dev, img->image, NULL); free(img); return NULL; }
     uint32_t allowed = 0xffffffff;
     if (g_vk.GetMemoryFdPropertiesKHR) {
         VkMemoryFdPropertiesKHR fp = {.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR};
@@ -2078,7 +2085,7 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
         LOGE("%s: importing the %s dma-buf (%dx%d, pitch %u, offset %u, %llu bytes, memory type %d of image types "
              "%#x & fd types %#x) -> %s", as_blit_dst ? "layer" : "dmabuf", vkp_modifier_name(modifier), w, h,
              stride, offset, (unsigned long long)req.size, idx, req.memoryTypeBits, allowed, vk_result_name(mr));
-        g_vk.DestroyImage(g_dev, img->image, NULL); close(dupfd); free(img); return NULL;
+        g_vk.DestroyImage(g_dev, img->image, NULL); close_refused_import_fd(dupfd, fd); free(img); return NULL;
     }
     VkResult br = g_vk.BindImageMemory(g_dev, img->image, img->mem, 0);
     if (br != VK_SUCCESS) {
@@ -2341,26 +2348,25 @@ void vkp_image_upload_shm(struct vkp_image *img, const void *data, int stride) {
                (const uint8_t *)data + (size_t)y * stride, rowbytes);
 }
 
+static void drop_storage_view(int i) {
+    if (g_storage_views[i].view && g_dev && g_vk.DestroyImageView) {
+        /* The driver may give the next view this handle: a binding the engine kept for it would draw into the freed image. */
+        vkp_framegen_forget_views();
+        g_vk.DestroyImageView(g_dev, g_storage_views[i].view, NULL);
+    }
+    g_storage_views[i].owner = NULL;
+    g_storage_views[i].image = VK_NULL_HANDLE;
+    g_storage_views[i].view = VK_NULL_HANDLE;
+}
+
 static void forget_storage_view(struct vkp_image *img) {
     if (!img || g_dev_state == -3) return;
-    for (int i = 0; i < VKP_STORAGE_VIEWS_MAX; i++) {
-        if (g_storage_views[i].owner != img) continue;
-        if (g_storage_views[i].view && g_dev && g_vk.DestroyImageView)
-            g_vk.DestroyImageView(g_dev, g_storage_views[i].view, NULL);
-        g_storage_views[i].owner = NULL;
-        g_storage_views[i].image = VK_NULL_HANDLE;
-        g_storage_views[i].view = VK_NULL_HANDLE;
-    }
+    for (int i = 0; i < VKP_STORAGE_VIEWS_MAX; i++)
+        if (g_storage_views[i].owner == img) drop_storage_view(i);
 }
 
 static void clear_storage_views(void) {
-    for (int i = 0; i < VKP_STORAGE_VIEWS_MAX; i++) {
-        if (g_storage_views[i].view && g_dev && g_vk.DestroyImageView)
-            g_vk.DestroyImageView(g_dev, g_storage_views[i].view, NULL);
-        g_storage_views[i].owner = NULL;
-        g_storage_views[i].image = VK_NULL_HANDLE;
-        g_storage_views[i].view = VK_NULL_HANDLE;
-    }
+    for (int i = 0; i < VKP_STORAGE_VIEWS_MAX; i++) drop_storage_view(i);
 }
 
 void vkp_image_forget_storage_view(struct vkp_image *img) {
@@ -2378,11 +2384,8 @@ VkImageView vkp_image_storage_view(struct vkp_image *img) {
         if (g_storage_views[i].owner == img) {
             if (g_storage_views[i].image == img->image && g_storage_views[i].view)
                 return g_storage_views[i].view;
-            if (g_storage_views[i].view && g_vk.DestroyImageView)
-                g_vk.DestroyImageView(g_dev, g_storage_views[i].view, NULL);
-            g_storage_views[i].owner = NULL;
-            g_storage_views[i].image = VK_NULL_HANDLE;
-            g_storage_views[i].view = VK_NULL_HANDLE;
+            vkp_queue_settle();
+            drop_storage_view(i);
         }
         if (empty < 0 && !g_storage_views[i].owner) empty = i;
     }
@@ -2797,6 +2800,7 @@ static void device_lost(const char *where) {
     for (struct vkp_image *img = g_client_images; img; img = img->next)
         img->map = NULL;
     g_base_black = 0;
+    g_swap_released = 0;
     vkp_framegen_device_lost();
     vkp_gpu_busy_device_lost();
     droiddeck_log("error", "GPU device lost (VK_ERROR_DEVICE_LOST in %s): the compositor will try one in-process recovery",
@@ -2901,6 +2905,13 @@ static int acquire_image(int k, int first, uint32_t *img, VkResult *ar_out, int 
     for (int attempt = 0; ; attempt++) {
         if (g_dev_state != 1) return -1;
         if (!g_swapchain && (!first || swap_init() != 0)) return -1;
+        if (!g_acqs[k]) {
+            const VkSemaphoreCreateInfo semci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            if (g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_acqs[k]) != VK_SUCCESS) {
+                g_acqs[k] = VK_NULL_HANDLE;
+                return -1;
+            }
+        }
         const int64_t t_acq = perf_now();
         VkResult ar = g_vk.AcquireNextImageKHR(g_dev, g_swapchain, poll_only ? 0 : 1000000000ULL,
                                               g_acqs[k], VK_NULL_HANDLE, img);
@@ -2962,6 +2973,36 @@ static void check_surface_changed(int defer) {
     } else destroy_swapchain();
 }
 
+static int swapchain_still_released(void) {
+    if (!g_swap_released) return 0;
+    /* A half turn keeps the window size; only a new swapchain reads the new transform. */
+    if (atomic_exchange(&g_display_rotated, 0)) { g_swap_released = 0; return 0; }
+    const int64_t now = perf_now();
+    if (now - g_surface_checked_ns < 100000000LL) return 1;
+    g_surface_checked_ns = now;
+    if (ANativeWindow_getWidth(g_window) == g_released_w && ANativeWindow_getHeight(g_window) == g_released_h) return 1;
+    g_swap_released = 0;
+    return 0;
+}
+
+void vkp_display_rotated(void) { atomic_store(&g_display_rotated, 1); }
+
+int vkp_release_idle_swapchain(void) {
+    if (g_dev_state != 1 || !g_swapchain || !g_window || g_fifo_fault || vkp_quest_layer_presentation() ||
+        vkp_framegen_active() || vkp_cardboard_active()) return 0;
+    if (sc_layer_base_black((int)g_extent.width, (int)g_extent.height) != 0) return 0;
+    const uint32_t images = g_nimg;
+    destroy_swapchain();
+    if (g_dev_state != 1) return 0;
+    g_fifo_backdrop = 0;
+    g_swap_is_hdr = 0;
+    g_surface_checked_ns = perf_now();
+    g_swap_released = 1;
+    droiddeck_log("gpu", "the game's display layer covers the screen: %u idle %ux%u buffers of the screen swapchain given back",
+               images, g_extent.width, g_extent.height);
+    return 1;
+}
+
 static int current_base_black(int scene_w, int scene_h) {
     if (vkp_quest_layer_presentation()) {
         if (vkp_update_map(scene_w, scene_h) != 0) return -1;
@@ -2971,6 +3012,10 @@ static int current_base_black(int scene_w, int scene_h) {
     if (g_base_black && g_swapchain && g_window && g_dev_state == 1) {
         g_perf.base_kept++;
         return 0;
+    }
+    if (g_window && g_dev_state == 1 && swapchain_still_released()) {
+        g_perf.base_kept++;
+        return sc_layer_base_black((int)g_extent.width, (int)g_extent.height);
     }
     int r = render_black(scene_w, scene_h, 1);
     if (r == 0) g_perf.base_presents++;
@@ -3493,7 +3538,7 @@ int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, in
 }
 
 int vkp_fifo_available(void) {
-    return g_dev_state == 1 && g_swapchain && !g_swap_is_hdr && !g_fifo_fault;
+    return g_dev_state == 1 && (g_swapchain || g_swap_released) && !g_swap_is_hdr && !g_fifo_fault;
 }
 
 int vkp_fifo_backdrop_size(int *width, int *height) {
@@ -3585,7 +3630,7 @@ int vkp_update_map(int scene_w, int scene_h) {
     }
     check_surface_changed(0);
     if (g_dev_state != 1) return -1;
-    if (!g_swapchain && swap_init() != 0) return -1;
+    if (!g_swapchain && !swapchain_still_released() && swap_init() != 0) return -1;
     update_map(scene_w, scene_h);
     return g_map.valid ? 0 : -1;
 }
@@ -3668,12 +3713,30 @@ static int merge_wait_fds(int a, int b) {
     return -2;
 }
 
+/* A fence that cannot be merged is waited for here: a game's frame is finished soon, and the display's fence stays. */
+static int add_source_fd(int wait_fd, int src_fd) {
+    if (src_fd < 0 || wait_fd == -1) return src_fd < 0 ? wait_fd : src_fd;
+    struct sync_merge_data m = {.name = "droiddeck-layer-copy", .fd2 = src_fd};
+    struct pollfd p = {.fd = src_fd, .events = POLLIN};
+    int r = wait_fd == -2;
+    if (!r && ioctl(wait_fd, SYNC_IOC_MERGE, &m) == 0) {
+        close(wait_fd);
+        wait_fd = m.fence;
+    } else if (!r) {
+        do { r = poll(&p, 1, 1000); } while (r < 0 && errno == EINTR);
+        if (r <= 0) { close(wait_fd); wait_fd = -2; }
+    }
+    close(src_fd);
+    return wait_fd;
+}
+
 int vkp_blit_images(const struct vkp_blit *blits, int n) {
     int wait_fd = -1;
     for (int i = 0; i < n; i++) {
         if (wait_fd == -2) { if (blits[i].wait_fd >= 0) close(blits[i].wait_fd); continue; }
         wait_fd = merge_wait_fds(wait_fd, blits[i].wait_fd);
     }
+    for (int i = 0; i < n; i++) wait_fd = add_source_fd(wait_fd, blits[i].src_fd);
     int valid = n > 0 && wait_fd != -2;
     for (int i = 0; valid && i < n; i++) {
         const struct vkp_image *src = blits[i].src, *dst = blits[i].dst;
