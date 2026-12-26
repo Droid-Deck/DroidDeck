@@ -139,9 +139,9 @@ class SteamDeckIdentitySessionTest {
         try {
             File(base, "$slot.new").mkdirs()
             File(base, "$slot.new/set").writeText("frozen")
-            assertNull(SessionSnapshots.place(base, staged, slot, System.currentTimeMillis(), 1, null, null, File(base, "$slot.input")) {
-                SessionMounts.remember(context, slot, it, original.deckSession)
-            })
+            val startedAt = System.currentTimeMillis()
+            check(SessionMounts.remember(context, slot, startedAt, original.deckSession))
+            assertNull(SessionSnapshots.place(base, staged, slot, startedAt, 1, null, null, File(base, "$slot.input")))
         } finally {
             SessionSnapshots.endSave(base, slot)
         }

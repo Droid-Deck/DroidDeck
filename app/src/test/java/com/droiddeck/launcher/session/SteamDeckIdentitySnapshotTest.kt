@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.session
 
 import android.app.Application
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import com.droiddeck.launcher.runtime.SessionMounts
 import java.io.File
 import java.util.UUID
@@ -9,6 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -33,10 +36,9 @@ class SteamDeckIdentitySnapshotTest {
         return try {
             val fresh = File(base, "$slot.new").apply { mkdirs() }
             File(fresh, "set").writeText("snapshot")
-            SessionSnapshots.place(base, stage, slot, System.currentTimeMillis(), 1, null, null, File(base, "$slot.input")) {
-                assertFalse(File(fresh, "meta.json").exists())
-                SessionMounts.remember(context, slot, it, token)
-            }
+            val startedAt = System.currentTimeMillis()
+            assertTrue(SessionMounts.remember(context, slot, startedAt, token))
+            SessionSnapshots.place(base, stage, slot, startedAt, 1, null, null, File(base, "$slot.input"))
         } finally {
             SessionSnapshots.endSave(base, slot)
         }
@@ -60,6 +62,43 @@ class SteamDeckIdentitySnapshotTest {
         SessionMounts.forget(context, slot)
         assertNull(SessionMounts.restore(context, slot, 1L))
         assertNull(SessionMounts.restore(context, slot, 2L))
+    }
+
+    @Test fun aDisabledRefreezeKeepsTheProcessTokenWithoutGrantingMounts() {
+        val shared = listOf("/proc")
+        val identity = listOf("/host/model:/proc/device-tree/model")
+        val disabled = SessionMounts(shared, emptyList(), original)
+        assertNull(disabled.steamEnvironment)
+        try {
+            SessionMounts.current = disabled
+            assertEquals(shared, SessionMounts.select(context, original.toString()))
+            SessionMounts.remember(context, slot, 2L, disabled.deckSession)
+            val restored = SessionMounts.restore(context, slot, 2L)
+            assertEquals(original, restored)
+            SessionMounts.current = SessionMounts(shared + identity, identity, restored)
+            assertEquals(shared + identity, SessionMounts.select(context, original.toString()))
+        } finally {
+            SessionMounts.current = null
+        }
+    }
+
+    @Test fun failedTokenWriteRefusesTheSaveWhileTheGameIsStillRunning() {
+        val failing = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val prefs = super.getSharedPreferences(name, mode)
+                return object : SharedPreferences by prefs {
+                    override fun edit() = object : SharedPreferences.Editor by prefs.edit() {
+                        override fun putString(key: String?, value: String?) = this
+                        override fun commit() = false
+                    }
+                }
+            }
+        }
+        val failure = requireNotNull(SessionSnapshots.save(failing, slot, 1, 1, null, null, null, deckSession = original))
+        assertTrue(failure.why, failure.untouched && failure.final)
+        assertTrue(failure.why.contains("Deck"))
+        assertFalse(File(base, "$slot.new/meta.json").exists())
+        assertNull(SessionSnapshots.saved(context, slot))
     }
 
     @Test fun sweepingLeftoversKeepsOnlyThePublishedGeneration() {

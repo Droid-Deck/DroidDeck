@@ -433,7 +433,11 @@ object SessionSnapshots {
         val staged = beginSave(base, id, again)
         return try {
             if (synchronized(lock) { again && stageReplaced }) return Failure("another session has started", untouched = true, final = true)
-            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame, keyboardLayout, deckSession)
+            val startedAt = System.currentTimeMillis()
+            if (!SessionMounts.remember(context, id, startedAt, deckSession)) {
+                return Failure("the Steam Deck identity could not be saved", untouched = true, final = true)
+            }
+            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame, keyboardLayout, startedAt)
         } catch (e: Exception) {
             Log.w(TAG, "saving the session failed", e)
             File(base, "$id.new").deleteRecursively()
@@ -470,7 +474,7 @@ object SessionSnapshots {
     private fun dump(
         context: Context, base: File, staged: File, id: String, root: Int, spawnSession: Int, gameId: String?,
         gameTitle: String?, inputDir: File?, onProgress: (Float) -> Unit, frame: ByteArray?, keyboardLayout: String?,
-        deckSession: UUID?,
+        startedAt: Long,
     ): Failure? {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return Failure("the native userland is not available", untouched = true)
@@ -487,7 +491,6 @@ object SessionSnapshots {
         val argv = mutableListOf("/usr/local/bin/ddsnap", "dump", "$GUEST_DIR/$id.new", "--kill", "--session")
         if (root > 0) argv += listOf("--root", root.toString())
         val started = System.nanoTime()
-        val startedAt = System.currentTimeMillis()
         val process = try {
             NativeGuest.builder(rootfs, "/", argv, linkedMapOf("DDSNAP_VERBOSE" to "1"), emptyList())
                 .redirectErrorStream(true).start()
@@ -516,9 +519,7 @@ object SessionSnapshots {
             return failure
         }
         if (inputDir != null && input.isDirectory) refreshInput(input, inputDir)
-        val failure = place(base, staged, id, startedAt, spawnSession, gameId, gameTitle, input, frame, keyboardLayout) { savedAt ->
-            SessionMounts.remember(context, id, savedAt, deckSession)
-        }
+        val failure = place(base, staged, id, startedAt, spawnSession, gameId, gameTitle, input, frame, keyboardLayout)
         if (failure == null) Log.i(TAG, "session saved in $ms ms (slot $id)")
         return failure
     }
@@ -540,7 +541,6 @@ object SessionSnapshots {
     internal fun place(
         base: File, staged: File, id: String, startedAt: Long, spawnSession: Int, gameId: String?, gameTitle: String?,
         input: File, frame: ByteArray? = null, keyboardLayout: String? = null,
-        beforeMetadata: (Long) -> Unit = {},
     ): Failure? {
         val fresh = File(base, "$id.new")
         synchronized(lock) {
@@ -570,12 +570,10 @@ object SessionSnapshots {
             return Failure("the controllers could not be moved into slot $id", untouched = false)
         }
         val bytes = fresh.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        val savedAt = System.currentTimeMillis()
-        beforeMetadata(savedAt)
         File(fresh, "meta.json").writeText(
             JSONObject()
                 .put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT)
-                .put("savedAt", savedAt)
+                .put("savedAt", startedAt)
                 .put("spawnSession", spawnSession)
                 .put("gameId", gameId ?: "")
                 .put("gameTitle", gameTitle ?: "")
