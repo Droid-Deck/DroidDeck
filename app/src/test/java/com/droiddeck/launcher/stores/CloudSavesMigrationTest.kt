@@ -770,7 +770,7 @@ class CloudSavesMigrationTest {
             lock.lock()
             try {
                 locked.countDown()
-                release.await(5, TimeUnit.SECONDS)
+                release.await(15, TimeUnit.SECONDS)
             } finally {
                 lock.unlock()
             }
@@ -785,7 +785,7 @@ class CloudSavesMigrationTest {
             val prevEngine = EpicSaveSync.callEngine
             EpicSaveSync.callEngine = { _, _ -> JSONObject().put("mode", "raw").put("files", JSONArray()) }
             try {
-                Thread { Thread.sleep(150); release.countDown() }.start()
+                Thread { Thread.sleep(6000); release.countDown() }.start()
                 val waited = CloudSaves.downloadOrDefer(app, Store.EPIC, game, Executor { it.run() }) { true }
                 assertEquals("ok", waited.result)
             } finally {

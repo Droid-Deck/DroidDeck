@@ -690,7 +690,12 @@ object CloudSaves {
             downloadInternal(app, store, id, false, accept, launch = true).also {
                 if (it.reason == MANIFEST_MODE_REASON) notifyManifestMode(app, store, id, session)
             }
-        if (ready()) return launchDownload { sameBuild() && claim() }
+        if (ready()) {
+            val accept = { sameBuild() && claim() }
+            val first = launchDownload(accept)
+            // Keep the lock wait below the guest's cloud-down timeout.
+            return if (first.reason == "busy" && sameBuild()) launchDownload(accept) else first
+        }
         executor.execute {
             var last: Result? = null
             val end = System.currentTimeMillis() + PREFIX_WAIT_MS
