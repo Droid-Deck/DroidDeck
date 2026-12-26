@@ -432,6 +432,8 @@ alone would then read as an installed client.
   The archive reader skips absolute links and links with a parent component.
   A directory or file access error keeps a compatible root. Without one,
   the launcher can publish a partial root and retry on the next start.
+  If the replacement does not fit, the launcher keeps a compatible
+  Scout root and retries the build on the next start.
   Each start checks the metadata of candidate files, including link
   targets, so an in-place repair can refresh the root even if the version
   did not change. An unchanged start does not read the Scout ELF headers.

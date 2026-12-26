@@ -1650,6 +1650,37 @@ class PrepareTest(FexTestCase):
                 self.assertIn(expected, said)
                 self.assertIn("scout incomplete", (Path(fex["rootfs"]) / ".droiddeck-fex").read_text())
 
+    def test_scout_candidate_failure_keeps_a_compatible_root_and_retries(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      original = elf_with_soname(3, "libpng12.so.0")
+      source = self.write(self.steam / "ubuntu12_32/steam-runtime" / library, original)
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      previous = (root / ".droiddeck-fex").read_bytes()
+      source.write_bytes(original + b"new")
+
+      def full_on_marker(path, *args):
+        if Path(path).name == ".droiddeck-fex":
+          raise OSError("disk full")
+        return FEX["write_if_changed"](path, *args)
+
+      for operation in ("clone", "mirror", "write_if_changed"):
+        failure = full_on_marker if operation == "write_if_changed" else OSError("disk full")
+        with self.subTest(operation=operation), mock.patch.dict(G, {operation: mock.Mock(side_effect=failure)}):
+          self.assertIn("retained the previous Scout", self.quiet(FEX["prepare"])[1])
+          self.assertEqual(previous, (root / ".droiddeck-fex").read_bytes())
+          self.assertEqual(original, (root / library).read_bytes())
+          self.assertFalse(list(root.parent.glob("rootfs.*")))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(original + b"new", (root / library).read_bytes())
+      with mock.patch.dict(G, ROOTFS_LAYOUT=G["ROOTFS_LAYOUT"] + 1, clone=mock.Mock(side_effect=OSError("disk full"))):
+        with self.assertRaisesRegex(OSError, "disk full"):
+          self.quiet(FEX["prepare"])
+
     def test_scout_unavailable_marker_is_not_a_retained_overlay(self):
       self.fex_tool()
       sniper = self.runtime()

@@ -664,6 +664,27 @@ def scout_names(root):
   return names
 
 
+def stage_base(tmp, base_files, provider_files):
+    os.makedirs(tmp)
+    for entry in os.listdir(base_files):
+        if entry not in ("lib", "lib64", "usr", MARKER) and not BLOB_DIRS.match(entry):
+            clone(os.path.join(base_files, entry), os.path.join(tmp, entry))
+    os.symlink(".", os.path.join(tmp, "usr"))
+    copies = {}
+    for top in ("lib", "lib64"):
+        source = os.path.join(base_files, top)
+        os.makedirs(os.path.join(tmp, top))
+        for entry in sorted(os.listdir(source)) if os.path.isdir(source) else ():
+            path = os.path.join(source, entry)
+            if entry in ARCH_DIRS and os.path.isdir(path) and not os.path.islink(path):
+                provided = os.path.join(provider_files, top, entry)
+                os.makedirs(os.path.join(tmp, top, entry))
+                for name in sorted(set(os.listdir(path)) | {name for name in PROVIDED if os.path.exists(os.path.join(provided, name))}):
+                    mirror(path, provided, name, os.path.join(tmp, top, entry), tmp, copies)
+            else:
+                mirror(source, None, entry, os.path.join(tmp, top), tmp, copies)
+
+
 def build_rootfs(base, provider):
     base_files, provider_files = os.path.join(base, "files"), os.path.join(provider, "files")
     rootfs = os.path.join(STATE, "rootfs")
@@ -709,55 +730,48 @@ def build_rootfs(base, provider):
         say(retained + ": no complete replacement")
         return False
     stamp += sources
-    for entry in os.listdir(STATE):
-        if entry.startswith("rootfs."):
-            remove_tree(os.path.join(STATE, entry))
     tmp = "%s.%d.tmp" % (rootfs, os.getpid())
-    os.makedirs(tmp)
-    for entry in os.listdir(base_files):
-        if entry not in ("lib", "lib64", "usr", MARKER) and not BLOB_DIRS.match(entry):
-            clone(os.path.join(base_files, entry), os.path.join(tmp, entry))
-    os.symlink(".", os.path.join(tmp, "usr"))
-    copies = {}
-    for top in ("lib", "lib64"):
-        source = os.path.join(base_files, top)
-        os.makedirs(os.path.join(tmp, top))
-        for entry in sorted(os.listdir(source)) if os.path.isdir(source) else ():
-            path = os.path.join(source, entry)
-            if entry in ARCH_DIRS and os.path.isdir(path) and not os.path.islink(path):
-                provided = os.path.join(provider_files, top, entry)
-                os.makedirs(os.path.join(tmp, top, entry))
-                for name in sorted(set(os.listdir(path)) | {name for name in PROVIDED if os.path.exists(os.path.join(provided, name))}):
-                    mirror(path, provided, name, os.path.join(tmp, top, entry), tmp, copies)
-            else:
-                mirror(source, None, entry, os.path.join(tmp, top), tmp, copies)
-    pending = {}
-    for scout in scouts:
-        if not overlay_scout(scout, tmp, pending):
-            complete = False
     try:
+      for entry in os.listdir(STATE):
+        if entry.startswith("rootfs."):
+          remove_tree(os.path.join(STATE, entry))
+      stage_base(tmp, base_files, provider_files)
+      pending = {}
+      for scout in scouts:
+        if not overlay_scout(scout, tmp, pending):
+          complete = False
+      try:
         resolve_scout_aliases(tmp, pending)
         covered = not keep_scout or scout_names(rootfs) <= scout_names(tmp)
         complete = complete and scout_stamps(scout_sources()) == sources
-    except OSError as error:
+      except OSError as error:
         say("could not verify Scout libraries (%s)" % error)
         complete = False
-    if not complete:
+      if not complete:
         if keep_scout:
-            remove_tree(tmp)
-            say(retained + ": refresh failed or inputs changed")
-            return False
+          remove_tree(tmp)
+          say(retained + ": refresh failed or inputs changed")
+          return False
         stamp += "\nscout incomplete"
-    elif not covered:
+      elif not covered:
         # Reconsider a stable but incomplete fallback only when its inputs change.
         remove_tree(tmp)
         try:
-            write_if_changed(deferred, sources)
+          write_if_changed(deferred, sources)
         except OSError as error:
-            say("could not record deferred Scout refresh (%s)" % error)
+          say("could not record deferred Scout refresh (%s)" % error)
         say(retained + ": replacement is missing libraries")
         return False
-    write_if_changed(os.path.join(tmp, MARKER), stamp)
+      write_if_changed(os.path.join(tmp, MARKER), stamp)
+    except OSError as error:
+      if not keep_scout:
+        raise
+      try:
+        remove_tree(tmp)
+      except OSError as cleanup_error:
+        say("could not remove the unfinished x86 runtime (%s)" % cleanup_error)
+      say(retained + ": could not stage the x86 runtime (%s)" % error)
+      return False
     old = "%s.%d.old" % (rootfs, os.getpid())
     if os.path.lexists(rootfs):
         os.rename(rootfs, old)
