@@ -517,6 +517,28 @@ FRAME_LIMIT_JS = r"""
 # 10 s and more (the hero art zoom, a focus pulse repeated 20 times after every move). A software-drawn UI
 # pays for both in every frame. Endless animations (spinners) and short ones keep running. The animation
 # rules are built from Steam's own stylesheets, so they follow its renamed classes.
+# With a game in front, Steam delivers the B that closed its menu once more right after the next Guide or quick
+# access press (76 to 159 ms measured), which closes the menu before it is drawn.
+MENU_KEEP_JS = r"""
+(() => {
+  const source = ((window.FocusNavController || {}).m_rgGamepadInputSources || []).find(s => s &&
+    typeof s.HandleControllerInputMessages === "function" && typeof s.OnButtonDown === "function");
+  if (!source) return "unavailable";
+  if (source.__droiddeckMenuKeep) return "present";
+  source.__droiddeckMenuKeep = true;
+  const B = 2, GUIDE = 27, QUICK_ACCESS = 28;
+  const down = source.OnButtonDown;
+  let opened = -Infinity;
+  source.OnButtonDown = function (button, ...rest) {
+    const now = performance.now();
+    if (button === GUIDE || button === QUICK_ACCESS) opened = now;
+    else if (button === B && now - opened < 300) return undefined;
+    return down.call(this, button, ...rest);
+  };
+  return "installed";
+})()
+"""
+
 UI_LITE_JS = r"""
 (() => {
   if (window.__droiddeckUiLite) return "present";
@@ -1733,6 +1755,8 @@ class Helper:
         self.controls_installed = False
         self.frame_limit_state = None
         self.frame_limit_retry = 0
+        self.menu_keep_state = None
+        self.menu_keep_retry = 0
         self.hdr_state = None
         self.hdr_installed = False
         self.hdr_retry = 0
@@ -2103,6 +2127,18 @@ class Helper:
         self.frame_limit_state = state
         self.frame_limit_retry = time.monotonic() + 10
 
+    def sync_menu_keep(self):
+        if self.menu_keep_state in ("installed", "present") or time.monotonic() < self.menu_keep_retry:
+            return
+        try:
+            state = self.page.evaluate(MENU_KEEP_JS)
+        except RuntimeError as e:
+            state = "failed (%s)" % e
+        if state != self.menu_keep_state:
+            say("Steam menu keeps open: %s" % state)
+        self.menu_keep_state = state
+        self.menu_keep_retry = time.monotonic() + 10
+
     def open_chooser(self, payload):
         try:
             request = json.loads(payload)
@@ -2213,6 +2249,8 @@ class Helper:
         self.controls_installed = False
         self.frame_limit_state = None
         self.frame_limit_retry = 0
+        self.menu_keep_state = None
+        self.menu_keep_retry = 0
         self.hdr_state = None
         self.hdr_installed = False
         self.hdr_retry = 0
@@ -2594,6 +2632,7 @@ class Helper:
             self.sync_hold()
             self.sync_controls()
             self.sync_frame_limit()
+            self.sync_menu_keep()
             self.sync_hdr()
             self.sync_windows()
             self.sync_motion()
