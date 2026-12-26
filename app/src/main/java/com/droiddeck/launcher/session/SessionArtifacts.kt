@@ -979,7 +979,7 @@ object SessionArtifacts {
     internal fun clearOrdinaryLogsPreservingBenchmark(folder: File, csv: File): Boolean {
         val clearedMarker = File(folder, DIAGNOSTICS_CLEARED_MARKER)
         try {
-            clearedMarker.writeText("ordinary diagnostics intentionally cleared\\n")
+            clearedMarker.writeText("ordinary diagnostics intentionally cleared\n")
         } catch (error: Exception) {
             Log.w(TAG, "could not mark intentionally cleared session $folder", error)
             return false
