@@ -249,13 +249,17 @@ class MachlatorToolTest(unittest.TestCase):
 
     def test_the_run_log_says_how_the_game_ended(self):
         for script, code, line in (("exit 0\n", 0, "exit code 0"), ("exit 3\n", 3, "exit code 3"),
-                                   ("kill -KILL $$\n", 137, "signal 9")):
+                                   ("kill -KILL $$\n", 137, "exit code 137 (signal 9 if it was killed)")):
             with self.subTest(line):
                 self.assertEqual((code, ["playing", "\nmachlator: the game ended with %s\n" % line]), self.how_it_ended(script))
 
     def test_a_stop_reaches_the_game_and_is_noted(self):
-        self.assertEqual((143, ["playing", "\nmachlator: the game ended with signal 15 after a stop request\n"]),
+        self.assertEqual((143, ["playing", "\nmachlator: the game ended with exit code 143 (signal 15 if it was killed) after a stop request\n"]),
                          self.how_it_ended("exec sleep 30\n", stop=True))
+
+    def test_a_game_that_ends_itself_on_a_stop_keeps_its_exit_code(self):
+        self.assertEqual((3, ["playing", "\nmachlator: the game ended with exit code 3 after a stop request\n"]),
+                         self.how_it_ended("trap 'exit 3' TERM\nwhile :; do sleep 0.02; done\n", stop=True))
 
     def test_a_game_without_saves_to_sync_just_runs(self):
         self.assertEqual(self.store_launch(0), (3, ["Game.app", "game Game.app"]))
