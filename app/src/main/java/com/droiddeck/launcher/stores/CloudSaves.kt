@@ -28,22 +28,65 @@ import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import org.json.JSONObject
+import org.json.JSONTokener
 
 object CloudSaves {
     private const val TAG = "CloudSaves"
     private const val BACKUPS = 3
     private const val PARALLEL = 6
     private const val CLOUD_LAYOUT = 2
-    private const val EPIC_MANIFEST_LAYOUT = 1
+    internal const val MANIFEST_MODE_REASON = "manifest-mode"
+    private const val MAX_JSON_MANIFEST_PROBE = 4 * 1024 * 1024
 
     private val EPIC_CLOUD_ATTRS = listOf("CloudSaveFolder", "CloudIncludeList", "CloudExcludeList")
     private val EPIC_FILTER_ATTRS = listOf("CloudIncludeList", "CloudExcludeList")
     private val EPIC_MANIFEST_MAGIC = byteArrayOf(0x0c, 0xc0.toByte(), 0xbe.toByte(), 0x44)
     private val EPIC_CHUNK_MAGIC = byteArrayOf(0xa2.toByte(), 0x3a, 0xfe.toByte(), 0xb1.toByte())
+    private val syncLocks = ConcurrentHashMap<String, ReentrantLock>()
+    private val activeLaunchSessions = ConcurrentHashMap<String, String>()
+    private val notifiedManifestSessions = ConcurrentHashMap<String, String>()
+
+    internal var manifestToast: (Context, String) -> Unit = { ctx, text ->
+        StoresState.post { android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_LONG).show() }
+    }
+
+    internal fun syncLock(store: Store, id: String): ReentrantLock = syncLocks.computeIfAbsent("${store.id}:$id") { ReentrantLock() }
+
+    internal fun epicManifestScope(id: String, accountId: String, dir: File): String {
+        val canon = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+        return "$id:${md5("$accountId\n$canon".toByteArray()).take(12)}"
+    }
+
+    private fun epicManifestKey(id: String, accountId: String, dir: File): String =
+        "cloud_epic_manifest_${epicManifestScope(id, accountId, dir)}"
+
+    internal fun isEpicManifestMode(context: Context, id: String, accountId: String, dir: File): Boolean =
+        prefs(context, Store.EPIC).getBoolean(epicManifestKey(id, accountId, dir), false)
+
+    internal fun setEpicManifestMode(context: Context, id: String, accountId: String, dir: File, active: Boolean) {
+        if (accountId.isEmpty()) return
+        val editor = prefs(context, Store.EPIC).edit()
+        val key = epicManifestKey(id, accountId, dir)
+        if (active) editor.putBoolean(key, true) else editor.remove(key)
+        editor.apply()
+    }
+
+    internal fun resetManifestNotificationsForTest() {
+        activeLaunchSessions.clear()
+        notifiedManifestSessions.clear()
+    }
+
+    private fun notifyManifestMode(context: Context, store: Store, id: String, session: String) {
+        val key = "${store.id}:$id"
+        if (notifiedManifestSessions.put(key, session) == session) return
+        manifestToast(context.applicationContext, context.getString(com.droiddeck.launcher.R.string.cloud_manifest_mode))
+    }
 
     class Result(val result: String, val files: Int, val bytes: Long, val reason: String, val conflicts: Int = 0, val detail: String = "") {
         val ok: Boolean get() = result != "failed"
@@ -246,7 +289,11 @@ object CloudSaves {
     fun status(context: Context, store: Store, id: String): Status {
         val (dir, reason) = saveFolder(context, store, id)
         val state = stateId(id, game(context, store, id)?.second)
-        return Status(reason != "no-cloud-saves" && reason != "not-installed", dir, lastSync(context, store, state), reason, conflicts(context, store, state, dir), signedIn(context, store))
+        val effectiveReason = if (store == Store.EPIC && dir != null && reason == "ok") {
+            val account = EpicCredentialStore.load(context)?.accountId.orEmpty()
+            if (account.isNotEmpty() && isEpicManifestMode(context, id, account, dir)) MANIFEST_MODE_REASON else reason
+        } else reason
+        return Status(reason != "no-cloud-saves" && reason != "not-installed", dir, lastSync(context, store, state), effectiveReason, conflicts(context, store, state, dir), signedIn(context, store))
     }
 
 
@@ -314,6 +361,12 @@ object CloudSaves {
 
     private fun saveBaseline(context: Context, store: Store, key: String, b: Map<String, CloudPlan.Entry>) =
         prefs(context, store).edit().putString("cloud_baseline_$key", CloudPlan.toJson(b)).apply()
+
+    private fun saveState(context: Context, store: Store, key: String, b: Map<String, CloudPlan.Entry>, conflicts: Collection<String>) =
+        prefs(context, store).edit()
+            .putString("cloud_baseline_$key", CloudPlan.toJson(b))
+            .putString("cloud_conflicts_$key", conflicts.joinToString("\n"))
+            .apply()
 
     internal class Migration(val baseline: Map<String, CloudPlan.Entry>, val moved: Int, val cleaned: Int, val failed: Int)
 
@@ -385,22 +438,78 @@ object CloudSaves {
         if (result == null || result.failed == 0) p.edit().putInt("cloud_layout_$id", CLOUD_LAYOUT).apply()
     }
 
-    private fun hasMagic(file: File, magic: ByteArray): Boolean = runCatching {
-        file.inputStream().use { input ->
-            val head = ByteArray(magic.size)
-            var read = 0
-            while (read < head.size) {
-                val n = input.read(head, read, head.size - read)
-                if (n <= 0) return false
-                read += n
-            }
-            head.contentEquals(magic)
+    private fun isAsciiWhitespace(b: Byte): Boolean =
+        b == 0x20.toByte() || b == 0x09.toByte() || b == 0x0a.toByte() || b == 0x0d.toByte() || b == 0x0c.toByte()
+
+    private fun startsWithMagic(bytes: ByteArray, magic: ByteArray): Boolean {
+        if (bytes.size < magic.size) return false
+        for (i in magic.indices) if (bytes[i] != magic[i]) return false
+        return true
+    }
+
+    private fun readHead(file: File, count: Int): ByteArray = file.inputStream().use { input ->
+        val head = ByteArray(count)
+        var read = 0
+        while (read < head.size) {
+            val n = input.read(head, read, head.size - read)
+            if (n <= 0) break
+            read += n
         }
+        if (read == head.size) head else head.copyOf(read)
+    }
+
+    private fun looksLikeJsonManifest(bytes: ByteArray): Boolean {
+        var start = 0
+        while (start < bytes.size && isAsciiWhitespace(bytes[start])) start++
+        if (start >= bytes.size || bytes[start] != '{'.code.toByte()) return false
+        val text = String(bytes, start, bytes.size - start, Charsets.UTF_8)
+        return runCatching {
+            val tokener = JSONTokener(text)
+            val value = tokener.nextValue() as? JSONObject ?: return@runCatching false
+            if (tokener.nextClean() != '\u0000') return@runCatching false
+            value.optJSONObject("ChunkHashList") != null && value.optJSONArray("FileManifestList") != null
+        }.getOrDefault(false)
+    }
+
+    private fun isEpicMechanicalHead(name: String, head: ByteArray): Boolean? {
+        if (!EpicCloud.mechanical(name)) return false
+        val norm = EpicCloud.normalizeMechanicalPath(name)
+        val isManifest = norm.startsWith("manifests/") && norm.endsWith(".manifest")
+        val isChunk = norm.startsWith("chunks/") || norm.startsWith("chunksv2/") || norm.startsWith("chunksv3/") ||
+            norm.startsWith("chunksv4/") || norm.startsWith("chunksv5/") || norm.endsWith(".chunk")
+        if (!isManifest && !isChunk) return false
+        if (isChunk) return startsWithMagic(head, EPIC_CHUNK_MAGIC)
+        if (startsWithMagic(head, EPIC_MANIFEST_MAGIC)) return true
+        if (head.isEmpty() || (head[0] != '{'.code.toByte() && !isAsciiWhitespace(head[0]))) return false
+        return null
+    }
+
+    internal fun isEpicMechanicalFile(name: String, file: File): Boolean {
+        if (!EpicCloud.mechanical(name)) return false
+        val head = readHead(file, 4)
+        isEpicMechanicalHead(name, head)?.let { return it }
+        if (file.length() > MAX_JSON_MANIFEST_PROBE) {
+            throw IOException("Epic manifest probe exceeded size limit for $name")
+        }
+        return looksLikeJsonManifest(file.readBytes())
+    }
+
+    internal fun isEpicMechanicalData(name: String, data: ByteArray): Boolean {
+        if (!EpicCloud.mechanical(name)) return false
+        isEpicMechanicalHead(name, data)?.let { return it }
+        if (data.size > MAX_JSON_MANIFEST_PROBE) {
+            throw IOException("Epic manifest probe exceeded size limit for $name")
+        }
+        return looksLikeJsonManifest(data)
+    }
+
+    private fun hasMagic(file: File, magic: ByteArray): Boolean = runCatching {
+        startsWithMagic(readHead(file, magic.size), magic)
     }.getOrDefault(false)
 
     private fun isConfirmedEpicMechanical(name: String, file: File): Boolean {
         if (!EpicCloud.mechanical(name)) return false
-        val norm = name.replace('\\', '/').lowercase()
+        val norm = EpicCloud.normalizeMechanicalPath(name)
         return when {
             norm.startsWith("manifests/") && norm.endsWith(".manifest") -> hasMagic(file, EPIC_MANIFEST_MAGIC)
             norm.startsWith("chunks/") || norm.startsWith("chunksv2/") || norm.startsWith("chunksv3/") ||
@@ -409,10 +518,11 @@ object CloudSaves {
         }
     }
 
-    private fun safeBackupTarget(root: File, relPath: String): File? {
-        val base = root.toPath().normalize()
-        val path = File(root, relPath).toPath().normalize()
-        if (!path.startsWith(base) || path == base) return null
+    private fun safeBackupTarget(trustedRoot: File, backupDir: File, relPath: String): File? {
+        val base = trustedRoot.toPath().toAbsolutePath().normalize()
+        val dir = backupDir.toPath().toAbsolutePath().normalize()
+        val path = dir.resolve(relPath).normalize()
+        if (!dir.startsWith(base) || !path.startsWith(dir) || path == dir) return null
         if (Files.isSymbolicLink(base)) return null
         var current = base
         for (part in base.relativize(path)) {
@@ -429,8 +539,11 @@ object CloudSaves {
         return runCatching {
             for ((file, expectedMd5) in files) {
                 check(file.canonicalPath.startsWith(base))
-                val target = safeBackupTarget(dest, file.relativeTo(root).path) ?: return false
-                if (Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS) && md5(target) == expectedMd5) continue
+                val target = safeBackupTarget(context.filesDir, dest, file.relativeTo(root).path) ?: return false
+                if (Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSameFile(file.toPath(), target.toPath()) &&
+                    md5(target) == expectedMd5
+                ) continue
                 val parent = target.parentFile ?: return false
                 parent.mkdirs()
                 val tmp = Files.createTempFile(parent.toPath(), ".epic-migrate-", ".tmp").toFile()
@@ -466,12 +579,11 @@ object CloudSaves {
         cloud: CloudTransport?,
         claim: () -> Boolean = { true },
     ): Result? {
-        val p = prefs(context, store)
-        if (p.getInt("cloud_epic_layout_$id", 0) >= EPIC_MANIFEST_LAYOUT) return null
         if (cloud == null) return null
         val base = baseline(context, store, id).orEmpty()
-        val root = dir.canonicalFile
         val mechanical = base.filterKeys { EpicCloud.mechanical(it) }
+        if (mechanical.isEmpty()) return null
+        val root = dir.canonicalFile
         val tracked = mechanical.mapNotNull { (name, entry) ->
             val file = File(root, name)
             if (file != file.canonicalFile || !file.path.startsWith(root.path + File.separator)) null else Triple(name, file, entry)
@@ -482,7 +594,7 @@ object CloudSaves {
         val migrateBackup = File(backupRoot(context, store, id), "epic-migrate")
         val alreadyGone = tracked.filter { (name, file, entry) ->
             if (file.exists()) return@filter false
-            val backup = safeBackupTarget(migrateBackup, file.relativeTo(root).path) ?: return@filter false
+            val backup = safeBackupTarget(context.filesDir, migrateBackup, file.relativeTo(root).path) ?: return@filter false
             Files.isRegularFile(backup.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                 isConfirmedEpicMechanical(name, backup) &&
                 md5(backup) == entry.localMd5
@@ -519,8 +631,9 @@ object CloudSaves {
             return Result("failed", 0, 0, "delete-failed", detail = cloudFailureDetail(e))
         }
         val removedKeys = deleted + alreadyGone.map { it.first }
-        if (removedKeys.isNotEmpty()) saveBaseline(context, store, id, base - removedKeys)
-        p.edit().putInt("cloud_epic_layout_$id", EPIC_MANIFEST_LAYOUT).apply()
+        if (removedKeys.isNotEmpty()) {
+            saveState(context, store, id, base - removedKeys, savedConflicts(context, store, id) - removedKeys)
+        }
         if (deleted.isNotEmpty()) StoresState.logLine("cloud epic $id migrate result=ok tracked=${deleted.size}")
         return null
     }
@@ -565,15 +678,25 @@ object CloudSaves {
         val app = context.applicationContext
         val g = game(app, store, id) ?: return done(store, id, "down", Result("skipped", 0, 0, "not-installed"))
         if (!g.second.cloud) return done(store, id, "down", Result("skipped", 0, 0, "off"))
+        val session = java.util.UUID.randomUUID().toString()
+        activeLaunchSessions["${store.id}:$id"] = session
         val ready = { g.second.isMac || (if (store == Store.UBISOFT) File(UbisoftConnect.prefix(app), "pfx") else prefix(app, g.first))?.let { CloudSavePaths.profile(it).isDirectory } == true }
-        if (ready()) return download(app, store, id, claim = claim)
         val state = stateId(id, g.second)
         val sameBuild = { stateId(id, game(app, store, id)?.second) == state }
+        if (ready()) {
+            return download(app, store, id, claim = { sameBuild() && claim() }).also {
+                if (it.reason == MANIFEST_MODE_REASON) notifyManifestMode(app, store, id, session)
+            }
+        }
         executor.execute {
             val end = System.currentTimeMillis() + PREFIX_WAIT_MS
             while (System.currentTimeMillis() < end) {
                 if (!sameBuild()) { done(store, id, "down", Result("skipped", 0, 0, "build-changed")); return@execute }
-                if (ready()) { download(app, store, id, claim = sameBuild); return@execute }
+                if (ready()) {
+                    val res = download(app, store, id, claim = sameBuild)
+                    if (res.reason == MANIFEST_MODE_REASON) notifyManifestMode(app, store, id, session)
+                    return@execute
+                }
                 Thread.sleep(2000)
             }
             done(store, id, "down", Result("skipped", 0, 0, "no-prefix"))
@@ -672,9 +795,14 @@ object CloudSaves {
         deferEpicMigration: Boolean = false,
         body: (String, File, CloudTransport, () -> Boolean) -> Result,
     ): Result {
-        val g = game(context, store, id)
-        val state = stateId(id, g?.second)
+        val lock = syncLock(store, id)
+        if (!lock.tryLock()) return done(store, id, way, Result("skipped", 0, 0, "busy"))
+        var epicAccount: String? = null
+        var epicDir: File? = null
+        var state = id
         val result = try {
+            val g = game(context, store, id)
+            state = stateId(id, g?.second)
             when {
                 g == null -> Result("skipped", 0, 0, "not-installed")
                 !g.second.cloud -> Result("skipped", 0, 0, "off")
@@ -684,6 +812,10 @@ object CloudSaves {
                     fun changed() = store == Store.GOG && game(context, store, id)?.let { stateId(id, it.second) } != state
                     if (dir != null && store == Store.GOG && !g.second.isMac && !changed()) migrateGogNested(context, id, g.first, g.second, dir)
                     val cloud = if (dir != null) transport(context, store, id, g.first, g.second) else null
+                    if (dir != null && cloud is EpicCloud) {
+                        epicAccount = cloud.accountId
+                        epicDir = dir
+                    }
                     val migrated = if (dir != null && store == Store.EPIC && !deferEpicMigration) migrateEpicManifest(context, store, id, dir, cloud, claim) else null
                     when {
                         migrated != null -> migrated
@@ -702,8 +834,15 @@ object CloudSaves {
         } catch (e: NoCloudSaves) {
             rememberNoCloud(prefs(context, store), state)
             Result("skipped", 0, 0, "no-cloud-saves")
+        } catch (_: com.droiddeck.launcher.stores.epic.ManifestModeException) {
+            val account = epicAccount
+            val dir = epicDir
+            if (account != null && dir != null) setEpicManifestMode(context, id, account, dir, true)
+            Result("failed", 0, 0, MANIFEST_MODE_REASON)
         } catch (e: Exception) {
             Result("failed", 0, 0, e.javaClass.simpleName, detail = cloudFailureDetail(e))
+        } finally {
+            lock.unlock()
         }
         return done(store, id, way, result)
     }
@@ -761,15 +900,18 @@ object CloudSaves {
         migrate: ((() -> Boolean) -> Result?)? = null,
     ): Result {
         val files = localFiles(dir).filterKeys(cloud::wants)
+            .let { all -> if (cloud is EpicCloud) all.filterNot { (name, file) -> isEpicMechanicalFile(name, file) } else all }
         val remote = try {
             remote(cloud) { it in files }.live.let { if (cloud is EpicCloud) it.filterKeys(cloud::wants) else it }
         } catch (e: com.droiddeck.launcher.stores.epic.ManifestModeException) {
+            if (cloud is EpicCloud) setEpicManifestMode(context, id, cloud.accountId, dir, true)
             if (migrate != null) {
                 val migrated = migrate(claim)
                 if (migrated != null) return migrated
             }
             throw e
         }
+        if (cloud is EpicCloud) setEpicManifestMode(context, id, cloud.accountId, dir, false)
         val local = files.mapValues { CloudPlan.Local(md5(it.value)) }
         val key = scope(store, id, dir)
         val base = baseline(context, store, key)
@@ -794,7 +936,7 @@ object CloudSaves {
         val migrated = migrate?.invoke(claimOnce)
         if (migrated != null) return migrated
         if (fetched.isNotEmpty() && !claimOnce()) return Result("skipped", 0, 0, "launch-moved-on")
-        val replaced = fetched.keys.mapNotNull { name -> files[name] ?: File(dir, name).takeIf { it.isFile } }
+        val replaced = fetched.keys.mapNotNull { name -> (files[name] ?: File(dir, name)).takeIf { it.isFile } }
         if (!backupReplaced(context, store, id, dir, replaced)) return Result("failed", 0, 0, "backup-failed")
         for ((name, got) in fetched) {
             val (f, content) = got
@@ -809,11 +951,11 @@ object CloudSaves {
             next[name] = CloudPlan.Entry(md5(data), f.md5, if (modified > 0) modified else f.modifiedMs)
         }
         for (name in plan.same) remote[name]?.let { r -> next[name] = CloudPlan.Entry(local.getValue(name).md5, r.md5, r.modifiedMs) }
-        val dropped = if (migrate != null) base.orEmpty().keys - baseline(context, store, key).orEmpty().keys else emptySet()
-        saveBaseline(context, store, key, if (dropped.isEmpty()) next else next - dropped)
+        val migratedDropped = if (migrate != null) base.orEmpty().keys - baseline(context, store, key).orEmpty().keys else emptySet()
+        val keepDropped = migratedDropped - written - plan.same
         val left = (if (force) take.filter { it !in written } else plan.conflicts + saved.filter { it !in written } + changed)
-            .filter { it !in blocked }.distinct()
-        saveConflicts(context, store, key, left)
+            .filter { it !in blocked && it !in keepDropped }.distinct()
+        saveState(context, store, key, if (keepDropped.isEmpty()) next else next - keepDropped, left)
         val reason = when {
             take.isEmpty() -> "up-to-date"
             changed.isNotEmpty() -> "changed-locally"
@@ -829,9 +971,23 @@ object CloudSaves {
 
     internal fun upWith(context: Context, store: Store, id: String, dir: File, cloud: CloudTransport, force: Boolean): Result {
         val key = scope(store, id, dir)
-        val base = baseline(context, store, key) ?: return Result("skipped", 0, 0, "no-baseline")
-        val files = localFiles(dir).filterKeys(cloud::wants).let { all -> if (cloud is UbisoftCloudTransport) all.filterValues(::markUbisoftSave) else all }
-        if (files.isEmpty()) return Result("skipped", 0, 0, "nothing-local")
+        fun confirmIfManifestMode() {
+            if (cloud is EpicCloud && isEpicManifestMode(context, id, cloud.accountId, dir)) {
+                remote(cloud) { false }
+                setEpicManifestMode(context, id, cloud.accountId, dir, false)
+            }
+        }
+        val base = baseline(context, store, key) ?: run {
+            confirmIfManifestMode()
+            return Result("skipped", 0, 0, "no-baseline")
+        }
+        val files = localFiles(dir).filterKeys(cloud::wants)
+            .let { all -> if (cloud is UbisoftCloudTransport) all.filterValues(::markUbisoftSave) else all }
+            .let { all -> if (cloud is EpicCloud) all.filterNot { (name, file) -> isEpicMechanicalFile(name, file) } else all }
+        if (files.isEmpty()) {
+            confirmIfManifestMode()
+            return Result("skipped", 0, 0, "nothing-local")
+        }
         val listing = remote(cloud) { it in files }
         val remote = listing.live
         val local = files.mapValues { CloudPlan.Local(md5(it.value)) }
@@ -864,6 +1020,10 @@ object CloudSaves {
                 }
             } else {
                 val data = send.associateWith { files.getValue(it).readBytes() }
+                if (cloud is EpicCloud) {
+                    val bad = data.entries.firstOrNull { (name, bytes) -> isEpicMechanicalData(name, bytes) }
+                    if (bad != null) throw IOException("local file changed into Epic manifest or chunk: ${bad.key}")
+                }
                 for ((name, bytes) in data) sentMd5[name] = md5(bytes)
                 stamped += try {
                     cloud.put(data, send.associateWith { files.getValue(it).lastModified() })
@@ -888,10 +1048,10 @@ object CloudSaves {
                 next[name] = CloudPlan.Entry(sentMd5.getValue(name), r?.md5, r?.modifiedMs ?: stamped[name] ?: -1L)
             }
         }
-        saveBaseline(context, store, key, next)
+        if (cloud is EpicCloud) setEpicManifestMode(context, id, cloud.accountId, dir, false)
         val left = (if (force) (plan.conflicts + saved).filter { it !in send } + raced
             else plan.conflicts + drifted + raced + saved.filter { it !in send && it in files }).distinct()
-        saveConflicts(context, store, key, left)
+        saveState(context, store, key, next, left)
         val reason = when {
             raced.isNotEmpty() -> "changed-in-cloud"
             send.isEmpty() -> "up-to-date"
@@ -926,6 +1086,10 @@ object CloudSaves {
         val final = r.result == "ok" || r.result == "skipped" && r.reason in FINAL_SKIPS &&
             !(r.reason == "not-installed" && (recorded || game(context, store, id, anyState = true) != null))
         if (final) marks(context).edit().remove(key).apply()
+        if (trigger == "exit" && r.reason == MANIFEST_MODE_REASON) {
+            val session = activeLaunchSessions["${store.id}:$id"] ?: java.util.UUID.randomUUID().toString()
+            notifyManifestMode(context, store, id, session)
+        }
         r
     }
 

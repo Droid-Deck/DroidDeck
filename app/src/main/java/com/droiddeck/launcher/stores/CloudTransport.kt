@@ -395,13 +395,13 @@ class GogCloud(
 }
 
 class EpicCloud(
-    private val accountId: String,
+    internal val accountId: String,
     private val appName: String,
     private val token: String,
     private val rules: com.droiddeck.launcher.stores.epic.EpicSaveRules =
         com.droiddeck.launcher.stores.epic.EpicSaveRules(emptyList(), emptyList()),
 ) : CloudTransport {
-    override fun wants(name: String): Boolean = !mechanical(name) && rules.allows(name)
+    override fun wants(name: String): Boolean = rules.allows(name)
 
     override fun list(): List<CloudFile> = com.droiddeck.launcher.stores.epic.EpicSaveSync.list(token, accountId, appName)
 
@@ -413,8 +413,18 @@ class EpicCloud(
     companion object {
         private val MECHANICAL_DIR = Regex("^(manifests|chunks(v[2-5])?)/")
 
+        fun normalizeMechanicalPath(name: String): String = buildString(name.length) {
+            for (ch in name) {
+                when {
+                    ch == '\\' -> append('/')
+                    ch in 'A'..'Z' -> append(ch + 32)
+                    else -> append(ch)
+                }
+            }
+        }
+
         fun mechanical(name: String): Boolean {
-            val n = name.replace('\\', '/').lowercase()
+            val n = normalizeMechanicalPath(name)
             return MECHANICAL_DIR.containsMatchIn(n) || n.endsWith(".chunk")
         }
     }

@@ -590,6 +590,20 @@ fn parse_json(bytes: &[u8]) -> Result<Manifest, String> {
     })
 }
 
+pub fn looks_like_json_manifest(bytes: &[u8]) -> bool {
+    let Some(&first) = bytes.iter().find(|b| !b.is_ascii_whitespace()) else {
+        return false;
+    };
+    if first != b'{' {
+        return false;
+    }
+    let Ok(doc) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return false;
+    };
+    doc.get("ChunkHashList").is_some_and(serde_json::Value::is_object)
+        && doc.get("FileManifestList").is_some_and(serde_json::Value::is_array)
+}
+
 #[cfg(test)]
 pub mod testing {
     use super::*;
@@ -976,5 +990,23 @@ mod tests {
         let doc = r#"{"ChunkHashList": {"ZZZZZZZZ000000000000000000000000": "001"}, "FileManifestList": []}"#;
         assert!(parse(doc.as_bytes()).is_err());
         assert!(parse(br#"{"FileManifestList": []}"#).is_err());
+    }
+
+    #[test]
+    fn json_manifest_probe_distinguishes_manifests_from_plain_json() {
+        assert!(looks_like_json_manifest(
+            br#"   {"ChunkHashList": {}, "FileManifestList": []}"#
+        ));
+        assert!(looks_like_json_manifest(
+            b"\n\t{\"ChunkHashList\": {\"00\": \"00\"}, \"FileManifestList\": [{\"Filename\": \"a\"}]}"
+        ));
+        assert!(!looks_like_json_manifest(br#"{"ChunkHashList": {}}"#));
+        assert!(!looks_like_json_manifest(br#"{"FileManifestList": []}"#));
+        assert!(!looks_like_json_manifest(br#"{"ChunkHashList": [], "FileManifestList": []}"#));
+        assert!(!looks_like_json_manifest(br#"{"ChunkHashList": {}, "FileManifestList": {}}"#));
+        assert!(!looks_like_json_manifest(br#"[{"ChunkHashList": {}, "FileManifestList": []}]"#));
+        assert!(!looks_like_json_manifest(br#"{"player": "hero"}"#));
+        assert!(!looks_like_json_manifest(br#"not json"#));
+        assert!(!looks_like_json_manifest(b"   "));
     }
 }

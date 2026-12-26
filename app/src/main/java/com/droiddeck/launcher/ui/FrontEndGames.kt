@@ -97,7 +97,10 @@ internal fun cloudMessage(context: android.content.Context, r: com.droiddeck.lau
         "no-cloud-saves" -> R.string.cloud_none
         else -> R.string.cloud_not_synced
     })
-    else -> context.getString(R.string.cloud_not_synced)
+    else -> context.getString(
+        if (r.reason == com.droiddeck.launcher.stores.CloudSaves.MANIFEST_MODE_REASON) R.string.cloud_manifest_mode
+        else R.string.cloud_not_synced
+    )
 }
 
 @Composable

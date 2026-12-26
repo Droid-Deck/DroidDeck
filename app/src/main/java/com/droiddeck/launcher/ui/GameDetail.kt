@@ -1347,6 +1347,7 @@ private fun CloudRows(g: Library.SteamGame, mac: Boolean = false, onSynced: () -
     val st = status
     val supported = st?.supported ?: true
     val conflict = st != null && st.conflicts.isNotEmpty()
+    val manifestMode = st?.reason == CloudSaves.MANIFEST_MODE_REASON
     val none = stringResource(if (mac) R.string.cloud_mac_local else R.string.cloud_none)
     fun sync(up: Boolean, force: Boolean = false) {
         if (busy != null) return
@@ -1372,6 +1373,7 @@ private fun CloudRows(g: Library.SteamGame, mac: Boolean = false, onSynced: () -
         !supported -> if (mac) null else none
         !st.signedIn || st.reason == "not-signed-in" -> stringResource(R.string.cloud_signed_out)
         st.folder == null -> stringResource(R.string.cloud_not_synced)
+        manifestMode -> stringResource(R.string.cloud_manifest_mode)
         conflict -> stringResource(R.string.cloud_conflict_files, st.conflicts.size)
         st.lastSync > 0 -> stringResource(R.string.cloud_last_sync, android.text.format.DateUtils.getRelativeTimeSpanString(st.lastSync).toString())
         else -> stringResource(R.string.cloud_never)
