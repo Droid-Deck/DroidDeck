@@ -25,6 +25,10 @@ object EaLsx {
     private const val CHALLENGE_KEY = "cacf897a20b6d612ad0c05e011df52bb"
     private const val CHALLENGE_VERSION = "10,5,30,15625"
     private const val LANGUAGES = "ar_SA,de_DE,en_US,es_ES,es_MX,fr_FR,it_IT,ja_JP,ko_KR,pl_PL,pt_BR,ru_RU,zh_CN,zh_TW"
+    private val CLIENT_NAME = Regex("[A-Za-z0-9._-]{1,128}")
+    private const val ACCOUNT_CHANGED = "refused, the EA account changed since launch"
+    /** EA's own launcher and web clients. Their codes act for the whole account, so no session gets one. */
+    private val LAUNCHER_CLIENTS = setOf(EaAuth.CLIENT_ID, "ORIGIN_PC", "ORIGIN_JS_SDK", "ORIGIN_SPA_ID")
 
     private val SERVICES = listOf(
         "EbisuSDK" to "SDK", "EbisuSDK" to "PROFILE", "XMPP" to "PRESENCE", "XMPP" to "FRIENDS", "Commerce" to "COMMERCE",
@@ -49,6 +53,8 @@ object EaLsx {
         val token: String = "",
         val tokenExpiresAt: Long = 0L,
         val contentIds: Set<String> = emptySet(),
+        val userId: String = "",
+        val signIns: Int = EaAuth.signIns,
     ) {
         val validToken: String? get() = token.takeIf { it.isNotEmpty() && System.currentTimeMillis() < tokenExpiresAt }
     }
@@ -57,21 +63,28 @@ object EaLsx {
     class Message(val recipient: String, val id: String, val name: String, val attrs: Map<String, String>, val children: List<Pair<String, String>>)
 
     interface Account {
-        val userId: String
+        /** Null when no account is saved. */
+        val userId: String?
         val personaId: String
         val persona: String
-        fun authCode(clientId: String, scope: String?): String?
+        fun authCode(clientId: String, scope: String?): String
         fun license(contentId: String, requestTicket: String, ticketEngine: String): String?
         fun entitlements(group: String): List<Map<String, String>>
-        fun token(): String?
+        fun token(): String
     }
 
     @Volatile var game: Game? = null
     @Volatile internal var account: Account? = null
-    /** The one session of the current launch that may act for the account. */
     /** Bumped whenever the launch changes; a connection accepted under an older one is not admitted. */
     @Volatile internal var generation = 0
-    private val holder = java.util.concurrent.atomic.AtomicReference<Any?>(null)
+    /** The first trusted session of the current launch, the only one that may license it or get an auth token. */
+    private val holder = java.util.concurrent.atomic.AtomicReference<Session?>(null)
+    /**
+     * The game SDK's own session, trusted for codes and entitlements beside a [holder] that asked for a licence.
+     * It keeps them when the holder leaves: a game may close its activation connection while its SDK is in use.
+     */
+    private val gameSession = java.util.concurrent.atomic.AtomicReference<Session?>(null)
+    private val sessionNumbers = java.util.concurrent.atomic.AtomicInteger()
     private var server: ServerSocket? = null
     private val lock = Any()
     private const val MAX_CLIENTS = 8
@@ -112,9 +125,12 @@ object EaLsx {
     }
 
     private fun closeSessions() {
-        generation++
-        holder.set(null)
-        synchronized(sessions) { sessions.forEach { it.trusted = false } }
+        synchronized(sessions) {
+            generation++
+            holder.set(null)
+            gameSession.set(null)
+            sessions.forEach { it.trusted = false }
+        }
         for (socket in open) runCatching { socket.close() }
         open.clear()
     }
@@ -188,11 +204,34 @@ object EaLsx {
 
     /** Trust and eviction exclude each other: an evicted session never becomes trusted, a trusted one is never evicted. */
     internal fun promote(session: Session, matches: Boolean) {
-        synchronized(sessions) { session.trusted = matches && !session.evicted && session.born == generation && holder.compareAndSet(null, session) }
+        synchronized(sessions) {
+            val admissible = matches && !session.evicted && session.born == generation
+            if (!admissible) {
+                release(session)
+                session.askedLicence = false
+            }
+            session.trusted = admissible && (holds(session) || holder.compareAndSet(null, session) || joinsHolder(session))
+        }
     }
+
+    private fun holds(session: Session) = holder.get() === session || gameSession.get() === session
+
+    private fun release(session: Session) {
+        holder.compareAndSet(session, null)
+        gameSession.compareAndSet(session, null)
+    }
+
+    private fun joinsHolder(session: Session): Boolean {
+        val first = holder.get() ?: return false
+        return first !== session && first.trusted && first.askedLicence && gameSession.compareAndSet(null, session)
+    }
+
+    private fun isFirst(session: Session) = session.trusted && holder.get() === session
 
     internal class Session(val socket: Socket, val output: OutputStream, val verified: Boolean, val unverifiable: Boolean = false) {
         val born = generation
+        val number = sessionNumbers.incrementAndGet()
+        @Volatile var askedLicence = false
         val connectedAt = System.currentTimeMillis()
         @Volatile var evicted = false
         @Volatile var claimed = false
@@ -215,12 +254,12 @@ object EaLsx {
 
     private fun note(line: String) = com.droiddeck.launcher.stores.StoresState.logLine("ea lsx: $line")
 
-    private fun serve(client: Socket, session: Session) {
+    internal fun serve(client: Socket, session: Session) {
         client.tcpNoDelay = true
         client.soTimeout = HANDSHAKE_TIMEOUT_MS
         val seen = LinkedHashSet<String>()
         var why = "closed by the game"
-        note("game connected")
+        note("game connected, session ${session.number}")
         try {
             session.send("<LSX><Event sender=\"$SENDER\"><Challenge build=\"release\" key=\"$CHALLENGE_KEY\" version=\"$CHALLENGE_VERSION\"/></Event></LSX>")
             val input = client.getInputStream()
@@ -238,7 +277,7 @@ object EaLsx {
                 for (frame in frames(pending, session.key)) {
                     for (one in Regex("<LSX>.*?</LSX>", RegexOption.DOT_MATCHES_ALL).findAll(frame)) {
                         val message = parse(one.value) ?: continue
-                        if (seen.add(message.name)) note("request ${message.name}")
+                        if (seen.add(message.name)) note("session ${session.number} request ${message.name}")
                         val reply = runCatching { answer(session, message) }
                             .onFailure { note("${message.name} failed: ${it.javaClass.simpleName}") }.getOrNull()
                         if (reply != null) session.send("<LSX><Response sender=\"${esc(message.recipient)}\" id=\"${esc(message.id)}\">$reply</Response></LSX>")
@@ -256,8 +295,8 @@ object EaLsx {
         } catch (e: Exception) {
             why = e.javaClass.simpleName
         } finally {
-            holder.compareAndSet(session, null)
-            note("game disconnected ($why)")
+            release(session)
+            note("game disconnected, session ${session.number} ($why)")
             runCatching { client.close() }
         }
     }
@@ -348,7 +387,15 @@ object EaLsx {
                 session.claimed = g != null && content.isNotEmpty() && (content == g.contentId || content == g.offerId || content in g.contentIds)
                 val matches = session.mayTrust
                 promote(session, matches)
-                note("challenge version '$version' content '$content' ${when { session.trusted -> "matches the prepared game"; matches -> "matches, but another session holds this launch"; !session.verified && !session.unverifiable -> "comes from an unverified peer"; else -> "does not match the prepared game" }}")
+                val verdict = when {
+                    isFirst(session) -> "matches the prepared game"
+                    session.trusted -> "matches the prepared game, trusted as its second session"
+                    matches && holder.get()?.askedLicence == false -> "matches, but the first session has not asked for a licence"
+                    matches -> "matches, but other sessions hold this launch"
+                    !session.verified && !session.unverifiable -> "comes from an unverified peer"
+                    else -> "does not match the prepared game"
+                }
+                note("session ${session.number} challenge version '$version' content '$content' $verdict")
                 session.pending = EaCrypto.lsxKey(seed)
                 Log.i(TAG, "game connected: ${m.children.firstOrNull { it.first == "Title" }?.second.orEmpty()}")
                 tag("ChallengeAccepted", "response" to answer)
@@ -386,15 +433,39 @@ object EaLsx {
                 "AreChunksInstalledResponse", "ItemId" to m.attrs["ItemId"].orEmpty(), "Installed" to true,
                 body = m.children.joinToString("") { tag(it.first, body = esc(it.second)) },
             )
-            "GetAuthCode" -> tag("AuthCode", "value" to (who?.takeIf { session.trusted }?.authCode(m.attrs["ClientId"].orEmpty(), m.attrs["Scope"])?.takeIf { session.trusted } ?: "invalid"))
-            "GetAuthToken" -> tag("AuthToken", "value" to if (!session.trusted) "" else (g?.validToken ?: who?.token().orEmpty()))
+            "GetAuthCode" -> {
+                val client = m.attrs["ClientId"].orEmpty()
+                val name = client.takeIf(CLIENT_NAME::matches)
+                val request = "GetAuthCode (client ${name ?: "unreadable"})"
+                val code = if (name == null || LAUNCHER_CLIENTS.any { it.equals(name, ignoreCase = true) }) {
+                    note("session ${session.number} $request refused, client id not allowed")
+                    null
+                } else {
+                    forTrusted(session, who, request) { it.authCode(name, m.attrs["Scope"]) }
+                }
+                tag("AuthCode", "value" to (code ?: "invalid"))
+            }
+            "GetAuthToken" -> {
+                val token = if (session.trusted && !isFirst(session)) {
+                    note("session ${session.number} GetAuthToken refused, only the first session gets a token")
+                    null
+                } else {
+                    forTrusted(session, who, "GetAuthToken") { g?.validToken ?: it.token() }
+                }
+                tag("AuthToken", "value" to token.orEmpty())
+            }
             "RequestLicense" -> {
-                val token = who?.takeIf { session.trusted }?.license(g?.contentId.orEmpty(), m.attrs["RequestTicket"].orEmpty(), m.attrs["TicketEngine"].orEmpty())?.takeIf { session.trusted }.orEmpty()
-                tag("RequestLicenseResponse", "License" to token)
+                if (isFirst(session)) session.askedLicence = true
+                val token = who?.takeIf { isFirst(session) }?.let { first ->
+                    val license = if (sameAccount(first)) first.license(g?.contentId.orEmpty(), m.attrs["RequestTicket"].orEmpty(), m.attrs["TicketEngine"].orEmpty()) else null
+                    if (sameAccount(first)) license?.takeIf { isFirst(session) }
+                    else null.also { note("session ${session.number} RequestLicense $ACCOUNT_CHANGED") }
+                }
+                tag("RequestLicenseResponse", "License" to token.orEmpty())
             }
             "QueryEntitlements" -> {
                 val group = m.attrs["Group"].orEmpty()
-                val rows = who?.takeIf { session.trusted }?.entitlements(group).orEmpty()
+                val rows = forTrusted(session, who, "QueryEntitlements", { "granted, ${it.size} rows" }) { it.entitlements(group) }.orEmpty()
                 tag("QueryEntitlementsResponse", body = rows.joinToString("") { e ->
                     tag(
                         "Entitlement",
@@ -417,14 +488,36 @@ object EaLsx {
         }
     }
 
-    private class AppAccount(private val app: Context) : Account {
+    /** The saved account is still the launch's. A launch without a user id accepts the one a refresh fills in. */
+    private fun sameAccount(who: Account): Boolean {
+        val launch = game ?: return false
+        val userId = who.userId ?: return false
+        return if (launch.userId.isNotEmpty()) userId == launch.userId else launch.signIns == EaAuth.signIns
+    }
+
+    private fun refusal(session: Session, who: Account?): String? = when {
+        who == null || !session.trusted -> "refused as untrusted"
+        !sameAccount(who) -> ACCOUNT_CHANGED
+        else -> null
+    }
+
+    /** Asks [who] on behalf of a trusted [session] and logs how it ended, never what EA returned. */
+    private fun <T> forTrusted(session: Session, who: Account?, request: String, granted: (T) -> String = { "granted" }, ask: (Account) -> T): T? {
+        fun log(outcome: String) = note("session ${session.number} $request $outcome")
+        refusal(session, who)?.let { log(it); return null }
+        val result = runCatching { ask(who!!) }
+        refusal(session, who)?.let { log(it); return null }
+        return result.onSuccess { log(granted(it)) }.onFailure { log("failed at EA (${safeReason(it)})") }.getOrNull()
+    }
+
+    internal class AppAccount(private val app: Context) : Account {
         private val saved get() = EaAuth.load(app)
-        override val userId: String get() = saved?.userId.orEmpty()
+        override val userId: String? get() = saved?.userId
         override val personaId: String get() = saved?.personaId.orEmpty()
         override val persona: String get() = saved?.eaId?.ifEmpty { null } ?: saved?.displayName.orEmpty()
 
-        override fun authCode(clientId: String, scope: String?): String? =
-            EaAuth.mint(app, clientId, "code", scopes = scope?.split(' ')?.filter { it.isNotBlank() }.orEmpty())
+        override fun authCode(clientId: String, scope: String?): String =
+            EaAuth.mintOrThrow(app, clientId, "code", scopes = scope?.split(' ')?.filter { it.isNotBlank() }.orEmpty())
 
         override fun license(contentId: String, requestTicket: String, ticketEngine: String): String? {
             val g = game ?: return null
@@ -435,11 +528,15 @@ object EaLsx {
             }.onFailure { Log.w(TAG, "licence: ${it.message}") }.getOrNull()
         }
 
-        override fun token(): String? = EaAuth.mint(app, EaAuth.CLIENT_ID, "token", EaAuth.OPAQUE_SCOPES, "OPAQUE", 14400)
+        override fun token(): String = EaAuth.mintOrThrow(app, EaAuth.CLIENT_ID, "token", EaAuth.OPAQUE_SCOPES, "OPAQUE", 14400)
 
         override fun entitlements(group: String): List<Map<String, String>> {
-            val token = EaAuth.accessToken(app) ?: return emptyList()
-            val arr = runCatching { EaApi.entitlements(token, group) }.getOrNull() ?: return emptyList()
+            val token = EaAuth.accessToken(app) ?: throw EaFailure("no EA session")
+            val arr = try {
+                EaApi.entitlements(token, group)
+            } catch (e: EaApiException) {
+                throw EaFailure("HTTP ${e.status}" + if (e.status in 200..299) " with an error" else "")
+            }
             return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.map { o ->
                 o.keys().asSequence().associateWith { k -> o.optString(k) }
             }

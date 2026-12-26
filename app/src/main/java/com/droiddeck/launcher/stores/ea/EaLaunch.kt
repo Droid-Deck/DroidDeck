@@ -151,6 +151,7 @@ object EaLaunch {
     private fun start(app: Context, game: Started, request: JSONObject): Pair<JSONObject, LinkedHashMap<String, String>?> {
         val reply = JSONObject().put("ok", false)
         val id = game.offerId
+        val signIns = EaAuth.signIns
         val account = EaAuth.load(app) ?: return reply.put("reason", "signed-out") to null
         val access = EaAuth.accessToken(app) ?: return reply.put("reason", "sign-in-expired") to null
         val contentId = game.contentId
@@ -162,9 +163,10 @@ object EaLaunch {
 
         val lifetime = if (legacy) 14400 else 550
         val opaque = EaAuth.mint(app, EaAuth.CLIENT_ID, "token", EaAuth.OPAQUE_SCOPES, "OPAQUE", lifetime).orEmpty()
+        val current = EaAuth.load(app) ?: account
         val lsx = EaLsx.start(app, EaLsx.Game(id, contentId, game.title, game.version, locale, hardware, hashVersion, opaque,
-            System.currentTimeMillis() + (lifetime - 30) * 1000L, game.contentIds))
-        val env = environment(id, contentId, locale, if (legacy && opaque.isNotEmpty()) opaque else access, access, opaque, EaAuth.load(app) ?: account)
+            System.currentTimeMillis() + (lifetime - 30) * 1000L, game.contentIds, account.userId.ifEmpty { current.userId }, signIns))
+        val env = environment(id, contentId, locale, if (legacy && opaque.isNotEmpty()) opaque else access, access, opaque, current)
 
         val licenses = JSONArray()
         val notes = ArrayList<String>()
