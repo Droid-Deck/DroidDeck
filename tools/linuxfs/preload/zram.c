@@ -212,6 +212,7 @@ void zr_thread(void) __attribute__((visibility("hidden")));
 static unsigned long zr_page;
 static unsigned zr_requests;
 static int zr_stack_busy;
+static int zr_loaded;
 static int zr_tid;
 static long zr_filters;
 static char *zr_stack;
@@ -1395,6 +1396,8 @@ void zr_thread(void) {
 #endif
   zr_sys(SYS_prctl, PR_SET_NAME, "zr-worker");
   zr_drain(1);
+  // A load does not bring back the word that the kernel clears when this thread ends.
+  if (__atomic_load_n(&zr_loaded, __ATOMIC_ACQUIRE)) zr_sys(SYS_set_tid_address, &zr_stack_busy);
 }
 
 static void *zr_tls(void *desc) {
@@ -1454,6 +1457,7 @@ static int zr_may_start(long threads) {
 // Called by a restore before the threads run: a loaded session has one filter more than the program started with. One
 // that the program sets up for itself later still counts. zr_maps may hold what a thread was reading at the save.
 __attribute__((visibility("default"))) void dd_zram_restored(void) {
+  __atomic_store_n(&zr_loaded, 1, __ATOMIC_RELEASE);
   char text[2048];
   long threads;
   if (!zr_status(text, sizeof(text), &threads, &zr_filters)) zr_filters = -1;

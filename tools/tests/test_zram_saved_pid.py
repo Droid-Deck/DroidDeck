@@ -52,6 +52,17 @@ int main(int argc, char **argv) {
     assert(zr_mode(&want) == 1);
     zr_ack(5, ".ack.");
     assert(get(".ack.", 0, pid) == 5 && get(".ack.", 1, saved) == 9);
+
+    // A worker that a load brought back has no word for the kernel to clear.
+    dd_zram_restored();
+    zr_stack = mmap(NULL, ZR_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    assert(zr_stack != MAP_FAILED);
+    uint64_t desc[4] = {0};
+    zr_requests = 1;
+    __atomic_store_n(&zr_stack_busy, 1, __ATOMIC_RELEASE);
+    assert(zr_clone(ZR_THREAD & ~CLONE_CHILD_CLEARTID, zr_stack + ZR_STACK, NULL, &zr_tid, zr_tls(desc)) > 0);
+    for (int i = 0; i < 2000 && __atomic_load_n(&zr_stack_busy, __ATOMIC_ACQUIRE); i++) usleep(1000);
+    assert(!__atomic_load_n(&zr_stack_busy, __ATOMIC_ACQUIRE));
     return 0;
 }
 """
