@@ -7334,6 +7334,47 @@ class UnreadableRegistryTest(unittest.TestCase):
         self.guard()
         self.assertEqual("done", record.read_text())
 
+    def test_a_matching_record_is_gone_while_its_registry_file_is_replaced(self):
+        record = self.pfx / ".droiddeck-ea-registry-game"
+        real = MODULE["write_synced"]
+        self.hives(self.GOOD)
+        record.write_text("done")
+        self.guard()
+        self.hives(b"")
+        written = []
+
+        def spy(path, data, mode):
+            written.append((path.name, record.exists()))
+            real(path, data, mode)
+
+        with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=spy):
+            self.guard()
+        self.assertEqual([(name, False) for name in (*self.HIVES, record.name)], written)
+        self.assertEqual("done", record.read_text())
+
+    def test_components_own_the_returned_values_only_after_their_registry_file_is_back(self):
+        state = self.compat / ".droiddeck-wincomponents.json"
+        machine = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}}
+        real = MODULE["write_synced"]
+        self.hives(self.GOOD)
+        state.write_text(json.dumps({"files": {}, "registry": machine}))
+        self.guard()
+
+        def cut_short(path, data, mode):
+            if path.name == "system.reg":
+                raise OSError("no space")
+            real(path, data, mode)
+
+        for kept in (machine, {}):
+            with self.subTest(kept):
+                state.write_text(json.dumps({"files": {}, "registry": kept}))
+                (self.pfx / "system.reg").write_bytes(b"")
+                with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=cut_short):
+                    self.guard()
+                self.assertEqual({}, json.loads(state.read_text())["registry"])
+                self.guard()
+                self.assertEqual(machine, json.loads(state.read_text())["registry"])
+
     def test_a_repair_cut_short_is_finished_on_the_next_launch(self):
         self.template()
         records = [self.pfx / name for name in (

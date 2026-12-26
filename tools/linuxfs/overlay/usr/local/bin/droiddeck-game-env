@@ -3018,8 +3018,7 @@ def hive_records(pfx, kept=()):
                 yield name, hives
 
 
-def restore_records(prefix_path, kept, replaced):
-    pfx = Path(prefix_path) / "pfx"
+def restore_records(pfx, kept, replaced):
     restored = {}
     for record, hives in hive_records(pfx, kept):
         copies = {(kept if from_copy else {}).get(record) for name, from_copy in replaced.items() if name in hives}
@@ -3029,24 +3028,21 @@ def restore_records(prefix_path, kept, replaced):
         current = read_or_none(pfx / record)
         if data is not None and not replaced.keys() >= set(hives) and not (current or b"").startswith(data):
             data = None
-        if data is not None and data == current:
-            continue
         (pfx / record).unlink(missing_ok=True)
         if data is not None and (current is not None or replaced.keys() >= set(hives)):
             restored[record] = data
-    path = Path(prefix_path) / WINCOMPONENTS_STATE
-    state, current = component_registry(read_or_none(path))
-    earlier = component_registry(kept.get(WINCOMPONENTS_STATE))[1]
-    registry = dict(current)
-    for name, from_copy in replaced.items():
-        hive = COMPONENT_HIVES.get(name)
-        registry = {ident: value for ident, value in registry.items() if ident.split("\t")[0] != hive}
-        if from_copy:
-            registry.update({ident: value for ident, value in earlier.items() if ident.split("\t")[0] == hive})
-    if registry != current:
-        write_synced(path, json.dumps(dict(state, registry=registry), indent=1, sort_keys=True).encode(), 0o644)
     sync_folder(pfx)
     return restored
+
+
+def write_component_registry(prefix_path, hives, earlier=None):
+    path = Path(prefix_path) / WINCOMPONENTS_STATE
+    state, current = component_registry(read_or_none(path))
+    owned = {COMPONENT_HIVES[name] for name in hives if name in COMPONENT_HIVES}
+    registry = {ident: value for ident, value in current.items() if ident.split("\t")[0] not in owned}
+    registry.update({ident: value for ident, value in (earlier or {}).items() if ident.split("\t")[0] in owned})
+    if registry != current:
+        write_synced(path, json.dumps(dict(state, registry=registry), indent=1, sort_keys=True).encode(), 0o644)
 
 
 def restore_hives(prefix_path, proton, env):
@@ -3070,13 +3066,17 @@ def restore_hives(prefix_path, proton, env):
             contents[name], replaced[name] = data, name in kept
     if not contents:
         return {}
-    restored = restore_records(prefix_path, kept, replaced)
+    restored = restore_records(pfx, kept, replaced)
+    earlier = component_registry(kept.get(WINCOMPONENTS_STATE))[1]
     for name, data in contents.items():
         reg = pfx / name
         mode = stat.S_IMODE(reg.stat().st_mode)
         if damaged[name].strip(b"\0"):
             write_synced(reg.with_name(name + ".damaged"), without_sign_in(damaged[name]), mode)
+        write_component_registry(prefix_path, [name])
         write_synced(reg, data, mode)
+        if replaced[name]:
+            write_component_registry(prefix_path, [name], earlier)
     for record, data in restored.items():
         write_synced(pfx / record, data, 0o644)
     return replaced

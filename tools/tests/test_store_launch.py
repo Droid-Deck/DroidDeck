@@ -195,6 +195,27 @@ class Prefix(unittest.TestCase):
         store.provision_prefix(str(self.compat))
         self.assertEqual(text, self.reg.read_text())
 
+    def test_a_cut_registry_is_repaired_or_left_alone_while_the_prefix_is_in_use(self):
+        good = self.reg.read_text()
+        for name in ('system.reg', 'userdef.reg'):
+            (self.reg.parent / name).write_text(good)
+        env = {'DD_WINE_SERVER_BASE': str(self.compat / 'wine'), 'DD_STORE_PROTON': '/proton'}
+        module = store.game_env_module()
+        with patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+            module['guard_registry'](str(self.compat), '/proton', dict(env), keep=True)
+            cut = good + '[Software\\\\Game] 2\n"cut'
+            self.reg.write_text(cut)
+            with patch.object(store, 'check_registry'), patch.object(store, 'wait_for_server', return_value=False):
+                self.assertFalse(store.set_value(self.reg, '[Key]', 'a', 'b'))
+                with self.assertRaises(OSError):
+                    store.set_lines(self.reg, [('[Key]', [('a', '"a"="b"')])])
+            self.assertEqual(cut, self.reg.read_text())
+            self.assertTrue(store.set_value(self.reg, '[Key]', 'a', 'b', 3))
+            self.assertEqual(good + '\n[Key] 3\n"a"="b"\n', self.reg.read_text())
+            (self.reg.parent / '.droiddeck-registry.zip').unlink()
+            self.reg.write_text(cut)
+            self.assertTrue(store.set_value(self.reg, '[Key]', 'a', 'b', 3))
+
     def test_an_earlier_builds_overlay_pointer_is_removed(self):
         self.reg.write_text(self.reg.read_text() + '\n[Software\\\\Epic Games\\\\EOS] 2\n"OverlayPath"="Z:\\\\x"\n"Other"="kept"\n')
         self.assertEqual('browser-set old-overlay-removed', store.provision_prefix(str(self.compat)))

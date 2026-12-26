@@ -211,6 +211,9 @@ def set_value(reg, key, name, value, now=None):
     if not reg.is_file():
         return False
     line = '"%s"=' % name + ("dword:%08x" % (value & 0xFFFFFFFF) if isinstance(value, int) else '"%s"' % reg_escape(value))
+    if repair_waits(reg):
+        log("%s is damaged, %s not written" % (reg.name, name))
+        return False
     inside, last = False, None
     for row in reg.read_text(errors="replace").splitlines():
         if row.startswith("["):
@@ -321,6 +324,17 @@ def check_registry(compat_data, proton):
         module["guard_registry"](compat_data, proton, env)
     except Exception as error:
         log("registry check skipped (%s)" % type(error).__name__)
+
+
+def running_proton():
+    return os.environ.get("DD_RUN_PROTON") or os.environ.get("DD_STORE_PROTON", "")
+
+
+def repair_waits(reg):
+    if reg.read_bytes().endswith(b"\n"):
+        return False
+    check_registry(str(reg.parent.parent), running_proton())
+    return not reg.read_bytes().endswith(b"\n") and not wait_for_server(reg.parent, 0)
 
 
 def create_prefix(compat_data, proton, timeout=120):
@@ -1081,6 +1095,8 @@ def battlenet_options(compat_data, answer):
 
 def set_lines(reg, entries, now=None):
     """Appends every changed value of every key in one write, so a reader sees all of a launch's options or none."""
+    if repair_waits(reg):
+        raise OSError("damaged registry in use")
     current, inside = {}, None
     for row in reg.read_text(errors="replace").splitlines():
         if row.startswith("["):
@@ -2529,7 +2545,7 @@ def main(argv):
     if found is None:
         compat_data = os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
         if steam_ea_link(argv):
-            check_registry(compat_data, os.environ.get("DD_RUN_PROTON") or os.environ.get("DD_STORE_PROTON", ""))
+            check_registry(compat_data, running_proton())
             rc = prepare_steam_ea(argv, compat_data, os.environ.get("DD_LAUNCH_DIR", ""))
             if rc == 0:
                 status = repair_ea_desktop_dir(compat_data)
@@ -2556,7 +2572,7 @@ def main(argv):
     launch_dir = os.environ.get("DD_LAUNCH_DIR", "")
     mac = (sidecar.get("extra") or {}).get("platform") == "mac"
     if not mac:
-        check_registry(compat_data, os.environ.get("DD_RUN_PROTON") or os.environ.get("DD_STORE_PROTON", ""))
+        check_registry(compat_data, running_proton())
     if launch_dir and cloud_on(sidecar) and store != "ea" and not mac:
         made = create_prefix(compat_data, os.environ.get("DD_STORE_PROTON", ""))
         if made != "present":

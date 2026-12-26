@@ -495,6 +495,7 @@ dd_anticheat() {
   dd_game_cpus
   declare -F dd_components >/dev/null && dd_components "$tool"
   if declare -F dd_store_launch >/dev/null; then
+    DD_RUN_PROTON="$tool/proton"; export DD_RUN_PROTON
     dd_store_launch "$@"
     DD_STORE_ARGS=("$@")
   fi
