@@ -1,5 +1,4 @@
-#!/usr/bin/python3
-import ipaddress
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import json
 import re
 import time
@@ -105,11 +104,13 @@ def metered(state):
 
 
 def family_addresses(state, version):
+    import ipaddress
     return [entry for entry in state.get("addresses", [])
             if ipaddress.ip_address(entry["address"]).version == version]
 
 
 def ip_config(state, version):
+    import ipaddress
     entries = family_addresses(state, version)
     gateways = [ip for ip in state.get("gateways", []) if ipaddress.ip_address(ip).version == version]
     dns = [ip for ip in state.get("dns", []) if ipaddress.ip_address(ip).version == version]

@@ -11,11 +11,19 @@ client_env() {
 
 unpack() {
     [ -f "$bundle" ] || { echo "droiddeck-pipewire: $bundle is missing" >&2; return 1; }
+    stat_sig=$(stat -c '%s %.9Y %i' "$bundle" 2>/dev/null || true)
+    if [ -n "$stat_sig" ] && [ -f "$dir/.bundle" ] && [ "$(cat "$dir/.bundle-stat" 2>/dev/null)" = "$stat_sig" ]; then
+        return 0
+    fi
     sum=$(cksum < "$bundle")
-    [ "$(cat "$dir/.bundle" 2>/dev/null)" = "$sum" ] && return 0
+    if [ "$(cat "$dir/.bundle" 2>/dev/null)" = "$sum" ]; then
+        [ -z "$stat_sig" ] || printf '%s\n' "$stat_sig" > "$dir/.bundle-stat" 2>/dev/null || true
+        return 0
+    fi
     rm -rf "$dir.new" && mkdir -p "$dir.new" &&
         zstd -dc "$bundle" | tar -xf - -C "$dir.new" &&
         printf '%s\n' "$sum" > "$dir.new/.bundle" &&
+        { [ -z "$stat_sig" ] || printf '%s\n' "$stat_sig" > "$dir.new/.bundle-stat"; } &&
         rm -rf "$dir" && mv "$dir.new" "$dir" ||
         { rm -rf "$dir.new"; echo "droiddeck-pipewire: could not unpack $bundle" >&2; return 1; }
 }

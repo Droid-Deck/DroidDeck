@@ -4,6 +4,81 @@ steam_root=${1:?steam root}
 LIBRARIES=${DROIDDECK_LIBRARIES-/mnt/droiddeck /mnt/droiddeck-sd}
 
 redist="$steam_root/steamapps/common/Steamworks Shared/_CommonRedist"
+cache="$steam_root/.droiddeck-game-scripts"
+fast_stamp="$steam_root/.droiddeck-redists-fast-stamp"
+
+collect_regs() {
+  regs=()
+  local reg
+  for reg in "$steam_root"/steamapps/common/Proton*/files/share/default_pfx*/system.reg \
+             /mnt/droiddeck-sd/steamapps/common/Proton*/files/share/default_pfx*/system.reg \
+             /mnt/droiddeck-lib/*/steamapps/common/Proton*/files/share/default_pfx*/system.reg \
+             /mnt/droiddeck-lib/*/x86-64/steamapps/common/Proton*/files/share/default_pfx*/system.reg \
+             /root/Games/*/steamapps/common/Proton*/files/share/default_pfx*/system.reg \
+             "$steam_root"/compatibilitytools.d/*/files/share/default_pfx*/system.reg \
+             "$steam_root"/steamapps/compatdata/*/pfx/system.reg \
+             /mnt/droiddeck-sd/steamapps/compatdata/*/pfx/system.reg \
+             /mnt/droiddeck-lib/*/steamapps/compatdata/*/pfx/system.reg \
+             /mnt/droiddeck-lib/*/x86-64/steamapps/compatdata/*/pfx/system.reg \
+             /root/Games/*/steamapps/compatdata/*/pfx/system.reg; do
+    [ -f "$reg" ] && regs+=("$reg")
+  done
+}
+
+collect_discovery_paths() {
+  local lib f
+  discovery_paths=()
+  [ -e "$0" ] && discovery_paths+=("$0")
+  [ -e "$steam_root/steamapps/libraryfolders.vdf" ] && discovery_paths+=("$steam_root/steamapps/libraryfolders.vdf")
+  if [ -d "$redist" ]; then
+    while IFS= read -r -d '' f; do discovery_paths+=("$f"); done < <(find "$redist" -name installscript.vdf -print0 2>/dev/null | sort -z)
+  fi
+  for lib in "$steam_root" $LIBRARIES; do
+    for f in "$lib"/steamapps/appmanifest_*.acf; do [ -f "$f" ] && discovery_paths+=("$f"); done
+  done
+  if [ -f "$steam_root/steamapps/libraryfolders.vdf" ]; then
+    while IFS= read -r lib; do
+      [ -n "$lib" ] || continue
+      for f in "$lib"/steamapps/appmanifest_*.acf; do [ -f "$f" ] && discovery_paths+=("$f"); done
+    done < <(sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$steam_root/steamapps/libraryfolders.vdf" 2>/dev/null)
+  fi
+}
+
+fast_discovery_signature() {
+  local -a discovery_paths=()
+  collect_discovery_paths
+  printf 'v1|%s\n' "$LIBRARIES"
+  [ ${#discovery_paths[@]} -gt 0 ] && stat -c '%n %i %s %.9Y' -- "${discovery_paths[@]}" 2>/dev/null | sort -u
+  return 0
+}
+
+fast_signature() {
+  local p
+  local -a discovery_paths=() paths=()
+  collect_discovery_paths
+  paths=("${discovery_paths[@]}")
+  [ -e "$cache" ] && paths+=("$cache")
+  if [ -s "$cache" ]; then
+    while IFS=$'\t' read -r _ f; do [ -n "$f" ] && [ -e "$f" ] && paths+=("$f"); done < "$cache"
+  fi
+  for p in "${regs[@]}"; do
+    [ -f "${p%/*}/.droiddeck-redists" ] || return 1
+    paths+=("$p" "${p%/*}/.droiddeck-redists")
+    [ -e "${p%/*}/.droiddeck-redists-checked" ] && paths+=("${p%/*}/.droiddeck-redists-checked")
+    [ -e "${p%/*}/user.reg" ] && paths+=("${p%/*}/user.reg")
+  done
+  printf 'v1|%s\n' "$LIBRARIES"
+  [ ${#paths[@]} -gt 0 ] && stat -c '%n %i %s %.9Y' -- "${paths[@]}" 2>/dev/null | sort -u
+  return 0
+}
+
+collect_regs
+if [ -z "${DROIDDECK_SEED_SCRIPTS:-}${DROIDDECK_SEED_DEFERRED:-}" ] && [ -f "$fast_stamp" ]; then
+  if fast_now=$(fast_signature) && [ "$fast_now" = "$(< "$fast_stamp")" ]; then
+    exit 0
+  fi
+fi
+fast_discovery_before=$(fast_discovery_signature)
 
 awk_hex='
   function hex(text,   n, i) {
@@ -66,7 +141,6 @@ vcredist\\2022 x64 14.51.36247.0
 KNOWN
 )
 
-cache="$steam_root/.droiddeck-game-scripts"
 libraries="$steam_root"
 for library in $LIBRARIES; do libraries="$libraries
 $library"; done
@@ -101,6 +175,7 @@ read_scanned() {
 }
 read_scanned
 later=
+fast_ok=1
 fresh=()
 while IFS=$'\t' read -r key dir; do
   [ -n "$key" ] || continue
@@ -110,13 +185,13 @@ while IFS=$'\t' read -r key dir; do
     [ -z "${DROIDDECK_SEED_LATER:-}" ] || later=1
     continue
   fi
-  [ -d "$dir" ] || continue
+  [ -d "$dir" ] || { fast_ok=0; continue; }
   scanned[$key]=1
   if [ -n "$legacy" ] && [ "$cache" -nt "${key%%|*}" ]; then
     found=$(printf '%s\n' "${legacy%.}" | dir="$dir" awk 'index($0, ENVIRON["dir"] "/") == 1')
   else
     found=$(find "$dir" -mindepth 1 -maxdepth 4 -iname 'installscript*.vdf' \
-      -not -path '*/Steamworks Shared/*' 2>/dev/null) || continue
+      -not -path '*/Steamworks Shared/*' 2>/dev/null) || { fast_ok=0; continue; }
     found=$(printf '%s\n' "$found" | sort -u)
   fi
   fresh+=("$key" "$found")
@@ -284,20 +359,7 @@ present() { awk -F'\t' -v hive="$hive" "$awk_hex"'
   }
 ' - "$1"; }
 
-regs=()
-for reg in "$steam_root"/steamapps/common/Proton*/files/share/default_pfx*/system.reg \
-           /mnt/droiddeck-sd/steamapps/common/Proton*/files/share/default_pfx*/system.reg \
-           /mnt/droiddeck-lib/*/steamapps/common/Proton*/files/share/default_pfx*/system.reg \
-           /mnt/droiddeck-lib/*/x86-64/steamapps/common/Proton*/files/share/default_pfx*/system.reg \
-           /root/Games/*/steamapps/common/Proton*/files/share/default_pfx*/system.reg \
-           "$steam_root"/compatibilitytools.d/*/files/share/default_pfx*/system.reg \
-           "$steam_root"/steamapps/compatdata/*/pfx/system.reg \
-           /mnt/droiddeck-sd/steamapps/compatdata/*/pfx/system.reg \
-           /mnt/droiddeck-lib/*/steamapps/compatdata/*/pfx/system.reg \
-           /mnt/droiddeck-lib/*/x86-64/steamapps/compatdata/*/pfx/system.reg \
-           /root/Games/*/steamapps/compatdata/*/pfx/system.reg; do
-  [ -f "$reg" ] && regs+=("$reg")
-done
+collect_regs
 declare -A regid=()
 if [ ${#regs[@]} -gt 0 ]; then
   users=()
@@ -338,12 +400,16 @@ for system in "${regs[@]}"; do
       IFS=$'\t' read -r key name _ <<<"$line"
       if [ -n "${vulkan[$key$'\t'$name]:-}" ]; then stale+=("$line"); else kept+=("$line"); fi
     done
-    if [ ${#stale[@]} -gt 0 ] && unseed "$reg" "${stale[@]}"; then
-      id=
-      had=()
-      for line in "${kept[@]}"; do had[$line]=1; done
-      printf '%s\n' "${other[@]}" "${kept[@]}" >"$seeded"
-      echo "== took Vulkan runtime, Ubisoft Connect and EA app markers out of $reg"
+    if [ ${#stale[@]} -gt 0 ]; then
+      if unseed "$reg" "${stale[@]}"; then
+        id=
+        had=()
+        for line in "${kept[@]}"; do had[$line]=1; done
+        printf '%s\n' "${other[@]}" "${kept[@]}" >"$seeded"
+        echo "== took Vulkan runtime, Ubisoft Connect and EA app markers out of $reg"
+      else
+        fast_ok=0
+      fi
     fi
     if [ ${#had[@]} -gt 0 ] && { [ -z "$id" ] || [ "$id" != "$prev" ]; }; then
       declare -A held=()
@@ -365,16 +431,23 @@ for system in "${regs[@]}"; do
       [ -n "$id" ] && [ "$id" != "$prev" ] && printf '%s\n' "$id" >"$checked"
       continue
     fi
-    [ -f "$reg" ] && [ -w "$reg" ] || continue
+    [ -f "$reg" ] && [ -w "$reg" ] || { fast_ok=0; continue; }
     rm -f "$checked"
-    dated=$(mktemp) || continue
+    dated=$(mktemp) || { fast_ok=0; continue; }
     touch -r "$reg" "$dated"
     if printf '%s\n' "$(block_for "${missing[@]}")" >>"$reg"; then
       printf '%s\n' "${other[@]}" "${!had[@]}" "${missing[@]}" >"$seeded"
       id=
       echo "== seeded redist markers into $reg"
+    else
+      fast_ok=0
     fi
     touch -r "$dated" "$reg"
     rm -f "$dated"
   done
 done
+if [ -z "${DROIDDECK_SEED_SCRIPTS:-}${DROIDDECK_SEED_DEFERRED:-}" ] && [ -z "$later" ] && [ "$fast_ok" = 1 ]; then
+  if [ "$(fast_discovery_signature)" = "$fast_discovery_before" ] && fast_after=$(fast_signature); then
+    printf '%s\n' "$fast_after" >"$fast_stamp.tmp" && mv -f "$fast_stamp.tmp" "$fast_stamp" || rm -f "$fast_stamp.tmp"
+  fi
+fi

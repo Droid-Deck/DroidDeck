@@ -1,10 +1,9 @@
 #!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import importlib
-import importlib.machinery
-import importlib.util
 import os
 from pathlib import Path
 import re
+import runpy
 import sys
 import threading
 import time
@@ -393,10 +392,9 @@ def steam_idle_suspend_seconds():
 
 def load_netmanager():
     path = Path(__file__).resolve().with_name("droiddeck-netmanager")
-    loader = importlib.machinery.SourceFileLoader("droiddeck_netmanager", str(path))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
+    ns = runpy.run_path(str(path), run_name="droiddeck_netmanager")
+    module = types.ModuleType("droiddeck_netmanager")
+    module.__dict__.update(ns)
     return module
 
 

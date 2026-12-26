@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import math
 import os
 from pathlib import Path
@@ -201,6 +201,9 @@ def initialize(steam_root, width, height):
     marker = config.with_name(SCALE_MARKER)
     saved_marker = marker.read_text().strip() if marker.exists() else None
     previous = saved_marker
+    if (previous is not None and previous != '1'
+            and not previous.startswith(MANAGED_SCALE) and not previous.startswith(PENDING_SCALE)):
+        return False
     text = config.read_text() if config.exists() else '"InstallConfigStore"\n{\n}\n'
     if previous is not None and previous.startswith(PENDING_SCALE):
         target, _, before = previous.removeprefix(PENDING_SCALE).partition('\n')
@@ -286,8 +289,10 @@ def account_dir(steam_root):
 def initialize_game_resolution(steam_root, width, height):
     # Steam keeps this per account in localconfig.vdf, which exists only after the account's first session.
     size = game_resolution(width, height)
+    if size is None:
+        return False
     account = account_dir(steam_root)
-    if size is None or account is None:
+    if account is None:
         return False
     config = account / 'config/localconfig.vdf'
     marker = config.with_name('droiddeck-game-resolution-initialized')
@@ -302,22 +307,26 @@ def initialize_game_resolution(steam_root, width, height):
     return changed
 
 
-if __name__ == '__main__':
+def run(steam_root, width, height):
     status = 0
     try:
-        initialize(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]))
+        initialize(steam_root, width, height)
     except (OSError, ValueError, RecursionError) as error:
         print('== steam: left UI scale unchanged: ' + str(error), file=sys.stderr)
         status = 1
     try:
-        initialize_game_resolution(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]))
+        initialize_game_resolution(steam_root, width, height)
     except (OSError, ValueError, RecursionError) as error:
         print('== steam: left Maximum Game Resolution unchanged: ' + str(error), file=sys.stderr)
         status = 1
     for what, step in (('native resolution', initialize_native_resolution), ('screensaver', initialize_screensaver), ('screensaver choice', initialize_screensaver_choice)):
         try:
-            step(sys.argv[1])
+            step(steam_root)
         except (OSError, ValueError, RecursionError) as error:
             print(f'== steam: left {what} unchanged: {error}', file=sys.stderr)
             status = 1
-    sys.exit(status)
+    return status
+
+
+if __name__ == '__main__':
+    sys.exit(run(sys.argv[1], int(sys.argv[2]), int(sys.argv[3])))

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 """Starts a program as the main process of its own Android process, outside the session's cgroup.
 
 usage: droiddeck-spawn [--wait] [--pid-file FILE] [--] PROGRAM [ARGS...]
@@ -12,7 +12,6 @@ it waits for it and exits with its status. Where the app offers no spawner, the 
 import array
 import json
 import os
-import re
 import socket
 import struct
 import sys
@@ -80,7 +79,7 @@ def main():
     # the session it belongs to, as SessionService writes it (a positive decimal); anything else is
     # left out, and the app then runs nothing for it
     session = os.environ.get("DD_SPAWN_SESSION", "")
-    if re.fullmatch(r"[1-9][0-9]{0,8}", session):
+    if session.isascii() and session.isdigit() and 1 <= len(session) <= 9 and session[0] != "0":
         request["session"] = int(session)
     payload = json.dumps(request).encode()
     s.sendmsg([struct.pack(">I", len(payload)), payload],

@@ -94,25 +94,36 @@ class SteamrtShimTest(unittest.TestCase):
 class SessionChannelTest(unittest.TestCase):
     BLOCK = re.search(r'\n( +steam_channel=steamdeck_publicbeta\n.*?\n +fi\n)', SESSION, re.S).group(1)
 
-    def channel(self, x64, installer):
+    def channel(self, x64, state=None, config=None, override=None):
         with tempfile.TemporaryDirectory() as temp:
-            stub = Path(temp) / 'droiddeck-steam-install'
-            stub.write_text('#!/bin/bash\n' + installer + '\n')
-            stub.chmod(0o755)
-            env = dict(os.environ, steam_x64=x64, PATH=temp + os.pathsep + os.environ['PATH'])
+            home = Path(temp) / 'home'
+            steam_root = home / '.local/share/Steam'
+            if state is not None:
+                (steam_root / 'package').mkdir(parents=True, exist_ok=True)
+                (steam_root / 'package/droiddeck-channel').write_text(state + '\n')
+            if config is not None:
+                (home / '.config/droiddeck').mkdir(parents=True, exist_ok=True)
+                (home / '.config/droiddeck/steam-channel').write_text(config + '\n')
+            env = {k: v for k, v in os.environ.items() if k != 'DD_STEAM_CHANNEL'}
+            env.update(steam_x64=x64, HOME=str(home), XDG_DATA_HOME=str(home / '.local/share'), steam_root=str(steam_root))
+            if override is not None:
+                env['DD_STEAM_CHANNEL'] = override
             result = subprocess.run(['bash', '-c', self.BLOCK + 'echo "$steam_channel"\n'], env=env,
                                     capture_output=True, text=True, timeout=30)
         self.assertEqual(0, result.returncode, result.stderr)
         return result.stdout.strip()
 
     def test_the_arm64_client_follows_the_installed_channel(self):
-        self.assertEqual('steamdeck_stable', self.channel('0', '[ "$1" = --channel ] && echo steamdeck_stable'))
+        self.assertEqual('steamdeck_stable', self.channel('0', state='steamdeck_stable'))
+        self.assertEqual('steamdeck_stable', self.channel('0', config='stable'))
+        self.assertEqual('steamdeck_publicbeta', self.channel('0', state='steamdeck_stable', config='beta'))
+        self.assertEqual('steamdeck_stable', self.channel('0', config='beta', override='stable'))
 
     def test_an_installer_without_an_answer_keeps_the_deck_beta(self):
-        self.assertEqual('steamdeck_publicbeta', self.channel('0', 'exit 1'))
+        self.assertEqual('steamdeck_publicbeta', self.channel('0'))
 
     def test_the_x86_client_keeps_its_own_channel(self):
-        self.assertEqual('steamdeck_publicbeta', self.channel('1', 'echo steamdeck_stable'))
+        self.assertEqual('steamdeck_publicbeta', self.channel('1', state='steamdeck_stable', config='stable'))
 
     def test_the_client_branch_on_disk_and_clientbeta_use_the_same_channel(self):
         self.assertIn('-clientbeta "$steam_channel"', SESSION)

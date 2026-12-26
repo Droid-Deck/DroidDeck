@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import json
 import os
 import re
@@ -16,16 +16,20 @@ TOKEN = re.compile(r'\s*(?:"((?:[^"\\]|\\.)*)"|([{}])|//[^\n]*)')
 
 
 def tokenize(text):
-    tokens, pos = [], 0
-    while pos < len(text):
-        m = TOKEN.match(text, pos)
+    tokens = []
+    pos, end, match, append = 0, len(text), TOKEN.match, tokens.append
+    while pos < end:
+        m = match(text, pos)
         if not m or m.end() == pos:
             break
         pos = m.end()
-        if m.group(2):
-            tokens.append(m.group(2))
-        elif m.group(1) is not None:
-            tokens.append('"' + m.group(1) + '"')
+        g2 = m.group(2)
+        if g2:
+            append(g2)
+        else:
+            g1 = m.group(1)
+            if g1 is not None:
+                append('"' + g1 + '"')
     return tokens
 
 

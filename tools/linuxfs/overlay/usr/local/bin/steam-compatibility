@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 /usr/local/bin/droiddeck-helper
 import hashlib
 import io
 import json
@@ -10,6 +10,7 @@ import stat
 import struct
 import sys
 import tempfile
+import time
 
 TOOL = "droiddeck-proton-arm64"
 TOOL_11 = "droiddeck-proton-11-arm64"
@@ -1008,16 +1009,19 @@ TOKEN = re.compile(r'\s*(?:"((?:[^"\\]|\\.)*)"|([{}])|//[^\n]*)')
 
 def tokenize(text):
     tokens = []
-    pos = 0
-    while pos < len(text):
-        m = TOKEN.match(text, pos)
+    pos, end, match, append = 0, len(text), TOKEN.match, tokens.append
+    while pos < end:
+        m = match(text, pos)
         if not m or m.end() == pos:
             break
         pos = m.end()
-        if m.group(2):
-            tokens.append(m.group(2))
-        elif m.group(1) is not None:
-            tokens.append('"' + m.group(1) + '"')
+        g2 = m.group(2)
+        if g2:
+            append(g2)
+        else:
+            g1 = m.group(1)
+            if g1 is not None:
+                append('"' + g1 + '"')
     return tokens
 
 
@@ -1886,21 +1890,26 @@ def installed_manifest(path):
 
 
 def seed_unavailable_arm64_tools(steam_root):
+    pending = []
+    for app, display in ARM64_TOOL_DEPENDENCIES:
+        existing = [p for p in manifest_paths(steam_root, app) if os.path.isfile(p)]
+        if any(installed_manifest(p) for p in existing):
+            continue
+        pending.append((app, display, existing))
+    if not pending:
+        return []
     entries = appinfo_entries(os.path.join(steam_root, "appcache", "appinfo.vdf"),
-                              [app for app, _ in ARM64_TOOL_DEPENDENCIES])
+                              [app for app, _, _ in pending])
     steamapps = os.path.join(steam_root, "steamapps")
     os.makedirs(steamapps, exist_ok=True)
     seeded = []
-    for app, display in ARM64_TOOL_DEPENDENCIES:
+    for app, display, existing in pending:
         entry = entries.get(app)
         if entry is not None:
             if entry["type"] not in ("", "tool"):
                 continue
             if "arm64" in entry["osarch"] or "aarch64" in entry["osarch"]:
                 continue
-        existing = [p for p in manifest_paths(steam_root, app) if os.path.isfile(p)]
-        if any(installed_manifest(p) for p in existing):
-            continue
         name = (entry or {}).get("name") or display
         installdir = (entry or {}).get("installdir") or name
         path = existing[0] if existing else os.path.join(steamapps, "appmanifest_%s.acf" % app)
@@ -2857,18 +2866,7 @@ def x64_repoint(steam_root, tool, live=False, arm_root=None):
     return moved
 
 
-def main():
-    steam_root = sys.argv[1]
-    if "--valve-proton-needed" in sys.argv[2:]:
-        sys.exit(0 if valve_proton_needed(steam_root) else 1)
-    if "--seed-arm64-tools" in sys.argv[2:]:
-        seeded = seed_unavailable_arm64_tools(steam_root)
-        if seeded:
-            print("steam-compatibility: marked unavailable ARM64 tool(s) installed: %s" % ", ".join(seeded))
-        return
-    if "--x64" in sys.argv[2:]:
-        x64_repoint(steam_root, os.environ.get("DD_COMPAT_TOOL"), "--live" in sys.argv[2:])
-        return
+def run_main_compat(steam_root):
     tools = os.path.join(steam_root, "compatibilitytools.d")
     os.makedirs(tools, exist_ok=True)
     legacy = os.path.join(tools, LEGACY_TOOL)
@@ -2914,6 +2912,112 @@ def main():
             summary = "droiddeck-esync: reconcile failed (%s)" % e
         if summary:
             print("steam-compatibility: %s" % summary)
+
+
+def _step_log(message):
+    now = time.time()
+    sec = int(now)
+    ms = int((now - sec) * 1000)
+    print("== STEP %s.%03d %s" % (time.strftime("%H:%M:%S", time.gmtime(sec)), ms, message), flush=True)
+
+
+def prepare_session(steam_root, args):
+    import types
+    seed_arm64 = False
+    ui_scale = None
+    shortcuts_listing = None
+    language = None
+    i = 0
+    while i < len(args):
+        flag = args[i]
+        if flag == "--prepare-session":
+            i += 1
+        elif flag == "--seed-arm64-tools":
+            seed_arm64 = True
+            i += 1
+        elif flag == "--ui-scale" and i + 2 < len(args):
+            ui_scale = (args[i + 1], args[i + 2])
+            i += 3
+        elif flag == "--shortcuts" and i + 1 < len(args):
+            shortcuts_listing = args[i + 1]
+            i += 2
+        elif flag == "--language" and i + 2 < len(args):
+            language = (args[i + 1], args[i + 2])
+            i += 3
+        else:
+            i += 1
+    bin_dir = os.path.dirname(os.path.abspath(__file__))
+    compat_ns = globals()
+    compat_mod = types.SimpleNamespace(**compat_ns)
+
+    _step_log("registering the app's game library with Steam")
+    lib_path = os.path.join(bin_dir, "droiddeck-steam-library")
+    if os.path.isfile(lib_path):
+        try:
+            lib = runpy.run_path(lib_path)
+            lib["main"]([lib_path, steam_root], compat=compat_ns)
+        except Exception as e:
+            print("droiddeck-steam-library: failed (%s)" % e, file=sys.stderr)
+
+    _step_log("setting up the ARM64 Proton compatibility tool")
+    try:
+        run_main_compat(steam_root)
+    except Exception as e:
+        print("steam-compatibility: failed (%s)" % e, file=sys.stderr)
+
+    if seed_arm64:
+        try:
+            seeded = seed_unavailable_arm64_tools(steam_root)
+            if seeded:
+                print("steam-compatibility: marked unavailable ARM64 tool(s) installed: %s" % ", ".join(seeded))
+        except Exception as e:
+            print("steam-compatibility: seed failed (%s)" % e, file=sys.stderr)
+
+    if ui_scale is not None:
+        scale_path = os.path.join(bin_dir, "droiddeck-steam-ui-scale")
+        if os.path.isfile(scale_path):
+            try:
+                scale_mod = runpy.run_path(scale_path)
+                scale_mod["run"](steam_root, int(ui_scale[0]), int(ui_scale[1]))
+            except Exception as e:
+                print("droiddeck-steam-ui-scale: failed (%s)" % e, file=sys.stderr)
+
+    if shortcuts_listing:
+        _step_log("adding the app's own games to the client's library")
+        shortcuts_path = os.path.join(bin_dir, "droiddeck-steam-shortcuts")
+        if os.path.isfile(shortcuts_path):
+            try:
+                shortcuts_mod = runpy.run_path(shortcuts_path)
+                shortcuts_mod["main"]([shortcuts_path, steam_root, shortcuts_listing], compat=compat_mod)
+            except Exception as e:
+                print("droiddeck-steam-shortcuts: failed (%s)" % e, file=sys.stderr)
+
+    if language is not None:
+        lang_path = os.path.join(bin_dir, "droiddeck-steam-language")
+        if os.path.isfile(lang_path):
+            try:
+                lang_mod = runpy.run_path(lang_path)
+                lang_mod["main"]([lang_path, language[0], language[1]])
+            except Exception as e:
+                print("droiddeck-steam-language: failed (%s)" % e, file=sys.stderr)
+
+
+def main():
+    steam_root = sys.argv[1]
+    if "--prepare-session" in sys.argv[2:]:
+        prepare_session(steam_root, sys.argv[2:])
+        return
+    if "--valve-proton-needed" in sys.argv[2:]:
+        sys.exit(0 if valve_proton_needed(steam_root) else 1)
+    if "--seed-arm64-tools" in sys.argv[2:]:
+        seeded = seed_unavailable_arm64_tools(steam_root)
+        if seeded:
+            print("steam-compatibility: marked unavailable ARM64 tool(s) installed: %s" % ", ".join(seeded))
+        return
+    if "--x64" in sys.argv[2:]:
+        x64_repoint(steam_root, os.environ.get("DD_COMPAT_TOOL"), "--live" in sys.argv[2:])
+        return
+    run_main_compat(steam_root)
 
 
 if __name__ == "__main__":

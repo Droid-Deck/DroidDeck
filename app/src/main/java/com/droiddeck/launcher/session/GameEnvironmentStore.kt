@@ -167,11 +167,13 @@ object GameEnvironmentStore {
     @Synchronized
     fun publishGameCores(context: Context) {
         val file = File(LinuxRuntime.rootDir(context), GAME_CORES_FILE)
+        val content = com.droiddeck.launcher.core.CpuCores.restrictionOrEmpty(SessionPrefs.gameCpus(context)) + "\n"
+        if (file.isFile && runCatching { file.readText() }.getOrNull() == content) return
         val pending = File(file.path + ".new")
         try {
             check(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs())
             java.io.FileOutputStream(pending).use {
-                it.write((com.droiddeck.launcher.core.CpuCores.restrictionOrEmpty(SessionPrefs.gameCpus(context)) + "\n").toByteArray(Charsets.UTF_8))
+                it.write(content.toByteArray(Charsets.UTF_8))
                 it.fd.sync()
             }
             java.nio.file.Files.move(
@@ -185,6 +187,7 @@ object GameEnvironmentStore {
     }
 
     private fun write(file: File, text: String) {
+        if (file.isFile && runCatching { file.readText() }.getOrNull() == text) return
         check(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs())
         val atomic = AtomicFile(file)
         val output = atomic.startWrite()

@@ -129,7 +129,7 @@ public class DirectAudioRelayComponent extends SessionPart {
             }
             if (android.os.SystemClock.elapsedRealtime() >= deadline) return false;
             try {
-                Thread.sleep(50L);
+                Thread.sleep(10L);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;
