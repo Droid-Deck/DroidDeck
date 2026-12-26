@@ -1309,6 +1309,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     .putExtra(SessionService.EXTRA_PROGRAM_ARGS, command.args.toTypedArray())
                     .putExtra(SessionService.EXTRA_GAME_ID, com.droiddeck.launcher.session.NoSteamLaunch.scope(game))
                     .putExtra(SessionService.EXTRA_HINT_KEY, game.hintKey)
+                    .putExtra(SessionService.EXTRA_BATTLENET_UID, game.storeId)
                     .putExtra(SessionService.EXTRA_TRAINERS, trainers)
                     .putExtra(SessionService.EXTRA_TRAINER_GAME, trainerGame)
                     .playing(game)
@@ -3247,7 +3248,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 else {
                     if ("launch" in request) next.getStringExtra(SessionService.EXTRA_HINT_KEY)?.let { key ->
                         startService(Intent(this, SessionService::class.java).setAction(SessionService.ACTION_BATTLENET_TITLE)
-                            .putExtra(SessionService.EXTRA_HINT_KEY, key))
+                            .putExtra(SessionService.EXTRA_HINT_KEY, key)
+                            .putExtra(SessionService.EXTRA_BATTLENET_UID, next.getStringExtra(SessionService.EXTRA_BATTLENET_UID)))
                     }
                     recordPlayed(next)
                     startActivity(Intent(this, SessionActivity::class.java).setAction(SessionService.ACTION_RESUME)

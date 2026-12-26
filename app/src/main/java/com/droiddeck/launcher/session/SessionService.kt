@@ -61,6 +61,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class SessionService : Service() {
     override fun attachBaseContext(newBase: android.content.Context) =
@@ -230,12 +235,8 @@ class SessionService : Service() {
         when (intent?.action) {
             ACTION_BATTLENET_TITLE -> {
                 val key = intent.getStringExtra(EXTRA_HINT_KEY)?.takeIf(GameLaunchLink::validId)
-                synchronized(stopLock) {
-                    if (key != null && SessionState.running && !SessionState.stopRequested &&
-                        SessionState.mode == MODE_RUN && SessionState.program == NoSteamLaunch.BATTLENET) {
-                        startHealth(key, SystemClock.elapsedRealtime(), previousRunning = true)
-                    }
-                }
+                val uid = intent.getStringExtra(EXTRA_BATTLENET_UID)
+                if (key != null && uid != null) watchBattleNetTitle(key, uid)
                 return START_NOT_STICKY
             }
             ACTION_LAUNCH_GAME -> {
@@ -2314,7 +2315,10 @@ class SessionService : Service() {
             return
         }
         val accepted = gameId!!
-        if (pendingSteamGameId == null && SteamGameProcess.alreadyRunning(accepted, SessionState.gameId)) {
+        val resume = pendingSteamGameId == null && SteamGameProcess.alreadyRunning(accepted, SessionState.gameId) {
+            com.droiddeck.launcher.agent.AgentGuest.focus(this)
+        }
+        if (resume) {
             Log.i(TAG, "game $accepted is already running; resuming it instead of launching it again")
             if (SessionState.suspended || SessionState.suspending) resumeSession()
             return
@@ -2411,6 +2415,27 @@ class SessionService : Service() {
         watchGameExit(gameId, gen, exitWatchToken, pendingSteamPreviousGameId)
         Log.i(TAG, "queued Steam game $gameId for the running client")
         com.droiddeck.launcher.runtime.GuestWorkers.expectLaunch(this)
+    }
+
+    private var battleNetHandover: Job? = null
+
+    private fun watchBattleNetTitle(key: String, uid: String) {
+        synchronized(stopLock) {
+            if (!SessionState.running || SessionState.stopRequested || SessionState.mode != MODE_RUN ||
+                SessionState.program != NoSteamLaunch.BATTLENET) return
+            battleNetHandover?.cancel()
+            if (health.current?.scope == key) return
+            val gen = sessionGen
+            battleNetHandover = CoroutineScope(Dispatchers.IO).launch {
+                BattleNetHandover.whenRunning(uid) {
+                    synchronized(stopLock) {
+                        if (isActive && gen == sessionGen && SessionState.running && !SessionState.stopRequested) {
+                            startHealth(key, SystemClock.elapsedRealtime(), previousRunning = true)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private val health = SessionHealthRecorder.Tracker(this)
@@ -3167,6 +3192,8 @@ class SessionService : Service() {
             if (gen != null && gen != sessionGen) return
             // as it is when running is cleared: startup registers its workers under this lock too
             workers = guestWorkerSession
+            battleNetHandover?.cancel()
+            battleNetHandover = null
             cancelQueuedSteamGame()
             gameExitWatchToken++
             npuBridge?.close()
@@ -3629,6 +3656,7 @@ class SessionService : Service() {
         // Set by the first-party Library play action on the private SessionActivity/Service path.
         // Never copied from an exported intent or Agent command.
         internal const val EXTRA_FRONTEND_STEAM_GAME = "com.droiddeck.launcher.FRONTEND_STEAM_GAME"
+        internal const val EXTRA_BATTLENET_UID = "battleNetUid"
         internal const val EXTRA_HINT_KEY = "hintKey"
         const val EXTRA_GAME_ID = "gameId"
         // The added game's trainers, written by the frontend when it launches the game: the session

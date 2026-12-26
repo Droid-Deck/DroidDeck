@@ -7,27 +7,38 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
-import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 internal object InstallSize {
     private val pool = ThreadPoolExecutor(
-        2, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(128), DownloadQueue.workerFactory("disk-size"),
+        2, 2, 30, TimeUnit.SECONDS, LinkedBlockingQueue(), DownloadQueue.workerFactory("disk-size"),
     ).apply { allowCoreThreadTimeOut(true) }
 
-    fun submit(work: (cancelled: () -> Boolean) -> Long?): CompletableFuture<Long?> {
+    private val pending = ConcurrentHashMap<String, CompletableFuture<Long?>>()
+
+    // Library sorting can submit every game in one frame. Queue one job per install without blocking Compose.
+    fun submit(
+        key: String, folder: File, work: (root: File, cancelled: () -> Boolean) -> Long?,
+    ): CompletableFuture<Long?> {
         val result = CompletableFuture<Long?>()
-        try {
-            pool.execute {
-                if (!result.isCancelled) {
-                    result.complete(runCatching { work { result.isCancelled } }.getOrNull())
+        val shared = pending.compute(key) { _, previous -> previous?.takeUnless { it.isCancelled } ?: result }
+        if (shared != null && shared !== result) return shared
+        pool.execute {
+            val bytes = runCatching {
+                repeat(2) {
+                    if (result.isCancelled) return@runCatching null
+                    val root = folder.toPath().toRealPath()
+                    val total = work(root.toFile()) { result.isCancelled }
+                    if (folder.toPath().toRealPath() == root) return@runCatching total
                 }
-            }
-        } catch (_: RejectedExecutionException) {
-            result.complete(null)
+                null
+            }.getOrNull()
+            pending.remove(key, result)
+            result.complete(bytes)
         }
         return result
     }

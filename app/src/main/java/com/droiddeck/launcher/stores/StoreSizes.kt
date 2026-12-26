@@ -100,34 +100,31 @@ object StoreSizes {
     }
 
     val onDisk = mutableStateMapOf<String, Long>()
-    private val diskVersions = ConcurrentHashMap<String, String>()
 
-    private fun diskVersion(game: InstalledStoreGame) =
-        "disk:v2:${game.sidecar.installedAt}:${game.sidecar.installVersion}:${game.folder.absolutePath}"
-
-    fun requestDisk(context: Context, key: String, game: InstalledStoreGame) {
-        resolveDisk(context, key, game).thenAccept { bytes ->
-            if (bytes != null) StoresState.post {
-                if (diskVersions[key] == diskVersion(game)) onDisk[key] = bytes
+    fun requestDisk(context: Context, key: String, game: InstalledStoreGame): CompletableFuture<Long?> {
+        val result = resolveDisk(context, key, game)
+        val previous = diskRequests.put(key, result)
+        if (previous === result) return result
+        previous?.cancel(false)
+        return result.whenComplete { bytes, _ ->
+            StoresState.post {
+                if (diskRequests.remove(key, result)) {
+                    if (bytes == null) onDisk.remove(key) else onDisk[key] = bytes
+                }
             }
         }
     }
 
     fun resolveDisk(context: Context, key: String, game: InstalledStoreGame): CompletableFuture<Long?> {
-        val version = diskVersion(game)
-        val previous = diskVersions.put(key, version)
-        if (previous == version) {
-            onDisk[key]?.let { return CompletableFuture.completedFuture(it) }
-        } else {
-            if (previous != null) diskRequests.remove("$key:$previous")?.cancel(false)
-            onDisk.remove(key)
-        }
+        val version = "disk:v3:${game.sidecar.installedAt}:${game.sidecar.installVersion}"
         val app = context.applicationContext
-        return shared(diskRequests, "$key:$version") {
-            InstallSize.submit { cancelled ->
-                val c = cache(app, game.sidecar.store)
-                val id = "disk:${game.sidecar.id}"
-                c.get(id, version) ?: InstallSize.measure(game.folder, cancelled = cancelled)?.also { c.put(id, version, it) }
+        return InstallSize.submit("$key:$version:${game.folder.absolutePath}", game.folder) { root, cancelled ->
+            val c = cache(app, game.sidecar.store)
+            val id = "disk:${game.sidecar.id}"
+            val resolved = "$version:${root.path}"
+            c.get(id, resolved) ?: run {
+                StoresState.post { if (!cancelled()) onDisk.remove(key) }
+                InstallSize.measure(root, cancelled = cancelled)?.also { c.put(id, resolved, it) }
             }
         }
     }

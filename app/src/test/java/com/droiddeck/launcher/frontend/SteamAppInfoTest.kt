@@ -24,10 +24,13 @@ class SteamAppInfoTest {
 
     private fun le(size: Int) = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
 
-    private fun writeV28(file: File, appId: Int, name: String, controller: String? = null) {
+    private fun writeV28(file: File, appId: Int, name: String, controller: String? = null, embedded: Int? = null) {
         val kv = ByteArrayOutputStream().apply {
             fun cstring(s: String) { write(s.toByteArray()); write(0) }
             write(0x00); cstring("appinfo")
+            if (embedded != null) {
+                write(0x02); cstring("AppID"); write(le(4).putInt(embedded).array())
+            }
             write(0x00); cstring("common")
             write(0x01); cstring("name"); cstring(name)
             if (controller != null) {
@@ -59,6 +62,16 @@ class SteamAppInfoTest {
         assertNull(SteamAppInfo.controllerSupport(file, 42))
         file.writeBytes(corrupt.copyOf(25))
         assertNull(SteamAppInfo.controllerSupport(file, 42))
+    }
+
+    @Test fun binaryRecordMustAgreeWithItsEmbeddedAppId() {
+        val file = file()
+        writeV28(file, 42, "Other", "full", embedded = 43)
+        assertNull(SteamAppInfo.controllerSupport(file, 42))
+        assertNull(SteamAppInfo.controllerSupport(file, 43))
+        assertNull(SteamAppInfo.read(file, 42))
+        writeV28(file, 42, "Matching", "full", embedded = 42)
+        assertEquals(SteamAppInfo.ControllerSupport.FULL, SteamAppInfo.controllerSupport(file, 42))
     }
 
     @Test fun mixedCaseBinaryKeysAreRecognised() {

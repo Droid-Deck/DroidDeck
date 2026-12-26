@@ -346,7 +346,8 @@ object SteamAppInfo {
                         val tree = readMapWithKeys(kv, keyAt, strict = index != null)
                         @Suppress("UNCHECKED_CAST")
                         val app = (tree.field("appinfo") as? Map<String, Any>) ?: tree
-                        out[id] = infoOf(app)
+                        val embedded = app.field("appid")
+                        if (embedded == null || embedded == id.toString()) out[id] = infoOf(app)
                     }.onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }
                 }
                 ScanResult(out, complete = complete, present = seen)

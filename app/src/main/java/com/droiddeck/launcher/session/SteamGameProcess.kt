@@ -117,8 +117,11 @@ object SteamGameProcess {
 
     // A front end that resumes a player by launching the same game again would otherwise have Steam
     // start it a second time, which Steam answers with "Game already running".
-    fun alreadyRunning(requested: String, current: String?, proc: File = File("/proc")): Boolean {
+    fun alreadyRunning(
+        requested: String, current: String?, proc: File = File("/proc"), focus: () -> JSONObject? = { null },
+    ): Boolean {
         val appId = steamAppIdForGameId(requested) ?: return false
-        return appId == steamAppIdForGameId(current.orEmpty()) && running(requested, proc)
+        return appId == steamAppIdForGameId(current.orEmpty()) &&
+            (running(requested, proc) || windowOpen(requested, focus(), proc))
     }
 }

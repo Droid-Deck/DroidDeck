@@ -3,12 +3,15 @@ package com.droiddeck.launcher.session
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 class SteamGameProcessWindowTest {
@@ -22,6 +25,23 @@ class SteamGameProcessWindowTest {
         val proc = tmp.newFolder("proc")
         proc.resolve("28857").mkdir()
         assertTrue(SteamGameProcess.windowOpen("3405340", focus(Triple(4194305L, 769L, 9000L), Triple(6291457L, 3405340L, 28857L)), proc))
+    }
+
+    @Test fun sameGameWithOnlyALiveWindowResumesWithoutRestartingItsRecorder() {
+        val proc = tmp.newFolder("proc")
+        val pid = proc.resolve("28857").apply { mkdir() }
+        val window = focus(Triple(6291457L, 3405340L, 28857L))
+        val app = RuntimeEnvironment.getApplication()
+        val tracker = SessionHealthRecorder.Tracker(app)
+        val first = tracker.begin("3405340", 0)
+        assertFalse(SteamGameProcess.running("3405340", proc))
+        val resume = SteamGameProcess.alreadyRunning("3405340", "3405340", proc) { window }
+        assertTrue(resume)
+        assertSame(first, tracker.begin("3405340", 15_000, resume = resume))
+        assertNull(SessionHealthRecorder.last(app, "3405340"))
+        assertFalse(SteamGameProcess.alreadyRunning("3405340", "769", proc) { window })
+        pid.delete()
+        assertFalse(SteamGameProcess.alreadyRunning("3405340", "3405340", proc) { window })
     }
 
     @Test fun aWindowLeftInTheSnapshotAfterItsProcessEndedIsNot() {

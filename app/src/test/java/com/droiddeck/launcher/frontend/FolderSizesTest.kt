@@ -6,9 +6,12 @@ import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreSizes
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -47,6 +50,47 @@ class FolderSizesTest {
         File(after, "game.exe").writeBytes(ByteArray(2))
         assertEquals(1L, storeSize(before))
         assertEquals(2L, storeSize(after))
+    }
+
+    @Test fun retargetingOneLinkRefreshesBothFolderAndStoreSizes() {
+        val link = File(tmp.root, "game")
+        val game = InstalledStoreGame(StoreGameSidecar(Store.GOG, "link", "Game", "game.exe"), link)
+        val app = RuntimeEnvironment.getApplication()
+        FolderSizes.load(app)
+        for (size in listOf(11, 22)) {
+            val target = tmp.newFolder()
+            File(target, "game.exe").writeBytes(ByteArray(size))
+            Files.deleteIfExists(link.toPath())
+            Files.createSymbolicLink(link.toPath(), target.toPath())
+            assertEquals(size.toLong(), FolderSizes.request(link).get(5, TimeUnit.SECONDS))
+            assertEquals(size.toLong(), StoreSizes.requestDisk(app, game.key, game).get(5, TimeUnit.SECONDS))
+            assertEquals(size.toLong(), StoreSizes.resolveDisk(app, game.key, game).get(5, TimeUnit.SECONDS))
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            assertEquals(size.toLong(), FolderSizes.known[link.path])
+            assertEquals(size.toLong(), StoreSizes.onDisk[game.key])
+        }
+    }
+
+    @Test fun libraryBurstQueuesEveryDistinctInstallAndCoalescesDuplicates() {
+        val release = CountDownLatch(1)
+        val busy = CountDownLatch(2)
+        val folder = tmp.newFolder()
+        File(folder, "game.exe").writeBytes(ByteArray(9))
+        val jobs = try {
+            val jobs = (1..160).map { index ->
+                InstallSize.submit("burst-$index", folder) { root, cancelled ->
+                    busy.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                    InstallSize.measure(root, cancelled = cancelled)
+                }
+            }
+            assertTrue(busy.await(5, TimeUnit.SECONDS))
+            assertSame(jobs.last(), InstallSize.submit("burst-160", folder) { _, _ -> error("duplicate") })
+            jobs
+        } finally {
+            release.countDown()
+        }
+        jobs.forEach { assertEquals(9L, it.get(10, TimeUnit.SECONDS)) }
     }
 
     @Test fun failuresDoNotCachePartialTotals() {
