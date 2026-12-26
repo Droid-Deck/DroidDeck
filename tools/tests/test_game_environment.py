@@ -7455,6 +7455,32 @@ class UnreadableRegistryTest(unittest.TestCase):
             self.assertTrue(MODULE["guard_registry"](*args))
         self.assertEqual(owned, json.loads(state.read_text())["registry"])
 
+    def test_a_file_that_cannot_be_replaced_holds_the_components_back_and_keeps_the_record_for_the_next_launch(self):
+        note = self.pfx / ".droiddeck-registry-repair.zip"
+        record = self.pfx / next(name.replace("*", "1") for name, hives in MODULE["HIVE_RECORDS"].items() if len(hives) > 1)
+        real = MODULE["write_synced"]
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        self.hives(self.GOOD)
+        record.write_bytes(b"done")
+        self.guard()
+        for stopped, noted in (("user.reg", True), (note.name, False)):
+            with self.subTest(stopped):
+                self.hives(b"")
+
+                def full(path, data, mode):
+                    if path.name == stopped:
+                        raise OSError("no space")
+                    real(path, data, mode)
+
+                with contextlib.redirect_stderr(io.StringIO()):
+                    with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=full):
+                        self.assertFalse(MODULE["guard_registry"](*args))
+                    self.assertEqual(noted, note.exists())
+                    self.assertTrue(MODULE["guard_registry"](*args))
+                self.assertFalse(note.exists())
+                self.assertEqual(self.GOOD, (self.pfx / "user.reg").read_bytes())
+                self.assertEqual(b"done", record.read_bytes())
+
     def test_a_registry_that_changed_after_a_repair_was_noted_is_left_alone(self):
         note = self.pfx / ".droiddeck-registry-repair.zip"
         self.hives(self.GOOD)

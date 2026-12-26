@@ -3092,7 +3092,7 @@ def plan_repair(pfx, proton, env):
 
 def finish_repair(prefix_path, files):
     pfx = Path(prefix_path) / "pfx"
-    replaced = {}
+    replaced, finished = {}, True
     for name, (from_copy, damaged) in json.loads(files[REPAIR_PLAN]).items():
         reg, data = pfx / name, files["new/" + name]
         current = read_or_none(reg)
@@ -3105,6 +3105,7 @@ def finish_repair(prefix_path, files):
             except OSError as error:
                 print("droiddeck-game-env: %s not replaced (%s)" % (name, error), file=sys.stderr)
             current = read_or_none(reg)
+            finished = finished and current == data
         if current == data:
             replaced[name] = from_copy
     if replaced:
@@ -3112,8 +3113,9 @@ def finish_repair(prefix_path, files):
                          for part in ("kept/", "earlier/"))
         write_component_registry(prefix_path, replaced, component_registry(kept.get(WINCOMPONENTS_STATE))[1])
         restore_records(pfx, kept, earlier, replaced)
-    (pfx / HIVE_REPAIR).unlink()
-    sync_folder(pfx)
+    if finished:
+        (pfx / HIVE_REPAIR).unlink()
+        sync_folder(pfx)
     return replaced
 
 
@@ -3193,6 +3195,8 @@ def guard_registry(prefix_path, proton, env, keep=False):
                 for name, from_copy in replaced.items()), file=sys.stderr)
     except OSError as error:
         print("droiddeck-game-env: registry check skipped (%s)" % error, file=sys.stderr)
+        if any(data is not None and not whole_hive(data) for data in (read_or_none(pfx / name) for name in HIVES)):
+            return False
     finally:
         os.close(lock)
     return not (pfx / HIVE_REPAIR).exists()
