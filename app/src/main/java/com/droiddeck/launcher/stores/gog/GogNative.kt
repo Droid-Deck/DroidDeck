@@ -6,7 +6,9 @@ import com.droiddeck.launcher.stores.StoresNative
 object GogNative {
     private const val TAG = "GogNative"
 
+    const val KIND_GEN2_CHUNKS = 0
     const val KIND_GEN1_RANGES = 1
+    const val KIND_MAINTENANCE = 2
 
     interface Listener {
         fun onProgress(bytesDone: Long, bytesTotal: Long, filesDone: Int, filesTotal: Int, file: String, fileBytes: Long, verified: Boolean)
