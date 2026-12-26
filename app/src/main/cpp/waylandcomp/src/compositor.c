@@ -390,7 +390,7 @@ static int g_fallback_armed;
 
 volatile int g_fps_limit;
 volatile int g_release_unpaced;
-volatile int g_tick_mhz;
+atomic_int g_tick_mhz;
 
 volatile int g_bfi;
 volatile int g_bfi_picture_hold;
@@ -3299,7 +3299,7 @@ static int64_t scene_next_due(int64_t now, int64_t due, int limit) {
  * not also move drawing to the ticks: after a pass that outlasts its refresh the game then answers too late for the
  * next tick and runs at half rate. Buffer releases stay paced, as they hold the game below the panel's rate. */
 static int limit_left_to_ticks(void) {
-    const int limit = g_fps_limit, tick = g_tick_mhz;
+    const int limit = g_fps_limit, tick = atomic_load(&g_tick_mhz);
     return limit > 0 && tick > 0 && limit * 1000 >= tick - 1000 && !atomic_load(&g_stream_on) &&
            !vkp_framegen_active() && !g_bfi_running;
 }

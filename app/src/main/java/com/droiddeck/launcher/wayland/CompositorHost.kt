@@ -198,6 +198,7 @@ object CompositorHost {
         if (surface != null && attached != null && attached !== surface) return
         attached = null
         pauseVsync()
+        WaylandCompositor.nativeSetTickRate(0f)
         WaylandCompositor.nativeSetSurface(null)
     }
 
