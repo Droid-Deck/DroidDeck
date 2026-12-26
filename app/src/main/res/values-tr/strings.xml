@@ -633,7 +633,7 @@
     <string name="perf_game_cores">Oyun çekirdekleri</string>
     <string name="perf_game_cores_hint">Oyunlar için çekirdekler. Tümü seçiliyse Android serbestçe zamanlar.</string>
     <string name="perf_steam_sleep">Oynarken Steam belleğini boşalt (deneysel)</string>
-    <string name="perf_steam_sleep_hint">Oyunun birinci dakikasında Steam menülerini kenara kaldırır. Bundan sonra Steam menüsü biraz daha geç açılır.</string>
+    <string name="perf_steam_sleep_hint">Oyunun başlamasından bir dakika sonra Steam menülerini kenara kaldırır. Bundan sonra Steam menüsü biraz daha geç açılır.</string>
     <string name="perf_pace_cores">Kararlı oyunlarda güç tasarrufu</string>
     <string name="perf_pace_cores_hint">Oyun kare hızını sabit tutarken onu yavaş çekirdeklerde çalıştırır, geride kalınca her zamanki çekirdeklerine geri döndürür.</string>
     <string name="perf_client_ui">İstemci arayüzü</string>
