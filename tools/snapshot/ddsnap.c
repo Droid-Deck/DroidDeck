@@ -359,6 +359,13 @@ static int32_t *restore_failed_word, *restore_ready_word;
 static pid_t vk_asked_pid[MAX_PROCS];
 static uint64_t vk_asked_ctl[MAX_PROCS];
 static int vk_nasked, dump_committed;
+static volatile sig_atomic_t dump_cancelled;
+static int pending_slot = -1;
+
+static void cancel_dump(int sig) {
+  (void)sig;
+  dump_cancelled = 1;
+}
 
 // The threads the dump stopped, each traced by this process.
 static int nseized;
@@ -415,6 +422,15 @@ static void vk_rebuild_asked(void) {
 
 static const char *unfinished_file;
 
+static void abandon_dump(void) {
+  if (unfinished_file) syscall(SYS_unlinkat, AT_FDCWD, unfinished_file, 0);
+  if (dump_committed) return;
+  // The parent may have renamed the directory and died before acknowledging it.
+  if (pending_slot >= 0) syscall(SYS_unlinkat, pending_slot, "set", 0);
+  if (vk_nasked) vk_rebuild_asked();
+  release_seized();
+}
+
 static void die(const char *fmt, ...) {
   char line[512];
   va_list ap;
@@ -427,9 +443,7 @@ static void die(const char *fmt, ...) {
   syscall(SYS_write, 2, "ddsnap: ", 8);
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
-  if (unfinished_file) syscall(SYS_unlinkat, AT_FDCWD, unfinished_file, 0);
-  if (vk_nasked && !dump_committed) vk_rebuild_asked();
-  if (!dump_committed) release_seized();
+  abandon_dump();
   if (restore_failed_word) {
     __atomic_store_n(restore_failed_word, 1, __ATOMIC_RELEASE);
     syscall(SYS_futex, restore_ready_word, FUTEX_WAKE, 1, NULL, NULL, 0);
@@ -455,8 +469,7 @@ static void give_up_with(int code, const char *fmt, va_list ap) {
   syscall(SYS_write, 2, "ddsnap: ", 8);
   syscall(SYS_write, 2, line, n);
   syscall(SYS_write, TRACE_FD, line, n);
-  if (vk_nasked && !dump_committed) vk_rebuild_asked();
-  if (!dump_committed) release_seized();
+  abandon_dump();
   syscall(SYS_exit_group, code);
   __builtin_unreachable();
 }
@@ -466,6 +479,10 @@ static void give_up(const char *fmt, ...) {
   va_start(ap, fmt);
   give_up_with(EXIT_UNTOUCHED, fmt, ap);
   va_end(ap);
+}
+
+static void check_dump_cancelled(void) {
+  if (dump_cancelled && !dump_committed) give_up("save cancelled");
 }
 
 static void refuse(const char *fmt, ...) {
@@ -920,6 +937,7 @@ static int seize_process(pid_t pid) {
     // The kernel refuses exiting threads (EPERM) and threads in the middle of an exec for a moment.
     int ok = 0, err = 0;
     for (int tries = 0; tries < 40; tries++) {
+      check_dump_cancelled();
       if (ptrace(PTRACE_SEIZE, tid, 0, 0) == 0) {
         ok = 1;
         break;
@@ -1148,6 +1166,7 @@ static void step_to_call(pid_t tid, struct user_pt_regs *r, uint64_t ranges[][2]
 // among it) must be in the snapshot of whichever process holds it.
 static void step_all_to_calls(const pid_t *pids, int count) {
   for (int p = 0; p < count; p++) {
+    check_dump_cancelled();
     char path[96];
     target = pids[p];
     snprintf(path, sizeof(path), "/proc/%d/mem", target);
@@ -1167,10 +1186,11 @@ static void step_all_to_calls(const pid_t *pids, int count) {
   }
 }
 
-static void dump_threads(struct snap_proc *p) {
+static void dump_threads(struct snap_proc *p, const pid_t *tids, int count) {
   nthreads = 0;
-  for (int i = 0; i < nseized; i++) {
-    pid_t tid = seized[i];
+  for (int i = 0; i < count; i++) {
+    check_dump_cancelled();
+    pid_t tid = tids[i];
     char path[96];
     snprintf(path, sizeof(path), "/proc/%d/task/%d", target, tid);
     struct stat st;
@@ -1663,6 +1683,7 @@ static void dump_fds(struct snap_proc *p, int owner_index) {
   struct dirent *e;
   nfds = 0;
   while ((e = readdir(d))) {
+    check_dump_cancelled();
     if (e->d_name[0] == '.') continue;
     if (nfds == MAX_FDS) refuse("process %d holds more than %d descriptors", target, MAX_FDS);
     struct snap_fd *s = &fds[nfds];
@@ -1760,6 +1781,7 @@ static void memfile_fill(struct snap_obj *o, const struct snap_vma *v, char *buf
     sparse = inject(target, SYS_madvise, (long)v->start, (long)(v->end - v->start), MADV_WILLNEED, 0) == 0;
   }
   for (uint64_t a = v->start; a < v->end; a += CHUNK) {
+    check_dump_cancelled();
     size_t step = v->end - a > CHUNK ? CHUNK : v->end - a;
     if (gpu) {
       size_t pages = step / 4096;
@@ -2014,6 +2036,7 @@ static void dump_memory(struct snap_proc *p, int data) {
   load_own_ranges();
   int dmabuf_places = p->vk_control != 0;
   while (fgets(line, sizeof(line), f)) {
+    check_dump_cancelled();
     if (nvmas == MAX_VMAS) die("too many mappings");
     struct snap_vma *v = &vmas[nvmas];
     memset(v, 0, sizeof(*v));
@@ -2111,6 +2134,7 @@ static void dump_memory(struct snap_proc *p, int data) {
                     (v->prot & PROT_READ);
     if (!place_only && (v->kind == VMA_ANON || v->kind == VMA_FILE_PRIVATE || v->kind == VMA_PRIVATE_OBJ)) {
       for (uint64_t a = v->start; a < v->end;) {
+        check_dump_cancelled();
         uint64_t count = (v->end - a) / (uint64_t)page;
         if (count > 512) count = 512;
         if (syscall(SYS_pread64, pagemap, entries, count * 8, a / (uint64_t)page * 8) != (long)(count * 8)) die("pagemap");
@@ -2170,6 +2194,47 @@ static void dump_memory(struct snap_proc *p, int data) {
   p->nruns = nruns;
 }
 
+struct queued_message {
+  struct queued_message *next;
+  int receiver, nfds;
+  uint32_t size;
+  unsigned char bytes[];
+};
+
+static int unix_candidate(int i) {
+  struct snap_obj *o = &objs[i];
+  if (o->kind != OBJ_UNIX || o->listening || o->external == 2 || sock_dups[i] < 0) return 0;
+  if (o->external != 1) return 1;
+  for (int j = 0; j < set.nobjs; j++)
+    if (objs[j].kind == OBJ_UNIX && objs[j].listening && objs[j].namelen == o->peer_namelen &&
+        !memcmp(objs[j].name, o->peer_name, (size_t)o->peer_namelen))
+      return 1;
+  return 0;
+}
+
+// Keep SCM_RIGHTS with the live queue. A cancelled save must return the data before detaching.
+static void put_back_messages(struct queued_message *head) {
+  int failed = 0;
+  for (struct queued_message *q = head; q; q = q->next) {
+    int peer = objs[q->receiver].peer;
+    struct iovec iov = {q->bytes, q->size};
+    struct msghdr m = {.msg_iov = &iov, .msg_iovlen = 1};
+    union {
+      struct cmsghdr h;
+      char space[CMSG_SPACE(sizeof(int) * 253)];
+    } ctl;
+    if (q->nfds) {
+      m.msg_control = &ctl;
+      m.msg_controllen = CMSG_SPACE(sizeof(int) * q->nfds);
+      ctl.h = (struct cmsghdr){.cmsg_level = SOL_SOCKET, .cmsg_type = SCM_RIGHTS, .cmsg_len = CMSG_LEN(sizeof(int) * q->nfds)};
+      memcpy(CMSG_DATA(&ctl.h), q->bytes + q->size, sizeof(int) * q->nfds);
+    }
+    if (peer >= 0 && sendmsg(sock_dups[peer], &m, MSG_NOSIGNAL | MSG_DONTWAIT) != q->size) failed++;
+    for (int k = 0; k < q->nfds; k++) close(((int *)CMSG_DATA(&ctl.h))[k]);
+  }
+  if (failed) incomplete("%d queued socket messages could not be returned", failed);
+}
+
 // Pairs the unix sockets inside the set. sock_diag is closed to apps, so each socket whose peer may be in
 // the set sends a token and the socket that receives it is the peer. Every queue was drained first.
 // TCP connections pair by address: each end's own address is the other's peer.
@@ -2190,51 +2255,71 @@ static void pair_sockets(void) {
   }
   for (int i = 0; i < set.nobjs; i++) {
     struct snap_obj *o = &objs[i];
-    if ((o->kind != OBJ_UNIX && (o->kind != OBJ_SOCKET || o->peer < 0)) || o->listening || sock_dups[i] < 0) continue;
-    // drain what is queued for this end
+    if (o->kind == OBJ_SOCKET && o->peer >= 0 && sock_dups[i] >= 0) {
+      int bytes = 0;
+      if (ioctl(sock_dups[i], FIONREAD, &bytes) == 0 && bytes > 0) {
+        char *buf = xcalloc(1, bytes);
+        ssize_t n = recv(sock_dups[i], buf, bytes, MSG_PEEK | MSG_DONTWAIT);
+        if (n > 0) obj_append(o, buf, (size_t)n);
+        free(buf);
+      }
+    }
+  }
+  check_dump_cancelled();
+  struct queued_message *head = NULL, **tail = &head;
+  for (int i = 0; i < set.nobjs; i++) {
+    struct snap_obj *o = &objs[i];
+    if (!unix_candidate(i)) continue;
     for (;;) {
-      char buf[65536];
+      int rights[253], nfds = 0;
       union {
         struct cmsghdr h;
-        char space[CMSG_SPACE(sizeof(int) * 64)];
+        char space[CMSG_SPACE(sizeof(rights)) + CMSG_SPACE(sizeof(struct ucred))];
       } ctl;
-      struct iovec iov = {buf, sizeof(buf)};
+      size_t size = 65536;
+      if (o->sotype == SOCK_STREAM) {
+        int pending;
+        if (ioctl(sock_dups[i], FIONREAD, &pending) == 0 && pending >= 0) {
+          if (!pending) break;
+          if ((size_t)pending < size) size = (size_t)pending;
+        }
+      } else {
+        ssize_t len = recv(sock_dups[i], NULL, 0, MSG_PEEK | MSG_TRUNC | MSG_DONTWAIT);
+        if (len <= 0) break;
+        size = (size_t)len;
+      }
+      struct queued_message *q = xcalloc(1, sizeof(*q) + size + sizeof(rights));
+      struct iovec iov = {q->bytes, size};
       struct msghdr m = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = &ctl, .msg_controllen = sizeof(ctl)};
       long n = recvmsg(sock_dups[i], &m, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
-      if (n <= 0) break;
-      int nfds = 0;
-      for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))
-        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
-          for (size_t k = 0; k < (c->cmsg_len - CMSG_LEN(0)) / sizeof(int); k++, nfds++) close(((int *)CMSG_DATA(c))[k]);
-      if (nfds || (m.msg_flags & MSG_CTRUNC)) fprintf(stderr, "ddsnap: socket %d: %ld queued bytes carried %d descriptors, which are lost\n", i, n, nfds);
-      if (o->sotype != SOCK_STREAM) {
-        uint32_t len = (uint32_t)n;
-        obj_append(o, &len, sizeof(len));
+      if (n <= 0) {
+        free(q);
+        break;
       }
-      obj_append(o, buf, (size_t)n);
+      for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))
+        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) {
+          nfds = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+          memcpy(rights, CMSG_DATA(c), sizeof(int) * nfds);
+        }
+      q->receiver = i;
+      q->size = (uint32_t)n;
+      q->nfds = nfds;
+      memcpy(q->bytes + n, rights, sizeof(int) * nfds);
+      struct queued_message *smaller = realloc(q, sizeof(*q) + n + sizeof(int) * nfds);
+      *tail = smaller ? smaller : q;
+      tail = &(*tail)->next;
     }
   }
   for (int i = 0; i < set.nobjs; i++) {
     struct snap_obj *o = &objs[i];
-    if (o->kind != OBJ_UNIX || o->listening || o->peer >= 0 || o->external == 2 || sock_dups[i] < 0) continue;
-    if (o->external == 1) {
-      // Connected to a named server: inside the set if a listener here has that name.
-      struct sockaddr_un a;
-      socklen_t al = sizeof(a);
-      if (getpeername(sock_dups[i], (struct sockaddr *)&a, &al) != 0) continue;
-      int internal = 0;
-      for (int j = 0; j < set.nobjs; j++)
-        if (objs[j].kind == OBJ_UNIX && objs[j].listening && objs[j].namelen == (int)(al - sizeof(sa_family_t)) &&
-            !memcmp(objs[j].name, a.sun_path, (size_t)objs[j].namelen))
-          internal = 1;
-      if (!internal) continue;
-    }
+    if (!unix_candidate(i) || o->peer >= 0) continue;
     uint64_t token = 0x646473746f6b0000ULL | (uint64_t)i;
     if (send(sock_dups[i], &token, sizeof(token), MSG_DONTWAIT | MSG_NOSIGNAL) != sizeof(token)) continue;
     for (int j = 0; j < set.nobjs; j++) {
       if (j == i || objs[j].kind != OBJ_UNIX || objs[j].listening || sock_dups[j] < 0) continue;
       uint64_t got = 0;
-      if (recv(sock_dups[j], &got, sizeof(got), MSG_DONTWAIT) == sizeof(got) && got == token) {
+      if (recv(sock_dups[j], &got, sizeof(got), MSG_PEEK | MSG_DONTWAIT) == sizeof(got) && got == token) {
+        recv(sock_dups[j], &got, sizeof(got), MSG_DONTWAIT);
         o->peer = j;
         objs[j].peer = i;
         o->external = 0;
@@ -2243,9 +2328,18 @@ static void pair_sockets(void) {
       }
     }
   }
+  put_back_messages(head);
+  while (head) {
+    struct queued_message *q = head;
+    head = head->next;
+    struct snap_obj *o = &objs[q->receiver];
+    if (o->sotype != SOCK_STREAM) obj_append(o, &q->size, sizeof(q->size));
+    obj_append(o, q->bytes, q->size);
+    free(q);
+  }
   for (int i = 0; i < set.nobjs; i++) {
     if (objs[i].kind == OBJ_UNIX && !objs[i].listening && objs[i].peer < 0 && objs[i].external == 0) objs[i].external = 3;
-    if (sock_dups[i] >= 0) close(sock_dups[i]);
+    if (objs[i].kind != OBJ_SOCKET && sock_dups[i] >= 0) close(sock_dups[i]);
   }
 }
 
@@ -2507,9 +2601,10 @@ static int32_t vk_settled(pid_t pid, uint64_t control) {
   int32_t now[2] = {0, 0};
   // A failed save before this one had the shim build its GPU state again: let that finish first.
   for (int waited = 0; waited < 60000; waited += 20) {
+    check_dump_cancelled();
     struct iovec l = {now, sizeof(now)}, r = {(void *)(uintptr_t)control, sizeof(now)};
     if (rsys(SYS_process_vm_readv, pid, (long)&l, 1, (long)&r, 1, 0) != sizeof(now)) return 0;
-    if (now[0] != 2 && now[1] != 5) return now[1];
+    if (now[0] != 2 && now[0] != 3 && now[1] != 5) return now[1];
     struct timespec t = {0, 20000000};
     nanosleep(&t, NULL);
   }
@@ -2622,6 +2717,7 @@ static void vk_await(const pid_t *list, uint64_t *controls, int count) {
   int refused = 0;
   static int unverified;
   for (int waited = 0;; waited += 20) {
+    check_dump_cancelled();
     int pending = 0;
     for (int i = 0; i < count; i++) {
       if (!controls[i]) continue;
@@ -2903,6 +2999,7 @@ static void refuse_unplaceable_fds(const pid_t *list, int count) {
 static void refuse_unreachable_mappings(const pid_t *list, const uint64_t *vk, int count) {
   char line[1024 + PATH_LEN], path[64];
   for (int i = 0; i < count; i++) {
+    check_dump_cancelled();
     snprintf(path, sizeof(path), "/proc/%d/maps", list[i]);
     FILE *f = fopen(path, "r");
     if (!f) continue;
@@ -2978,7 +3075,49 @@ static void end_spills(void) {
   }
 }
 
-static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
+enum dump_mode { DUMP_ONLY, KILL_AFTER, COMMIT_STDIN };
+
+static void start_dump(enum dump_mode mode) {
+  struct sigaction action = {.sa_handler = cancel_dump, .sa_flags = SA_RESTART};
+  sigemptyset(&action.sa_mask);
+  if (sigaction(SIGTERM, &action, NULL) || signal(SIGPIPE, SIG_IGN) == SIG_ERR) give_up("cannot handle cancellation");
+  sigset_t term;
+  sigemptyset(&term);
+  sigaddset(&term, SIGTERM);
+  if (sigprocmask(SIG_UNBLOCK, &term, NULL)) give_up("cannot unblock cancellation");
+  if (mode == COMMIT_STDIN) fprintf(stderr, "ddsnap: cancellable\n");
+}
+
+static void finish_dump(const pid_t *list, int count, enum dump_mode mode) {
+  check_dump_cancelled();
+  if (mode == DUMP_ONLY) return;
+  if (mode == COMMIT_STDIN) {
+    fprintf(stderr, "ddsnap: ready\n");
+    struct pollfd input = {.fd = STDIN_FILENO, .events = POLLIN};
+    for (;;) {
+      check_dump_cancelled();
+      int ready = poll(&input, 1, 100);
+      if (!ready || (ready < 0 && errno == EINTR)) continue;
+      char command;
+      if (ready < 0 || read(STDIN_FILENO, &command, 1) != 1 || command != 'K') give_up("save cancelled");
+      break;
+    }
+  }
+  check_dump_cancelled();
+  dump_committed = 1;
+  // The killed processes' TCP connections end with a reset: one left in TIME_WAIT keeps its listener's
+  // port from being bound again by the restore.
+  for (int i = 0; i < set.nobjs; i++)
+    if (objs[i].kind == OBJ_SOCKET && sock_dups[i] >= 0)
+      setsockopt(sock_dups[i], SOL_SOCKET, SO_LINGER, &(struct linger){1, 0}, sizeof(struct linger));
+  for (int i = 0; i < count; i++) kill(list[i], SIGKILL);
+  for (int i = 0; i < set.nobjs; i++)
+    if (objs[i].kind == OBJ_SOCKET && sock_dups[i] >= 0) close(sock_dups[i]);
+}
+
+static int cmd_dump(const char *dir, enum dump_mode mode, pid_t *roots, int nroots) {
+  start_dump(mode);
+  int kill_after = mode != DUMP_ONLY;
   int64_t began = clock_ns(CLOCK_MONOTONIC), stopped = 0, written = 0;
   procs = xcalloc(MAX_PROCS, sizeof(*procs));
   objs = xcalloc(MAX_OBJS, sizeof(*objs));
@@ -2987,6 +3126,10 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   for (int i = 0; i < MAX_OBJS; i++) sock_dups[i] = anon_dups[i] = -1;
   long made = syscall(SYS_mkdirat, AT_FDCWD, dir, 0700);
   if (made != 0 && made != -EEXIST) die("mkdir %s: %ld", dir, made);
+  if (mode == COMMIT_STDIN) {
+    pending_slot = (int)syscall(SYS_openat, AT_FDCWD, dir, O_DIRECTORY | O_RDONLY | O_CLOEXEC, 0);
+    if (pending_slot < 0) give_up("cannot open pending slot");
+  }
   end_spills();
   pid_t list[MAX_PROCS];
   int count;
@@ -2999,6 +3142,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   uint64_t vk_controls[MAX_PROCS] = {0};
   int waves[MAX_PROCS] = {0};
   for (int i = 0; i < count && !getenv("DDSNAP_NO_VK"); i++) {
+    check_dump_cancelled();
     vk_controls[i] = vk_control_of(list[i]);
     if (vk_controls[i]) waves[i] = display_server_wave(list[i]);
   }
@@ -3006,6 +3150,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   refuse_unreachable_mappings(list, vk_controls, count);
   refuse_without_room(dir, save_size(list, vk_controls, count));
   for (int wave = 0; wave < 3; wave++) {
+    check_dump_cancelled();
     uint64_t asked[MAX_PROCS] = {0};
     for (int i = 0; i < count; i++) {
       if (!vk_controls[i] || waves[i] != wave) continue;
@@ -3027,6 +3172,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   for (int again = 1; again;) {
     again = 0;
     for (int i = 0; i < count; i++) {
+      check_dump_cancelled();
       int r = seize_process(list[i]);
       if (r < 0) {
         say("process %d exited before it was stopped", list[i]);
@@ -3072,6 +3218,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   note_shared_files(list, count);
   stopped = clock_ns(CLOCK_MONOTONIC);
   for (int i = 0; i < count; i++) {
+    check_dump_cancelled();
     struct snap_proc *p = &procs[i];
     target = list[i];
     char path[PATH_LEN + 32];
@@ -3101,22 +3248,19 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
       i--;
       continue;
     }
-    // only this process's threads
-    pid_t all[sizeof(seized) / sizeof(seized[0])];
-    int nall = nseized;
-    memcpy(all, seized, sizeof(pid_t) * (size_t)nall);
-    nseized = 0;
+    pid_t tids[MAX_THREADS];
+    int ntids = 0;
     snprintf(path, sizeof(path), "/proc/%d/task", target);
     DIR *d = opendir(path);
     struct dirent *e;
     while (d && (e = readdir(d))) {
       pid_t tid = (pid_t)atoi(e->d_name);
-      if (tid > 0) seized[nseized++] = tid;
+      if (tid <= 0) continue;
+      if (ntids == MAX_THREADS) refuse("too many threads in %d", target);
+      tids[ntids++] = tid;
     }
     if (d) closedir(d);
-    dump_threads(p);
-    nseized = nall;
-    memcpy(seized, all, sizeof(pid_t) * (size_t)nall);
+    dump_threads(p, tids, ntids);
     dump_process_info(p);
     save_owner_environment(dir, p->vpid, target);
     dump_fds(p, i);
@@ -3154,15 +3298,11 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
       if (procs[j].vpid == procs[i].vppid) procs[i].parent = j;
   }
   collect_zombies(list, count);
-  // The killed processes' TCP connections end with a reset: one left in TIME_WAIT keeps its listener's
-  // port from being bound again by the restore.
-  if (kill_after)
-    for (int i = 0; i < set.nobjs; i++)
-      if (objs[i].kind == OBJ_SOCKET && sock_dups[i] >= 0)
-        setsockopt(sock_dups[i], SOL_SOCKET, SO_LINGER, &(struct linger){1, 0}, sizeof(struct linger));
+  check_dump_cancelled();
   pair_sockets();
   begin_dump_changes();
   syscall(SYS_close, objdata);
+  check_dump_cancelled();
   int out = open_out(dir, "set");
   write_all(out, &set, sizeof(set));
   write_all(out, procs, sizeof(procs[0]) * (size_t)set.nprocs);
@@ -3181,18 +3321,15 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
           "ddsnap: saved %d processes, %d objects (%d socket pairs, %d sockets leaving the set, %d IP sockets, %d TCP "
           "connections inside the set), %d epoll entries, %d ended processes\n",
           set.nprocs, set.nobjs, pairs, external, ip, tcp_pairs, set.nepoll, nzombies);
-  dump_committed = kill_after;
+  finish_dump(list, count, mode);
   written = clock_ns(CLOCK_MONOTONIC);
-  for (int i = 0; i < count; i++) {
-    if (kill_after) kill(list[i], SIGKILL);
-  }
   if (kill_after) drop_file_cache(list, count);
   // where a slow save went: the programs' GPU state and stopping them, their memory, letting the cache go
   fprintf(stderr, "ddsnap: %lld ms to stop the session, %lld ms to write it, %lld ms after\n", (long long)((stopped - began) / 1000000),
           (long long)((written - stopped) / 1000000), (long long)((clock_ns(CLOCK_MONOTONIC) - written) / 1000000));
   if (!kill_after) {
     vk_rebuild_asked();
-    for (int i = 0; i < nseized; i++) ptrace(PTRACE_DETACH, seized[i], 0, 0);
+    release_seized();
   }
   return 0;
 }
@@ -5671,13 +5808,16 @@ int main(int argc, char **argv) {
   }
   if (argc >= 3) argv[2] = host_path(argv[2]);
   if (argc >= 4 && !strcmp(argv[1], "dump")) {
-    int kill_after = 0, session = 0;
+    enum dump_mode mode = DUMP_ONLY;
+    int session = 0;
     pid_t roots[MAX_PROCS];
     int n = 0;
     excluded[nexcluded++] = (pid_t)rsys(SYS_getpid, 0, 0, 0, 0, 0, 0);  // the preload's getpid translates
     for (int i = 3; i < argc; i++) {
       if (!strcmp(argv[i], "--kill"))
-        kill_after = 1;
+        mode = KILL_AFTER;
+      else if (!strcmp(argv[i], "--commit-stdin"))
+        mode = COMMIT_STDIN;
       else if (!strcmp(argv[i], "--session"))
         session = 1;
       else if (!strcmp(argv[i], "--exclude") && i + 1 < argc && nexcluded < 17)
@@ -5708,7 +5848,7 @@ int main(int argc, char **argv) {
     if (note_outside_dump(argv[2]))
       die("the list of saves outside the app's slots was not updated: the next session could remove files this "
           "save needs, so nothing was saved");
-    return cmd_dump(argv[2], kill_after, roots, n);
+    return cmd_dump(argv[2], mode, roots, n);
   }
   if (argc >= 4 && !strcmp(argv[1], "age")) {
     // makes a snapshot one of a session whose clocks read <seconds> later: what a device restart leaves, to try
@@ -5780,6 +5920,6 @@ int main(int argc, char **argv) {
     execv(self_path, own);
     die("exec %s: %s", self_path, strerror(errno));
   }
-  fprintf(stderr, "usage: ddsnap dump <dir> [--kill] [--root <pid>] (<pid>... | --session [--exclude <pid>]...) | ddsnap info <dir> | ddsnap restore <dir>\n");
+  fprintf(stderr, "usage: ddsnap dump <dir> [--kill | --commit-stdin] [--root <pid>] (<pid>... | --session [--exclude <pid>]...) | ddsnap info <dir> | ddsnap restore <dir>\n");
   return 2;
 }

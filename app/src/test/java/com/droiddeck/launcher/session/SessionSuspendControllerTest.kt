@@ -126,6 +126,34 @@ class SessionSuspendControllerTest {
         assertEquals(1, fixture.pagedIn.size)
     }
 
+    @Test fun headlessWakeDefersAudioAndPageInUntilThePlayerReturns() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        val before = fixture.signals.size
+        fixture.controller.resume(readBack = false, resumeAudioOnWake = false) { assertTrue(it) }
+        assertTrue(fixture.game.threads.all { it.state == 'S' })
+        assertFalse(fixture.signals.drop(before).any { it.signal == URG })
+        assertTrue(fixture.pagedIn.isEmpty())
+        assertEquals(0, fixture.audioResumes)
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(1, fixture.audioResumes)
+        assertEquals(1, fixture.pagedIn.size)
+    }
+
+    @Test fun refreezingAfterAHeadlessWakeKeepsAudioSuspended() {
+        val fixture = fixture(17)
+        fixture.control.writeText("0")
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        fixture.controller.resume(readBack = false, resumeAudioOnWake = false) { assertTrue(it) }
+        fixture.controller.freeze(pageOut = true) { assertTrue(it) }
+        assertTrue(fixture.game.threads.all { it.state == 't' })
+        assertEquals(0, fixture.audioResumes)
+        assertTrue(fixture.pagedIn.isEmpty())
+        fixture.controller.resume { assertTrue(it) }
+        assertEquals(1, fixture.audioResumes)
+    }
+
     @Test fun heldWebHelpersStayHeldThroughASuspend() {
         val fixture = fixture(17)
         fixture.control.writeText("0")

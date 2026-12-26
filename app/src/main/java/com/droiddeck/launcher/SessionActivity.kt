@@ -1578,7 +1578,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (com.droiddeck.launcher.session.QuestExperimental.isSupported())
                         com.droiddeck.launcher.ui.DrawerEdgeSwipe { onBackPressedDispatcher.onBackPressed() }
                 }
-                if (freezing || SessionState.savingSnapshot || SessionState.snapshotSealed || leavingFrozen) com.droiddeck.launcher.ui.SessionFreezeOverlay(
+                if (freezing || (SessionState.savingSnapshot && !SessionState.automaticSnapshot) || SessionState.snapshotSealed || leavingFrozen) com.droiddeck.launcher.ui.SessionFreezeOverlay(
                     // the last save's progress stays behind until the next save begins
                     pausedFrame, if (SessionState.savingSnapshot) SessionState.snapshotProgress else 0f, SessionState.snapshotSealed || leavingFrozen, "",
                     onCovered = { releaseFreezeHold() },
@@ -7565,6 +7565,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val top = surfaceAt[1] - overlayAt[1]
         val bounds = android.graphics.Rect(left, top, left + width, top + height)
         val requestedAt = SystemClock.elapsedRealtime()
+        val session = SessionState.sessionId
         withPictureFrame { done ->
             try {
                 android.view.PixelCopy.request(surfaceView, bitmap, { result ->
@@ -7578,6 +7579,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (result == android.view.PixelCopy.SUCCESS && !isDestroyed) {
                         pausedFrame = com.droiddeck.launcher.ui.PausedFrame(bitmap.asImageBitmap(), bounds)
                         pausedFrameWanted = false
+                        if (!freezing && SessionState.snapshotsOn) Thread({
+                            val frame = snapshotJpeg(bitmap)
+                            uiHandler.post {
+                                if (SessionState.running && session == SessionState.sessionId && frame != null)
+                                    com.droiddeck.launcher.session.SessionSnapshots.lastPausedFrame = frame
+                            }
+                        }, "paused-frame").start()
                     } else {
                         bitmap.recycle()
                     }
@@ -7690,6 +7698,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return lit >= 3
     }
 
+    private fun snapshotJpeg(full: android.graphics.Bitmap): ByteArray? = runCatching {
+        val scale = minOf(1f, PAUSED_FRAME_MAX_EDGE / maxOf(full.width, full.height).toFloat())
+        val bitmap = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(
+            full, maxOf(1, (full.width * scale).toInt()), maxOf(1, (full.height * scale).toInt()), true,
+        ) else full
+        try {
+            val bytes = java.io.ByteArrayOutputStream()
+            if (bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, bytes)) bytes.toByteArray() else null
+        } finally {
+            if (bitmap !== full) bitmap.recycle()
+        }
+    }.getOrNull()
+
     /** Saves the session to storage: its picture is taken first, to freeze over while the save runs and to show for it later. */
     private fun freezeSession() {
         if (freezing || SessionState.savingSnapshot || !SessionState.running) return
@@ -7716,23 +7737,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 val picture = shown ?: external
                 rememberFrozenCard()
                 Thread({
-                    com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = picture?.let { full ->
-                        runCatching {
-                            val scale = minOf(1f, PAUSED_FRAME_MAX_EDGE / maxOf(full.width, full.height).toFloat())
-                            val bitmap = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(
-                                full, maxOf(1, (full.width * scale).toInt()), maxOf(1, (full.height * scale).toInt()), true,
-                            ) else full
-                            java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
-                                .also { if (bitmap !== full) bitmap.recycle() }
-                        }.getOrNull()
-                    }
+                    val frame = picture?.let(::snapshotJpeg)
                     if (picture != null && picture !== shown) picture.recycle()
                     uiHandler.post {
                         // only for the session the freeze was asked in, and only while it can still be saved
                         if (SessionState.running && SessionState.sessionId == session && SessionState.snapshotsOn &&
-                            !SessionState.savingSnapshot && !SessionState.closing) SessionService.saveNow(this)
-                        else {
-                            com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = null
+                            !SessionState.savingSnapshot && !SessionState.closing) {
+                            com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = frame
+                            SessionService.saveNow(this)
+                        } else {
                             freezing = false
                         }
                     }

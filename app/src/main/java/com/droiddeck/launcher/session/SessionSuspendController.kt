@@ -160,14 +160,14 @@ internal class SessionSuspendController(
         cancelled = true
     }
 
-    fun resume(completion: (Boolean) -> Unit) {
+    fun resume(readBack: Boolean = true, resumeAudioOnWake: Boolean = true, completion: (Boolean) -> Unit) {
         submit({
             val records = frozen
             val advancedTo = advanceClock()
             adopted = emptyList()
             answeredLate = emptyList()
             val running = watchLosses()
-            runAudio(resumeAudio)
+            if (resumeAudioOnWake) runAudio(resumeAudio)
             val resumed = restoreSafely(records)
             if (resumed) {
                 frozen = emptyList()
@@ -179,7 +179,7 @@ internal class SessionSuspendController(
             val restoredAll = resumed && awaitRestored(running)
             restoreOutstanding = frozen.isNotEmpty() || spilledTargets.isNotEmpty()
             completion(restoredAll && !guestLost)
-            if (resumed) readBack(waitForRestore = false)
+            if (resumed && readBack) readBack(waitForRestore = false)
         }, { completion(false) })
     }
 

@@ -2429,9 +2429,9 @@ static void *control_thread(void *arg) {
   for (;;) {
     struct timespec t = {0, 20000000};
     nanosleep(&t, NULL);
-    int req = __atomic_load_n(&ddsnap_vk_control.request, __ATOMIC_ACQUIRE);
+    // A rebuild can arrive while the checkpoint request is being claimed.
+    int req = __atomic_exchange_n(&ddsnap_vk_control.request, 0, __ATOMIC_ACQUIRE);
     if (req == 1) {
-      ddsnap_vk_control.request = 0;
       if (rebuild_failed) {
         shim_log("control: checkpoint requested after a failed rebuild");
         __atomic_store_n(&ddsnap_vk_control.state, -1, __ATOMIC_RELEASE);
@@ -2441,7 +2441,6 @@ static void *control_thread(void *arg) {
       // -3: refused before the driver was let go, nothing changed; -1: failed after
       __atomic_store_n(&ddsnap_vk_control.state, r == 0 ? 2 : released ? -1 : -3, __ATOMIC_RELEASE);
     } else if (req == 2 || req == 3) {
-      ddsnap_vk_control.request = 0;
       if (rebuild_failed) {
         shim_log("control: restore requested after a failed rebuild");
         __atomic_store_n(&ddsnap_vk_control.state, -2, __ATOMIC_RELEASE);

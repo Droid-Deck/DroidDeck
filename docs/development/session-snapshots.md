@@ -36,7 +36,9 @@ Retail kernels are GKI: `CHECKPOINT_RESTORE` is off, so pids, tids, `PR_SET_MM_M
 
 Each frozen session is a directory under `/var/lib/droiddeck-snapshots` with its own id. The user
 manages them: nothing is limited or evicted, and freezing a game twice makes two slots. `meta.json`
-holds the game, when it was frozen and its size; `frame.jpg` is its last picture. `droiddeckctl state`
+holds the game, when it was frozen and its size. An automatic save has `auto: true`. Older slots
+and manual saves default to false. The last picture is `frame.jpg`, taken from the paused frame
+when the save has no picture of its own. `droiddeckctl state`
 lists them under `session.snapshot.slots`, and `start steam --restore --slot <id>` thaws one.
 
 The UI calls them save states (the code still says frozen/thaw). The Save states tab lists them, each
@@ -65,8 +67,8 @@ session was thawed from. What they do depend on:
 - The files their programs have mapped. Proton tools count as in use while any session is frozen, so
   queued component changes wait.
 - The staged GPU memory. The shims of a session write it to the one path they were started with
-  (`DD_VKSHIM_STAGE`, `…/vk`); a save moves that directory into the slot, and a thaw makes the path a
-  link to the slot's copy.
+  (`DD_VKSHIM_STAGE`, `…/vk`). A save hard-links the files into the slot so the live session can
+  still use them if publication fails. A thaw links the staging path to the slot’s directory.
 
 A slot goes when it is discarded and when its session is thawed and ends without being frozen again.
 A thawed session that is frozen again takes its own slot back. While it runs its slot cannot be
@@ -123,7 +125,24 @@ path points into it.
    (its browser starts a new one) and a process the hook keeps lingering after its program exited. The
    Agent tab's programs load the session preload too, but are not the session's: they carry
    `DD_AGENT=1` and are left out, or a freeze would end the agent.
-5. The originals are killed.
+5. The app runs `ddsnap dump <dir> --commit-stdin --session`. After writing `set`, ddsnap prints
+   `ddsnap: ready` and keeps the guests stopped. The app copies the controller files, links the
+   GPU files, writes the metadata and renames `<id>.new` to `<id>`. Only then does it send `K` on
+   stdin to commit. The dumper resets TCP connections, kills the originals and drops the file
+   cache. The standalone `--kill` command commits without waiting for input.
+6. Before commit, `SIGTERM`, `A` or EOF cancels the dump with exit 75. The dumper removes `set`
+   through an open directory descriptor, even if the app renamed the directory before it died.
+   It asks the Vulkan shims to rebuild and detaches the stopped threads. The app rolls back a
+   failed publication and keeps the previous slot. After commit, cancellation has no effect.
+
+### Background saves
+
+`SessionService.saveSnapshot(automatic = true, slotOverride = id)` accepts a hidden, suspended
+session. It keeps the panel paused and rumble, audio and the microphone quiet while the guests
+wake. Disk spills must finish restoring before the dump. The controller skips the optional zRAM
+read-back. A refusal returns the hidden session to RAM suspend, and a final refusal blocks further
+automatic attempts for this session. Returning during the dump cancels it and resumes the game.
+If commit won the race, `SessionState.autoThawSlot` identifies the slot to restore on return.
 
 ## Restore
 
