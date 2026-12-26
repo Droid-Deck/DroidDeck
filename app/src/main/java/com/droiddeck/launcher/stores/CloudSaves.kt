@@ -13,6 +13,7 @@ import com.droiddeck.launcher.stores.ea.EaSaveRules
 import com.droiddeck.launcher.stores.epic.EpicApiClient
 import com.droiddeck.launcher.stores.epic.EpicCredentialStore
 import com.droiddeck.launcher.stores.epic.EpicPrefs
+import com.droiddeck.launcher.stores.epic.EpicSaveRules
 import com.droiddeck.launcher.stores.gog.GogAuth
 import com.droiddeck.launcher.stores.gog.GogPrefs
 import com.droiddeck.launcher.stores.ubisoft.UbisoftAuth
@@ -20,8 +21,11 @@ import com.droiddeck.launcher.stores.ubisoft.UbisoftCloud
 import com.droiddeck.launcher.stores.ubisoft.UbisoftCloudTransport
 import com.droiddeck.launcher.stores.ubisoft.UbisoftConnect
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.DirectoryNotEmptyException
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -33,6 +37,9 @@ object CloudSaves {
     private const val BACKUPS = 3
     private const val PARALLEL = 6
     private const val CLOUD_LAYOUT = 2
+    private const val EPIC_MANIFEST_LAYOUT = 1
+
+    private val EPIC_MECHANICAL_DIRS = listOf("manifests", "Chunks", "ChunksV2", "ChunksV3", "ChunksV4", "ChunksV5")
 
     class Result(val result: String, val files: Int, val bytes: Long, val reason: String, val conflicts: Int = 0, val detail: String = "") {
         val ok: Boolean get() = result != "failed"
@@ -101,7 +108,10 @@ object CloudSaves {
             if (cached == TEMPLATE_NONE) {
                 if (noneTemplateIsCurrent(p.getLong("cloud_template_at_$id", 0L), System.currentTimeMillis())) return ""
                 retryNone = true
-            } else if (cached.isNotEmpty()) return cached
+            } else if (cached.isNotEmpty()) {
+                if (store == Store.EPIC) refreshEpicFilters(context, p, id, sidecar)
+                return cached
+            }
         }
         var gogLocation = ""
         val fetched = when (store) {
@@ -118,7 +128,9 @@ object CloudSaves {
                 val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
                 val ns = sidecar.extra["namespace"].orEmpty()
                 val item = sidecar.extra["catalogItemId"].orEmpty()
-                if (ns.isEmpty() || item.isEmpty()) "" else EpicApiClient.getCustomAttribute(token, ns, item, "CloudSaveFolder")
+                val folder = if (ns.isEmpty() || item.isEmpty()) "" else EpicApiClient.getCustomAttribute(token, ns, item, "CloudSaveFolder") ?: return null
+                if (folder.isNotEmpty()) cacheEpicFilters(context, p, token, ns, item, id)
+                folder
             }
             Store.UBISOFT -> UBISOFT_TEMPLATE
             Store.EA -> eaRules(context, id) ?: return null
@@ -134,6 +146,24 @@ object CloudSaves {
             .apply()
         Log.i(TAG, "cloud ${store.id} $id template ${if (fetched.isEmpty()) "none" else "found"}")
         return fetched
+    }
+
+    private fun cacheEpicFilters(context: Context, p: SharedPreferences, token: String, ns: String, item: String, id: String) {
+        val include = runCatching { EpicApiClient.getCustomAttribute(token, ns, item, "CloudIncludeList") }.getOrNull()
+        val exclude = runCatching { EpicApiClient.getCustomAttribute(token, ns, item, "CloudExcludeList") }.getOrNull()
+        p.edit().apply {
+            include?.let { putString("cloud_include_$id", it) }
+            exclude?.let { putString("cloud_exclude_$id", it) }
+        }.apply()
+        Log.i(TAG, "cloud epic $id filters ${include.orEmpty()} / ${exclude.orEmpty()}")
+    }
+
+    private fun refreshEpicFilters(context: Context, p: SharedPreferences, id: String, sidecar: StoreGameSidecar) {
+        if (p.contains("cloud_include_$id") && p.contains("cloud_exclude_$id")) return
+        val token = EpicCredentialStore.getValidAccessToken(context) ?: return
+        val ns = sidecar.extra["namespace"].orEmpty()
+        val item = sidecar.extra["catalogItemId"].orEmpty()
+        if (ns.isNotEmpty() && item.isNotEmpty()) cacheEpicFilters(context, p, token, ns, item, id)
     }
 
     private fun gogClientId(context: Context, id: String, folder: File): String? =
@@ -221,8 +251,15 @@ object CloudSaves {
         }
         Store.EPIC -> {
             val token = EpicCredentialStore.getValidAccessToken(context)
-            val account = EpicCredentialStore.load(context)?.accountId.orEmpty()
-            if (token == null || account.isEmpty()) null else EpicCloud(account, id, token)
+            val account = EpicCredentialStore.load(context)?.takeIf { it.accessToken == token }?.accountId.orEmpty()
+            if (token == null || account.isEmpty()) null else {
+                val p = prefs(context, store)
+                if (!p.contains("cloud_include_$id") || !p.contains("cloud_exclude_$id")) {
+                    throw IOException("Epic cloud save filters are not available yet")
+                }
+                val rules = EpicSaveRules(p.getString("cloud_include_$id", "").orEmpty(), p.getString("cloud_exclude_$id", "").orEmpty())
+                EpicCloud(account, id, token, rules)
+            }
         }
         Store.UBISOFT -> {
             val session = UbisoftAuth.current(context)
@@ -336,6 +373,46 @@ object CloudSaves {
             }
         }
         if (result == null || result.failed == 0) p.edit().putInt("cloud_layout_$id", CLOUD_LAYOUT).apply()
+    }
+
+    internal fun migrateEpicManifest(context: Context, store: Store, id: String, dir: File, cloud: CloudTransport?) {
+        val p = prefs(context, store)
+        if (p.getInt("cloud_epic_layout_$id", 0) >= EPIC_MANIFEST_LAYOUT) return
+        if (cloud == null) return
+        val base = baseline(context, store, id).orEmpty()
+        val root = dir.canonicalFile
+        val mechanical = base.filterKeys { key -> EPIC_MECHANICAL_DIRS.any { key.startsWith("$it/") } }
+        val tracked = mechanical.mapNotNull { (name, entry) ->
+            val file = File(root, name)
+            if (file != file.canonicalFile || !file.path.startsWith(root.path + File.separator)) null else file to entry
+        }
+        val obsolete = tracked.filter { (file, entry) -> file.isFile && md5(file) == entry.localMd5 }
+        if (!backupReplaced(context, store, id, root, obsolete.map { it.first })) {
+            StoresState.logLine("cloud epic $id migrate result=failed reason=backup-failed")
+            return
+        }
+        try {
+            for ((file, entry) in obsolete) {
+                if (file.isFile && md5(file) == entry.localMd5) Files.deleteIfExists(file.toPath())
+            }
+            val parents = tracked.flatMap { (file, _) ->
+                generateSequence(file.parentFile) { it.parentFile }.takeWhile { it != root }.toList()
+            }.distinct().sortedByDescending { it.path.length }
+            for (parent in parents) {
+                if (!parent.isDirectory) continue
+                try {
+                    Files.deleteIfExists(parent.toPath())
+                } catch (_: DirectoryNotEmptyException) {
+                    continue
+                }
+            }
+        } catch (e: IOException) {
+            StoresState.logLine("cloud epic $id migrate result=failed reason=delete-failed detail=${cloudFailureDetail(e)}")
+            return
+        }
+        if (mechanical.isNotEmpty()) saveBaseline(context, store, id, base - mechanical.keys)
+        p.edit().putInt("cloud_epic_layout_$id", EPIC_MANIFEST_LAYOUT).apply()
+        if (obsolete.isNotEmpty()) StoresState.logLine("cloud epic $id migrate result=ok tracked=${obsolete.size}")
     }
 
     fun conflicts(context: Context, store: Store, id: String, dir: File? = null): List<String> =
@@ -486,6 +563,7 @@ object CloudSaves {
                     fun changed() = store == Store.GOG && game(context, store, id)?.let { stateId(id, it.second) } != state
                     if (dir != null && store == Store.GOG && !g.second.isMac && !changed()) migrateGogNested(context, id, g.first, g.second, dir)
                     val cloud = if (dir != null) transport(context, store, id, g.first, g.second) else null
+                    if (dir != null && store == Store.EPIC) migrateEpicManifest(context, store, id, dir, cloud)
                     when {
                         cloud is UbisoftCloudTransport && dir?.parentFile?.name != cloud.user -> Result("skipped", 0, 0, "account-changed")
                         dir == null -> Result("skipped", 0, 0, reason)
@@ -552,7 +630,7 @@ object CloudSaves {
 
     internal fun downWith(context: Context, store: Store, id: String, dir: File, cloud: CloudTransport, force: Boolean, claim: () -> Boolean = { true }): Result {
         val files = localFiles(dir).filterKeys(cloud::wants)
-        val remote = remote(cloud) { it in files }.live
+        val remote = remote(cloud) { it in files }.live.let { if (cloud is EpicCloud) it.filterKeys(cloud::wants) else it }
         val local = files.mapValues { CloudPlan.Local(md5(it.value)) }
         val key = scope(store, id, dir)
         val base = baseline(context, store, key)

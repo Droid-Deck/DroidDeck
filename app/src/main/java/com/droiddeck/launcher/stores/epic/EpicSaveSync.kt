@@ -12,6 +12,7 @@ object EpicSaveSync {
     fun list(token: String, accountId: String, appName: String): List<CloudFile> {
         val answer = EpicNative.call("cloud.list", base(token, accountId, appName)) ?: throw IOException("Epic cloud is unavailable")
         if (answer.has("error")) throw IOException(answer.optString("error"))
+        if (answer.optString("mode") != "raw") throw IOException("Epic cloud changed to manifest mode")
         val files = answer.optJSONArray("files") ?: return emptyList()
         return (0 until files.length()).mapNotNull { files.optJSONObject(it) }.map { f ->
             CloudFile(

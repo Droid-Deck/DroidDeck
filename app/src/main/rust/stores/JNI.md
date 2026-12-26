@@ -167,8 +167,8 @@ synchronous on the calling thread (network calls block: call them off the main t
 | `shop.shelves` | `country` | `new`, `deals`, `free`, `trending`: arrays in the `store_featured` item shape plus `allTags`; `art`: cover URLs from every promotion, for the signed-out wall |
 | `shop.storeUrl` | `namespace`, `catalogItemId`, `country` | `slug`, `url`: canonical `https://store.epicgames.com/en-US/p/<slug>` for the namespace's product page, or `{}` when unknown |
 | `achievements` | `accessToken`, `namespace`, `accountId`, `locale` | `list[]` of `id`, `name`, `description`, `hidden`, `unlocked`, `unlockedAt` (s), `icon`, `iconLocked` |
-| `cloud.list` | `accessToken`, `accountId`, `appName` | `files[]` of `name`, `modified` (ms, -1 unknown), `hash`, `readLink` |
-| `cloud.writeLinks` | `accessToken`, `accountId`, `appName`, `names[]` | `links`: name → write link |
+| `cloud.list` | `accessToken`, `accountId`, `appName` | `mode`: `"manifest"` when the cloud keeps an EGL chunked snapshot, `"raw"` otherwise; `files[]` of `name`, `modified` (ms, -1 unknown), `hash`, `readLink` (the `manifests/` + `ChunksV*/` machinery is filtered out) |
+| `cloud.writeLinks` | `accessToken`, `accountId`, `appName`, `names[]` | `links`: name → write link; refused when the cloud is in `"manifest"` mode |
 | `launch.args` | `displayName`, `accountId`, `namespace`, `locale`, `appName`, `deploymentId`, `additional` | `args[]` |
 | `launch.split` | `command` | `args[]` |
 | `locale` | `language`, `region` | `key`, `tags[]`, `launchLocale` |

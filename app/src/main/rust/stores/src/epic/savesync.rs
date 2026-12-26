@@ -77,6 +77,53 @@ pub fn write_links(access_token: &str, account_id: &str, app_name: &str, names: 
     Ok(Value::Object(links))
 }
 
+pub fn raw_write_links(access_token: &str, account_id: &str, app_name: &str, names: &[String]) -> Result<Value, String> {
+    raw_write_links_with(
+        || list(access_token, account_id, app_name),
+        || write_links(access_token, account_id, app_name, names),
+    )
+}
+
+fn raw_write_links_with(
+    list_fn: impl FnOnce() -> Result<Vec<Value>, String>,
+    links_fn: impl FnOnce() -> Result<Value, String>,
+) -> Result<Value, String> {
+    let files = list_fn()?;
+    if cloud_mode(&files) != "raw" {
+        return Err("Epic cloud changed to manifest mode".into());
+    }
+    links_fn()
+}
+
+pub fn latest_manifest<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    names
+        .into_iter()
+        .filter(|name| name.starts_with("manifests/") && name.ends_with(".manifest"))
+        .max()
+        .map(str::to_string)
+}
+
+pub fn is_mechanical(name: &str) -> bool {
+    if name.starts_with("manifests/") || name.ends_with(".chunk") {
+        return true;
+    }
+    ["Chunks/", "ChunksV2/", "ChunksV3/", "ChunksV4/", "ChunksV5/"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+pub fn plain_files(files: &[Value]) -> Vec<&Value> {
+    files.iter().filter(|f| !is_mechanical(net::str_of(f, "name"))).collect()
+}
+
+pub fn cloud_mode(files: &[Value]) -> &'static str {
+    if latest_manifest(files.iter().map(|f| net::str_of(f, "name"))).is_some() {
+        "manifest"
+    } else {
+        "raw"
+    }
+}
+
 pub fn read(link: &str) -> Result<Vec<u8>, String> {
     let reply = net::send(Request::get(link).read_timeout(Duration::from_secs(30)))?;
     if !reply.ok() {
@@ -115,5 +162,45 @@ mod tests {
         assert_eq!(files[0]["name"], "a.sav");
         assert_eq!(files[0]["modified"], 1_714_557_600_000i64);
         assert!(read_listing(&json!({}), "Fig").is_empty());
+    }
+
+    #[test]
+    fn mechanical_files_and_cloud_mode_are_classified() {
+        let manifest_files = vec![
+            json!({"name": "manifests/2026.01.01-00.00.00.manifest"}),
+            json!({"name": "manifests/2026.01.02-00.00.00.manifest"}),
+            json!({"name": "ChunksV4/01/abc.chunk"}),
+            json!({"name": "loose.sav"}),
+        ];
+        assert_eq!(cloud_mode(&manifest_files), "manifest");
+        assert_eq!(
+            latest_manifest(manifest_files.iter().map(|f| net::str_of(f, "name"))),
+            Some("manifests/2026.01.02-00.00.00.manifest".into())
+        );
+        let plain = plain_files(&manifest_files);
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0]["name"], "loose.sav");
+        assert_eq!(cloud_mode(&[json!({"name": "slot0.sav"})]), "raw");
+        assert!(is_mechanical("Chunks/00/x"));
+        assert!(is_mechanical("ChunksV5/99/y.chunk"));
+        assert!(is_mechanical("custom/foo.chunk"));
+        assert!(!is_mechanical("Saves/slot0.sav"));
+    }
+
+    #[test]
+    fn raw_write_links_refuses_manifest_cloud() {
+        let manifest_err = raw_write_links_with(
+            || Ok(vec![json!({"name": "manifests/2026.01.01-00.00.00.manifest"})]),
+            || panic!("must not request write links in manifest mode"),
+        )
+        .unwrap_err();
+        assert!(manifest_err.contains("manifest mode"));
+
+        let ok = raw_write_links_with(
+            || Ok(vec![json!({"name": "slot0.sav"})]),
+            || Ok(json!({"slot0.sav": "https://upload"})),
+        )
+        .unwrap();
+        assert_eq!(ok, json!({"slot0.sav": "https://upload"}));
     }
 }

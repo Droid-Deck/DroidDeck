@@ -92,7 +92,10 @@ fn dispatch(op: &str, req: &Value) -> Value {
             None => error("unreachable"),
         },
         "cloud.list" => match savesync::list(token, str_of(req, "accountId"), str_of(req, "appName")) {
-            Ok(files) => json!({ "files": files }),
+            Ok(files) => {
+                let mode = savesync::cloud_mode(&files);
+                json!({ "mode": mode, "files": savesync::plain_files(&files) })
+            }
             Err(e) => error(e),
         },
         "cloud.writeLinks" => {
@@ -101,7 +104,7 @@ fn dispatch(op: &str, req: &Value) -> Value {
                 .and_then(|n| n.as_array())
                 .map(|a| a.iter().filter_map(|n| n.as_str()).map(str::to_string).collect())
                 .unwrap_or_default();
-            match savesync::write_links(token, str_of(req, "accountId"), str_of(req, "appName"), &names) {
+            match savesync::raw_write_links(token, str_of(req, "accountId"), str_of(req, "appName"), &names) {
                 Ok(links) => json!({ "links": links }),
                 Err(e) => error(e),
             }
