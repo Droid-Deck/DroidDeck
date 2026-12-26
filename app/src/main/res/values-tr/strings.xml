@@ -4872,6 +4872,7 @@
     <string name="ports_copied_pick">%1$s uygulamasını açıp dosya seçicisinde onu seçin.</string>
     <string name="ports_cancelled">Durduruldu.</string>
     <string name="ports_download_failed">İndirme başarısız oldu.</string>
+    <string name="ports_gone">Bu port artık indirilemiyor.</string>
     <string name="ports_copy_failed">Kopyalama başarısız oldu: %1$s</string>
     <string name="ports_library_button">Android portu</string>
     <string name="ports_allow_installs">DroidDeck\'in uygulama yüklemesine izin verin, sonra Yükle\'ye yeniden basın.</string>

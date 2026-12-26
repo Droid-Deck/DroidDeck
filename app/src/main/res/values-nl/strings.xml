@@ -4872,6 +4872,7 @@
     <string name="ports_copied_pick">Open %1$s en kies die map in de bestandskiezer.</string>
     <string name="ports_cancelled">Gestopt.</string>
     <string name="ports_download_failed">De download is mislukt.</string>
+    <string name="ports_gone">Deze port is niet meer beschikbaar om te downloaden.</string>
     <string name="ports_copy_failed">Het kopiëren is mislukt: %1$s</string>
     <string name="ports_library_button">Android-port</string>
     <string name="ports_allow_installs">Sta DroidDeck toe apps te installeren en druk dan opnieuw op Installeren.</string>

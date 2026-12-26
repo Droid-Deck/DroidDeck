@@ -4844,6 +4844,7 @@
     <string name="ports_copied_pick">打开 %1$s，并在其文件选择器中选择它。</string>
     <string name="ports_cancelled">已停止。</string>
     <string name="ports_download_failed">下载失败。</string>
+    <string name="ports_gone">此移植版已无法下载。</string>
     <string name="ports_copy_failed">复制失败：%1$s</string>
     <string name="ports_library_button">Android 移植版</string>
     <string name="ports_allow_installs">允许 DroidDeck 安装应用，然后再次按“安装”。</string>

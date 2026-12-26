@@ -4844,6 +4844,7 @@
     <string name="ports_copied_pick">Buka %1$s dan pilih folder itu dalam pemilih failnya.</string>
     <string name="ports_cancelled">Dihentikan.</string>
     <string name="ports_download_failed">Muat turun gagal.</string>
+    <string name="ports_gone">Port ini tidak lagi tersedia untuk dimuat turun.</string>
     <string name="ports_copy_failed">Salinan gagal: %1$s</string>
     <string name="ports_library_button">Port Android</string>
     <string name="ports_allow_installs">Benarkan DroidDeck memasang apl, kemudian tekan Pasang sekali lagi.</string>

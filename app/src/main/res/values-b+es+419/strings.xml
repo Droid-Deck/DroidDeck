@@ -4909,6 +4909,7 @@
     <string name="ports_copied_pick">Abre %1$s y elige esa carpeta en su selector de archivos.</string>
     <string name="ports_cancelled">Detenido.</string>
     <string name="ports_download_failed">Falló la descarga.</string>
+    <string name="ports_gone">Este port ya no está disponible para descargar.</string>
     <string name="ports_copy_failed">Falló la copia: %1$s</string>
     <string name="ports_library_button">Port de Android</string>
     <string name="ports_allow_installs">Permite que DroidDeck instale apps y vuelve a presionar Instalar.</string>

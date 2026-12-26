@@ -82,4 +82,34 @@ class DownloaderFailureTest {
         }
         assertEquals("127.0.0.1: HTTP 403; 127.0.0.1: HTTP 503", Downloader.lastFailure())
     }
+
+    private fun missingAfter(vararg statuses: String): Boolean {
+        val servers = statuses.map { serve(it) }
+        val urls = servers.map { "http://127.0.0.1:${it.localPort}/pack.tar.zst" }
+        try {
+            assertFalse(Downloader.downloadCandidates(urls.last(), urls, File(dir, "file"), false, null, null))
+        } finally {
+            servers.forEach { it.close() }
+        }
+        return Downloader.lastMissing()
+    }
+
+    @Test fun aFileTheServerNoLongerHasIsReportedAsMissing() {
+        assertTrue(missingAfter("404 Not Found"))
+        assertTrue(missingAfter("410 Gone"))
+        assertTrue(missingAfter("503 Service Unavailable", "404 Not Found"))
+    }
+
+    @Test fun otherRefusalsAreNotReportedAsMissing() {
+        assertFalse(missingAfter("403 Forbidden"))
+        assertFalse(missingAfter("404 Not Found", "503 Service Unavailable"))
+    }
+
+    @Test fun aLaterSuccessIsNotMissing() {
+        assertTrue(missingAfter("404 Not Found"))
+        serve("200 OK", "data".toByteArray()).use { server ->
+            assertTrue(Downloader.downloadFile("http://127.0.0.1:${server.localPort}/pack.tar.zst", File(dir, "file"), false, null))
+        }
+        assertFalse(Downloader.lastMissing())
+    }
 }

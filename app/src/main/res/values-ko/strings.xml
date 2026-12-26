@@ -4844,6 +4844,7 @@
     <string name="ports_copied_pick">%1$s을(를) 열고 파일 선택기에서 해당 항목을 선택하세요.</string>
     <string name="ports_cancelled">중지되었습니다.</string>
     <string name="ports_download_failed">다운로드에 실패했습니다.</string>
+    <string name="ports_gone">이 포트는 더 이상 다운로드할 수 없습니다.</string>
     <string name="ports_copy_failed">복사에 실패했습니다: %1$s</string>
     <string name="ports_library_button">안드로이드 포트</string>
     <string name="ports_allow_installs">DroidDeck이 앱을 설치하도록 허용한 뒤 설치를 다시 누르세요.</string>

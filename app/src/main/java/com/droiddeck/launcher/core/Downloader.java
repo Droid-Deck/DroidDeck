@@ -97,6 +97,11 @@ public final class Downloader {
         return Boolean.TRUE.equals(LAST_REJECTED.get());
     }
 
+    public static boolean lastMissing() {
+        String failure = LAST_FAILURE.get();
+        return lastRejected() && failure != null && (failure.endsWith(": HTTP 404") || failure.endsWith(": HTTP 410"));
+    }
+
     /** Whether this thread's last download failed in a way that trying again can fix: not by a bad or missing file or a full disk. */
     public static boolean canContinue(File destination, long size, String expectedSha256) {
         File folder = destination.getParentFile();

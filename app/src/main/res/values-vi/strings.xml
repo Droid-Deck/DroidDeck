@@ -4844,6 +4844,7 @@
     <string name="ports_copied_pick">Mở %1$s và chọn thư mục đó trong trình chọn tệp của ứng dụng.</string>
     <string name="ports_cancelled">Đã dừng.</string>
     <string name="ports_download_failed">Tải xuống thất bại.</string>
+    <string name="ports_gone">Bản chuyển này không còn để tải xuống.</string>
     <string name="ports_copy_failed">Sao chép thất bại: %1$s</string>
     <string name="ports_library_button">Bản chuyển Android</string>
     <string name="ports_allow_installs">Hãy cho phép DroidDeck cài ứng dụng, rồi nhấn Cài lại.</string>

@@ -4872,6 +4872,7 @@
     <string name="ports_copied_pick">%1$s खोलें और उसके फ़ाइल पिकर में वह चुनें।</string>
     <string name="ports_cancelled">रोका गया।</string>
     <string name="ports_download_failed">डाउनलोड विफल रहा।</string>
+    <string name="ports_gone">यह पोर्ट अब डाउनलोड के लिए उपलब्ध नहीं है।</string>
     <string name="ports_copy_failed">कॉपी विफल रही: %1$s</string>
     <string name="ports_library_button">Android पोर्ट</string>
     <string name="ports_allow_installs">DroidDeck को ऐप इंस्टॉल करने दें, फिर इंस्टॉल करें फिर से दबाएँ।</string>

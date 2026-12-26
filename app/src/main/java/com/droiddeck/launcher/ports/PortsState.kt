@@ -404,7 +404,7 @@ object PortsState {
                                 }
                             }
                             if (stop.get() || handle.isCancelled) { finish(port.id, null, app); return null }
-                            if (!ok) return@runCatching app.getString(R.string.ports_download_failed)
+                            if (!ok) return@runCatching app.getString(if (Downloader.lastMissing()) R.string.ports_gone else R.string.ports_download_failed)
                             downloaded = true
                             handle.stage(DownloadStage.INSTALL)
                             val file = if (download.name.endsWith(".zip", ignoreCase = true))

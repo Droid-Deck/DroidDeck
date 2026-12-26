@@ -4910,6 +4910,7 @@
     <string name="ports_copied_pick">Deschide %1$s și alege asta în selectorul lui de fișiere.</string>
     <string name="ports_cancelled">Oprit.</string>
     <string name="ports_download_failed">Descărcarea a eșuat.</string>
+    <string name="ports_gone">Această portare nu mai este disponibilă pentru descărcare.</string>
     <string name="ports_copy_failed">Copierea a eșuat: %1$s</string>
     <string name="ports_library_button">Portare Android</string>
     <string name="ports_allow_installs">Permite DroidDeck să instaleze aplicații, apoi apasă din nou Instalează.</string>

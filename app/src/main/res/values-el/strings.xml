@@ -4872,6 +4872,7 @@
     <string name="ports_copied_pick">Ανοίξτε το %1$s και επιλέξτε το στον επιλογέα αρχείων του.</string>
     <string name="ports_cancelled">Σταμάτησε.</string>
     <string name="ports_download_failed">Η λήψη απέτυχε.</string>
+    <string name="ports_gone">Αυτή η μεταφορά δεν είναι πλέον διαθέσιμη για λήψη.</string>
     <string name="ports_copy_failed">Η αντιγραφή απέτυχε: %1$s</string>
     <string name="ports_library_button">Μεταφορά Android</string>
     <string name="ports_allow_installs">Επιτρέψτε στο DroidDeck να εγκαθιστά εφαρμογές και μετά πατήστε ξανά Εγκατάσταση.</string>
