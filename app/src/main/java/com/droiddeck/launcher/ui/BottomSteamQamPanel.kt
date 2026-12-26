@@ -243,6 +243,7 @@ internal fun SteamQamPanel() {
             // The lease is renewed on its own, so slow discovery or a retry backoff never lets the held menu lapse.
             val renew = launch {
                 while (isActive) {
+                    com.droiddeck.launcher.core.SteamSleep.keepAwake(true)
                     if (SessionState.phase == SessionPhase.READY && aspect[0] > 0f) SteamQam.hold(context, aspect[0], owner, split())
                     delay(TICK_MS)
                 }
@@ -305,6 +306,7 @@ internal fun SteamQamPanel() {
             } finally {
                 withContext(NonCancellable) {
                     renew.cancelAndJoin()
+                    com.droiddeck.launcher.core.SteamSleep.keepAwake(false)
                     // The pages outlive these connections, so the widened layouts would otherwise stay on the top screen.
                     qam.stop(QamLayout.contentScript(wide = false))
                     mainMenu.stop(MainMenuLayout.CONTENT_SCRIPT)

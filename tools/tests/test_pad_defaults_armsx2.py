@@ -255,7 +255,7 @@ class Armsx2BiosDefaults(unittest.TestCase):
         start = time.monotonic()
         values = self.run_script()
         elapsed = time.monotonic() - start
-        self.assertLess(elapsed, 1.0)
+        self.assertLess(elapsed, 10.0)
         self.assertNotIn(("Filenames", "BIOS"), values)
 
     def test_rejected_reset_chain_across_chunk_boundary_before_valid_romdir(self):

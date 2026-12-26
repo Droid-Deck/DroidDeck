@@ -94,6 +94,7 @@ class SessionService : Service() {
     private var activityDisplayId = Display.DEFAULT_DISPLAY
     private var xrActivityVisible = false
     private var signInHold = false
+    private var signInNeedsSession = false
     private val browserHandoff = BrowserHandoff(BROWSER_HANDOFF_TIMEOUT_MS)
     private val browserHandoffExpired = Runnable {
         suspendAttemptFailed = false
@@ -173,6 +174,12 @@ class SessionService : Service() {
                 updateSuspendPolicy()
             }
         }
+    }
+
+    private fun isXclipseRadvSelection(linuxDriverId: String?): Boolean {
+        if (com.droiddeck.launcher.gpu.DriverPairs.isXclipseRadv(linuxDriverId)) return true
+        val bundleId = linuxDriverId?.let { com.droiddeck.launcher.gpu.DriverBundle.containing(this, it, true)?.id }
+        return com.droiddeck.launcher.gpu.DriverPairs.isXclipseRadv(bundleId)
     }
 
     private fun readScreenOn(interactive: Boolean? = null): Boolean {
@@ -339,9 +346,11 @@ class SessionService : Service() {
             }
             ACTION_SIGN_IN_HOLD -> {
                 val hold = intent?.getBooleanExtra(EXTRA_HOLD, false) == true
-                if (hold == signInHold) return START_NOT_STICKY
+                val resumes = hold && intent?.getBooleanExtra(EXTRA_HOLD_RESUMES, true) != false
+                if (hold == signInHold && !resumes) return START_NOT_STICKY
                 signInHold = hold
-                if (hold) {
+                signInNeedsSession = hold && (resumes || signInNeedsSession)
+                if (resumes) {
                     manualPauseRequested = false
                     manualHold = false
                     SessionState.manualPause = false
@@ -388,7 +397,7 @@ class SessionService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_PAUSE_NOW -> {
-                if (!SessionState.running || SessionState.suspended || signInHold) return START_NOT_STICKY
+                if (!SessionState.running || SessionState.suspended || signInNeedsSession) return START_NOT_STICKY
                 manualHold = true
                 SessionState.manualPause = true
                 suspendAttemptFailed = false
@@ -445,6 +454,7 @@ class SessionService : Service() {
         activityVisible = true
         xrActivityVisible = false
         signInHold = false
+        signInNeedsSession = false
         browserHandoff.clear()
         mainHandler.removeCallbacks(browserHandoffExpired)
         sessionDisplayId = intent?.getIntExtra(EXTRA_DISPLAY_ID, Display.DEFAULT_DISPLAY) ?: Display.DEFAULT_DISPLAY
@@ -1450,9 +1460,13 @@ class SessionService : Service() {
             linuxDriverId,
         )
         val bridge = com.droiddeck.launcher.core.DeviceSupport.vkBridge(this)
-        if (SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId)) {
+        val systemDriverSteamPath = SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId)
+        if (systemDriverSteamPath) {
             SystemVulkanDriver.addEnvironment(this, guest)
             if (SessionPrefs.steamGpuCompositingChosen(this, SessionState.mode)) guest.add("DD_STEAM_GPU_COMPOSITING=1")
+        }
+        if (usesFirefoxSoftwareRender(bridge, venus, systemDriverSteamPath, isXclipseRadvSelection(linuxDriverId))) {
+            guest.add("DD_FIREFOX_SOFTWARE_RENDER=1")
         }
         com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetDisplayBufferDriver(
             !bridge && !venus && LinuxVulkanDriverManager(this).rendersToDisplayBuffers(linuxDriverId),
@@ -1525,6 +1539,9 @@ class SessionService : Service() {
         guest.add("DD_SYNC_FALLBACK=" + (if (SessionPrefs.syncFallback(this)) "1" else "0"))
         guest.add("DD_FSYNC_FIRST=" + (if (SessionPrefs.fsyncFirst(this)) "1" else "0"))
         guest.add("DD_PACE_CORES=" + (if (SessionPrefs.paceCores(this)) "1" else "0"))
+        if (SessionState.mode == MODE_STEAM && SessionPrefs.steamSleep(this)) guest.add("DD_STEAM_SLEEP=1")
+        com.droiddeck.launcher.core.SteamSleep.control = File(filesDir, "${LinuxRuntime.DIR}/tmp/.dd-zram")
+        File(filesDir, "${LinuxRuntime.DIR}/tmp/.dd-zram.awake").delete()
         guest.add("DD_GAMESCOPE_REALTIME=" + (if (SessionPrefs.gamescopeRealtime(this)) "1" else "0"))
         if (SessionPrefs.cursorComposite(this)) guest.add("DD_CURSOR_COMPOSITE=1")
         relativeMouseForSession().takeIf { it != 0 }?.let { guest.add("gamescope_relative_mouse=$it") }
@@ -2104,6 +2121,9 @@ class SessionService : Service() {
                 val until = android.os.SystemClock.elapsedRealtime() + 30_000
                 while (asleep() && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
             }
+            // The same holds for Steam's web helpers while their memory is in storage beside a game.
+            com.droiddeck.launcher.core.SteamSleep.keepAwake(true, by = "save")
+            val steamAwake = com.droiddeck.launcher.core.SteamSleep.awake(SAVE_STEAM_WAKE_MS)
             // A process that ends while it is being saved fails the save; the session goes on (its GPU state
             // built again), so a second attempt usually gets it.
             // The activity waits on the hand-off until this thread reports the end of the save, whatever it was.
@@ -2111,6 +2131,7 @@ class SessionService : Service() {
                 noRelay -> SessionSnapshots.Failure("the session's display relay did not start", untouched = true)
                 noShim -> SessionSnapshots.Failure("the session's Vulkan programs run without the snapshot shim", untouched = true)
                 asleep() -> SessionSnapshots.Failure("the session did not wake up", untouched = true)
+                !steamAwake -> SessionSnapshots.Failure("Steam's memory did not come back from storage", untouched = true)
                 // ddsnap takes the guest's preloaded processes, not only this session's
                 gen != sessionGen || !SessionState.running -> SessionSnapshots.Failure("the session ended", untouched = true)
                 else -> {
@@ -2126,6 +2147,7 @@ class SessionService : Service() {
                     }
                 }
             }
+            com.droiddeck.launcher.core.SteamSleep.keepAwake(false, by = "save")
             // tells the activity and the launcher this session left as a frozen card, for their hand-off
             if (failure == null) com.droiddeck.launcher.ui.FrozenHandoff.frozen(slot) else com.droiddeck.launcher.ui.FrozenHandoff.failed()
             if (failure?.untouched == false) SessionSnapshots.clearFailedStage(this)
@@ -3060,6 +3082,8 @@ class SessionService : Service() {
         // a stop of an older session that races a newer one's start must not release the newer one's slot
         synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return
+            // Held processes cannot answer the request to exit.
+            com.droiddeck.launcher.core.SteamSleep.wake()
             gameFocusListener = null
             SessionSnapshots.held = null
         }
@@ -3440,6 +3464,9 @@ class SessionService : Service() {
 
     companion object {
         private const val TAG = "SessionService"
+
+        internal fun usesFirefoxSoftwareRender(bridge: Boolean, venus: Boolean, systemDriverSteamPath: Boolean, xclipseRadv: Boolean): Boolean =
+            !bridge && !venus && !systemDriverSteamPath && xclipseRadv
         private const val TRACER_NICE = -6
         private const val MIC_RELEASE_TIMEOUT_MS = 5_000L
         private const val OUTPUT_RELEASE_TIMEOUT_MS = 2_000L
@@ -3464,6 +3491,7 @@ class SessionService : Service() {
         const val EXTRA_SNAPSHOT_SLOT = "com.droiddeck.launcher.SNAPSHOT_SLOT"
         private const val STEAM_UI_APP = 769L
         private const val SNAPSHOT_SEALED_MS = 900L
+        private const val SAVE_STEAM_WAKE_MS = 15_000L
         private const val RELAY_LISTEN_TIMEOUT_MS = 3_000L
         const val ACTION_SUSPEND_NOW = "com.droiddeck.launcher.SUSPEND_NOW"
         private const val ACTION_PAUSE_NOW = "com.droiddeck.launcher.PAUSE_NOW"
@@ -3483,6 +3511,7 @@ class SessionService : Service() {
         private const val ACTION_XR_ACTIVITY_HIDDEN = "com.droiddeck.launcher.XR_ACTIVITY_HIDDEN"
         private const val ACTION_SIGN_IN_HOLD = "com.droiddeck.launcher.SIGN_IN_HOLD"
         private const val EXTRA_HOLD = "hold"
+        private const val EXTRA_HOLD_RESUMES = "holdResumes"
         private const val ACTION_BROWSER_HANDOFF = "com.droiddeck.launcher.BROWSER_HANDOFF"
         private const val BROWSER_HANDOFF_TIMEOUT_MS = 10 * 60_000L
         private const val ACTION_TRACK_AUXILIARY = "com.droiddeck.launcher.TRACK_AUXILIARY"
@@ -3623,9 +3652,13 @@ class SessionService : Service() {
             context.startService(Intent(context, SessionService::class.java).setAction(action))
         }
 
-        fun holdForSignIn(context: Context, hold: Boolean) {
+        fun holdForSignIn(context: Context, hold: Boolean, resume: Boolean = true) {
             if (!SessionState.running) return
-            context.startService(Intent(context, SessionService::class.java).setAction(ACTION_SIGN_IN_HOLD).putExtra(EXTRA_HOLD, hold))
+            context.startService(
+                Intent(context, SessionService::class.java).setAction(ACTION_SIGN_IN_HOLD)
+                    .putExtra(EXTRA_HOLD, hold)
+                    .putExtra(EXTRA_HOLD_RESUMES, resume),
+            )
         }
 
         fun holdForBrowserHandoff(context: Context) {
