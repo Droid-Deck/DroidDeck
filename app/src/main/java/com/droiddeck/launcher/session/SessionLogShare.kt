@@ -20,6 +20,8 @@ object SessionLogShare {
 
     private val main = Handler(Looper.getMainLooper())
     private val benchmarkExportLifetimeMs = 24L * 60L * 60L * 1000L
+    private val diagnosticExportLifetimeMs = 24L * 60L * 60L * 1000L
+    private val maxDiagnosticExports = 3
     private val performanceShareLock = Any()
     private var performanceShareGeneration = 0L
 
@@ -179,9 +181,23 @@ object SessionLogShare {
         directory.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
     }
 
+    private fun pruneDiagnosticExports(context: Context) {
+        val directory = exportDir(context)
+        val cutoff = System.currentTimeMillis() - diagnosticExportLifetimeMs
+        val exports = directory.listFiles()?.filter {
+            it.isDirectory && !java.nio.file.Files.isSymbolicLink(it.toPath())
+        }?.sortedByDescending { it.lastModified() }.orEmpty()
+        exports.forEachIndexed { index, export ->
+            if (export.lastModified() < cutoff || index >= maxDiagnosticExports) {
+                export.deleteRecursively()
+            }
+        }
+    }
+
     fun clear(context: Context) {
         shareDir(context).deleteRecursively()
         File(context.cacheDir, "shared-logs").deleteRecursively()
+        pruneDiagnosticExports(context)
         pruneBenchmarkExports(context)
     }
 

@@ -405,6 +405,30 @@ class SessionLogShareZipTest {
         assertTrue(zip.deleteRecursively())
     }
 
+    @Test fun clearPrunesOldAndExcessDiagnosticExportDirectoriesIncludingIncompleteOnes() {
+        val exports = SessionLogShare.exportDir(app).apply { mkdirs() }
+        val oldIncomplete = File(exports, "diagnostics-old-incomplete").apply { mkdirs() }
+        File(oldIncomplete, "partial.zip").writeText("partial")
+        oldIncomplete.setLastModified(System.currentTimeMillis() - 48L * 60L * 60L * 1000L)
+        val prepared = File(exports, "diagnostics-prepared").apply { mkdirs() }
+        File(prepared, "session.zip").writeText("complete")
+        prepared.setLastModified(System.currentTimeMillis())
+        val excess = (1..4).map { index ->
+            File(exports, "diagnostics-recent-$index").apply {
+                mkdirs()
+                File(this, "partial.zip").writeText("partial")
+                setLastModified(System.currentTimeMillis() - index * 1000L)
+            }
+        }
+
+        SessionLogShare.clear(app)
+
+        assertFalse(oldIncomplete.exists())
+        assertTrue(prepared.exists())
+        assertTrue(exports.listFiles()?.count { it.isDirectory } == 3)
+        assertTrue(excess.any { !it.exists() })
+    }
+
     @Test fun battleNetAndBlizzardLogsComeAlongScrubbedAndNewestFirst() {
         val session = File(LinuxRuntime.logDir(app), "2026-10-25-05-battle-net").apply { mkdirs() }
         File(session, "session.log").writeText("droiddeck-battlenet: open (from the menu)\n")

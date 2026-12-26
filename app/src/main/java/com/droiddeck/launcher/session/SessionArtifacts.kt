@@ -21,6 +21,7 @@ object SessionArtifacts {
     private const val TAG = "SessionArtifacts"
 
     const val COMPLETE_MARKER = ".complete"
+    private const val DIAGNOSTICS_CLEARED_MARKER = ".diagnostics-cleared"
 
     private const val RECOVERY_RUNTIME_CAPTURED_MARKER = ".recovery-runtime-captured"
     private const val RECOVERY_RUNTIME_EXPIRED_MARKER = ".recovery-runtime-expired"
@@ -767,7 +768,8 @@ object SessionArtifacts {
         val stopWhenSessionStarts = !beforeGuestStart
         val parent = LinuxRuntime.logDir(context)
         val abandoned = parent.listFiles { f ->
-            SessionPaths.isSessionFolder(f) && !File(f, COMPLETE_MARKER).exists() && !inFlight(f)
+            SessionPaths.isSessionFolder(f) && !File(f, COMPLETE_MARKER).exists() &&
+                !File(f, DIAGNOSTICS_CLEARED_MARKER).exists() && !inFlight(f)
         }?.sortedWith(SessionPaths.chronological) ?: return false
         if (abandoned.isEmpty()) return false
         var killedForMemory = false
@@ -975,10 +977,18 @@ object SessionArtifacts {
 
     /** Removes ordinary session artifacts while retaining a benchmark and all its sidecars. */
     internal fun clearOrdinaryLogsPreservingBenchmark(folder: File, csv: File): Boolean {
+        val clearedMarker = File(folder, DIAGNOSTICS_CLEARED_MARKER)
+        try {
+            clearedMarker.writeText("ordinary diagnostics intentionally cleared\\n")
+        } catch (error: Exception) {
+            Log.w(TAG, "could not mark intentionally cleared session $folder", error)
+            return false
+        }
         val protectedPaths = setOf(
             csv.absoluteFile.toPath().normalize(),
             File(csv.parentFile, csv.name + ".recorder").absoluteFile.toPath().normalize(),
             File(csv.parentFile, csv.name + ".opted-out").absoluteFile.toPath().normalize(),
+            clearedMarker.absoluteFile.toPath().normalize(),
         )
         var removed = false
         fun clear(dir: File) {

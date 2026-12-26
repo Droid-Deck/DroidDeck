@@ -113,6 +113,37 @@ class SessionLogShareTest {
         }
     }
 
+    @Test fun retirementPendingDoesNotPoisonAReplacementAtTheSamePath() {
+        val context = RuntimeEnvironment.getApplication()
+        val directory = File(SessionFiles.logDirectory(context), "2026-12-23-07-reused-benchmark").apply { mkdirs() }
+        val csv = File(directory, SessionPerformanceLog.FILE).apply { writeText("old recording") }
+        val moved = File(directory, "old-recording.csv")
+        try {
+            SessionPerformanceLog.markRetirementPending(csv)
+            assertFalse(SessionPerformanceLog.isEligibleForSharing(csv))
+            assertTrue(csv.renameTo(moved))
+            csv.writeText("new independently consented recording")
+            assertTrue(SessionPerformanceLog.isEligibleForSharing(csv))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun partialBenchmarkRetirementLeavesDurableMarkerThatRecoveryCanRecognize() {
+        val context = RuntimeEnvironment.getApplication()
+        val directory = File(SessionFiles.logDirectory(context), "2026-12-23-08-cleared-benchmark").apply { mkdirs() }
+        val csv = File(directory, SessionPerformanceLog.FILE).apply { writeText("benchmark") }
+        val ordinary = File(directory, "app.log").apply { writeText("ordinary log") }
+        try {
+            assertTrue(SessionArtifacts.clearOrdinaryLogsPreservingBenchmark(directory, csv))
+            assertTrue(File(directory, ".diagnostics-cleared").isFile)
+            assertFalse(ordinary.exists())
+            assertTrue(csv.isFile)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun unprovenancedCsvIsNotExportedAsRecorderOutput() {
         val context = RuntimeEnvironment.getApplication()
         val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
