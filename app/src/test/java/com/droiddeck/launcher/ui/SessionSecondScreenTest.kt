@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.ui
 
+import com.droiddeck.launcher.session.SessionDisplay
+
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
 import android.view.Display
@@ -12,7 +14,9 @@ import android.widget.TextView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsProperties.StateDescription
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.SessionActivity
@@ -57,16 +61,19 @@ class SessionSecondScreenTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private var previousMode = ""
     private var previousDeckPad = false
+    private var previousFollowScreen = false
 
     @Before fun setUp() {
         previousMode = SessionState.mode
         previousDeckPad = SessionState.deckPad
+        previousFollowScreen = SessionState.followScreen
         SessionState.deckPad = false
     }
 
     @After fun tearDown() {
         SessionState.mode = previousMode
         SessionState.deckPad = previousDeckPad
+        SessionState.followScreen = previousFollowScreen
     }
 
     @Test fun desktopMenuOffersTheExistingTrackpadAndTerminal() = checkModes(steam = false)
@@ -152,6 +159,70 @@ class SessionSecondScreenTest {
         compose.openSection("display-second")
         compose.onNodeWithText(context.getString(R.string.swap_game_screen)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Bottom screen").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.monitor_resolution)).assertDoesNotExist()
+    }
+
+    @Test fun anExternalMonitorChoosesItsOwnResolution() {
+        SessionState.mode = SessionService.MODE_STEAM
+        val picked = mutableListOf<String>()
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {},
+                    actions(true, listOf(SecondScreenDisplay(2, "Monitor")), gameSwap = true,
+                        monitorSize = 3440 to 1440, onMonitorResolution = { picked += it }))
+            }
+        }
+        compose.openSection("display-second")
+        compose.onNodeWithText(context.getString(R.string.monitor_resolution)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.monitor_resolution_hint)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("setting-monitor-resolution").assert(hasText(context.getString(R.string.game_settings_default) + " (3440×1440)")).performClick()
+        compose.onNodeWithText("2580×1080").performClick()
+        assertEquals(listOf("1080p"), picked)
+    }
+
+    @Test fun invalidSavedMonitorResolutionFallsBackToNative() {
+        SessionState.mode = SessionService.MODE_STEAM
+        var resolution by mutableStateOf<String?>("1080p")
+        val picks = mutableListOf<String>()
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {},
+                    actions(true, listOf(SecondScreenDisplay(2, "Monitor")), gameSwap = true,
+                        monitorSize = 1280 to 720, monitorResolution = resolution,
+                        onMonitorResolution = { picks += it }))
+            }
+        }
+        compose.openSection("display-second")
+        val native = context.getString(R.string.game_settings_default) + " (1280×720)"
+        compose.onNodeWithTag("setting-monitor-resolution").performScrollTo().assert(hasText(native))
+        resolution = "1920x1080"
+        compose.onNodeWithTag("setting-monitor-resolution").assert(hasText(native)).performClick()
+        compose.onNodeWithText("1920×1080").assertDoesNotExist()
+        compose.onAllNodesWithText(native).onLast().performClick()
+        assertEquals(listOf(SessionDisplay.MONITOR_DEFAULT), picks)
+    }
+
+    @Test fun monitorDefaultAlwaysClearsOverrideAndIgnoresPhoneFollow() {
+        SessionState.mode = SessionService.MODE_STEAM
+        var override by mutableStateOf<String?>(null)
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {},
+                    actions(true, listOf(SecondScreenDisplay(2, "Monitor")), gameSwap = true,
+                        monitorSize = 3440 to 1440, monitorResolution = override,
+                        onMonitorResolution = { override = it.takeUnless { it == SessionDisplay.MONITOR_DEFAULT } }))
+            }
+        }
+        compose.openSection("display-second")
+        val native = context.getString(R.string.game_settings_default) + " (3440×1440)"
+        compose.onNodeWithTag("setting-monitor-resolution").performScrollTo().assert(hasText(native)).performClick()
+        compose.onNodeWithText("2580×1080").performClick()
+        assertEquals("1080p", override)
+        SessionState.followScreen = true
+        compose.onNodeWithTag("setting-monitor-resolution").assert(hasText("2580×1080")).performClick()
+        compose.onNodeWithText(native).performClick()
+        assertEquals(null, override)
+        compose.onNodeWithTag("setting-monitor-resolution").assert(hasText(native))
     }
 
     @Test fun steamDisplayCanChooseTopAndBottomLive() {
@@ -488,6 +559,8 @@ class SessionSecondScreenTest {
         onClose: () -> Unit = {}, mode: SecondScreenMode = SecondScreenMode.NONE, gameSwap: Boolean = false,
         picturePosition: String = "center", onPicturePosition: (String) -> Unit = {},
         controller: ControllerPrefs.Settings? = null, onOpacity: (Int) -> Unit = {},
+        monitorSize: Pair<Int, Int>? = null, monitorResolution: String? = null,
+        onMonitorResolution: (String) -> Unit = {},
         select: (SecondScreenMode) -> Unit = {}) =
         DrawerActions(steam = steam, desktop = desktop, direct = direct, onInputSelection = onInputSelection,
             picturePosition = picturePosition, onPicturePosition = onPicturePosition,
@@ -498,6 +571,7 @@ class SessionSecondScreenTest {
             suspendPolicy = "auto", backActionsInverted = false,
             touchMode = "auto", touchAuto = "trackpad", fexPreset = "default",
             secondScreenMode = mode, secondScreenDisplays = displays, selectedSecondScreenDisplay = 1, gameSwapAvailable = gameSwap,
+            monitorSize = monitorSize, monitorResolution = monitorResolution, onMonitorResolution = onMonitorResolution,
             onHud = {}, onFrameGenPick = {}, onKeyboard = {}, onHardwareKeyboard = {},
             onSteamMenu = null, onQam = null, onOsc = {}, onSuspendPolicy = {}, onBackActionsInverted = {},
             onTouch = {}, onFexPreset = {}, onSecondScreenMode = select, onSecondScreenDisplay = {},

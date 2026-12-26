@@ -182,6 +182,7 @@ import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.session.DesktopKeyboard
 import com.droiddeck.launcher.session.FullscreenMode
+import com.droiddeck.launcher.session.SessionDisplay
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.input.PC_KEY_GROUP_IDS
@@ -330,6 +331,9 @@ class DrawerActions(
     val gameSwapAvailable: Boolean = false,
     val gameSwapBuiltIn: Boolean = true,
     val onGameOnBottom: (Boolean) -> Unit = {},
+    val monitorSize: Pair<Int, Int>? = null,
+    val monitorResolution: String? = null,
+    val onMonitorResolution: (String) -> Unit = {},
     val sessionPanelsAvailable: Boolean = false,
     val desktopAvailable: Boolean = false,
     val secondScreenDisplays: List<SecondScreenDisplay>,
@@ -2020,6 +2024,18 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
         if (choosesDisplay) ChoiceRow(host, "second-screen-display", stringResource(R.string.drawer_page_display), null,
             a.secondScreenDisplays.map { it.id to it.label }, a.selectedSecondScreenDisplay,
             chipModifier = track("second-screen-display"), onPick = a.onSecondScreenDisplay)
+        a.monitorSize?.let { monitor ->
+            val choices = SessionDisplay.monitorChoices(monitor)
+            val selected = SessionDisplay.monitorSelection(monitor, a.monitorResolution)
+            ChoiceRow(host, "monitor-resolution", stringResource(R.string.monitor_resolution),
+                if (a.steam) stringResource(R.string.monitor_resolution_hint) else null,
+                choices.map {
+                    val size = SessionDisplay.externalMonitorSize(monitor, it)
+                    it to if (it == SessionDisplay.MONITOR_DEFAULT)
+                        "${stringResource(R.string.game_settings_default)} (${size.first}×${size.second})"
+                    else "${size.first}×${size.second}"
+                }, selected, chipModifier = track("monitor-resolution"), onPick = a.onMonitorResolution)
+        }
     }
 }
 /** A launcher program (emulator, Proton run, Flatpak) keys the gestures of every game it runs; only a Steam app id is one game. */

@@ -894,6 +894,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     private val topDesktopKeys = mutableSetOf<Pair<Int, Int>>()
     private var bottomRecoveries = 0
+    private var monitorResolution by mutableStateOf<String?>(null)
+    private var monitorPanelSize by mutableStateOf<Pair<Int, Int>?>(null)
+    private var restoreAfterMonitor = false
     private var gameOnBottom by mutableStateOf(SessionState.gameOnBottom)
     private var bottomSwapAvailable by mutableStateOf(false)
     private var selectedDisplayLabel: String? = null
@@ -1028,6 +1031,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             notifyActivityDisplayStateChanged(displayId)
             followPanelRefresh(displayId)
             updateBottomGame()
+            val monitorDisplay = bottomGame?.display?.takeIf { it.displayId == displayId &&
+                !com.droiddeck.launcher.input.DualScreen.builtIn(it) }
+            if (monitorDisplay != null) {
+                val size = SessionDisplay.orientedPanelSize(monitorDisplay)
+                if (size != monitorPanelSize) {
+                    monitorPanelSize = size
+                    resizeOutputForWindow(surfaceW, surfaceH)
+                }
+            }
             refreshSecondScreenDisplays()
             updateOnScreenControls()
         }
@@ -2317,6 +2329,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             gameSwapBuiltIn = !::displayManager.isInitialized || displayManager.getDisplay(selectedSecondScreenDisplay)
                 ?.let(com.droiddeck.launcher.input.DualScreen::builtIn) ?: true,
             onGameOnBottom = { on -> drawerOpen = false; putGameOnBottom(on) },
+            monitorSize = monitorPanelSize,
+            monitorResolution = monitorResolution,
+            onMonitorResolution = { choice ->
+                bottomGame?.let {
+                    val monitor = monitorPanelSize ?: return@let
+                    if (choice !in SessionDisplay.monitorChoices(monitor)) return@let
+                    val selectedOverride = choice.takeUnless { it == SessionDisplay.MONITOR_DEFAULT }
+                    SessionPrefs.setMonitorResolution(this, SessionDisplay.monitorKey(it.display), selectedOverride)
+                    monitorResolution = selectedOverride
+                    resizeOutputForWindow(surfaceW, surfaceH)
+                }
+            },
             sessionPanelsAvailable = true,
             desktopAvailable = com.droiddeck.launcher.session.BottomDesktop.available(),
             secondScreenDisplays = secondScreenDisplays,
@@ -3681,8 +3705,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
         val previous = SessionState.output
         val live = windowOutput(holder.surfaceFrame.width(), holder.surfaceFrame.height())
-        val output = live ?: if (SessionState.running) previous else glassesOutput() ?: resolvedOutput()
+        val restoringAfterMonitor = restoreAfterMonitor
+        restoreAfterMonitor = false
+        val output = SessionDisplay.attachedOutput(live, previous, SessionState.running, restoringAfterMonitor) {
+            glassesOutput() ?: resolvedOutput()
+        }
         SessionState.output = output
+        publishMonitorGameSizes()
         val size = output.size
         if (!SessionState.running) SessionState.refreshHz = refreshHz(holder)
         val panel = panelBounds()
@@ -3818,7 +3847,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val flat = immersiveFlatOutput ?: SessionState.output
             return if (steamScreenShown()) SessionDisplay.Output(vrOutputSize(flat.size)) else flat
         }
-        if (width <= 0 || height <= 0 || isInPictureInPictureMode) return null
+        if (isInPictureInPictureMode) return null
+        monitorPanelSize?.let { monitor ->
+            return SessionDisplay.Output(SessionDisplay.externalMonitorSize(monitor, monitorResolution))
+        }
+        if (width <= 0 || height <= 0) return null
         if (bottomGame != null) return when {
             SessionState.followScreen -> SessionDisplay.followOutput(width, height, false, SessionState.followScale)
             steamMatchesPanel() -> bottomGame?.display?.let { SessionDisplay.Output(SessionDisplay.panelSize(it, portrait = height > width)) }
@@ -3864,12 +3897,27 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!CompositorHost.isStarted) return
         val previous = SessionState.output.size
         SessionState.output = output
+        publishMonitorGameSizes()
         val size = output.size
         if (size == previous) return
         Log.i(TAG, "output resized: ${previous.first}x${previous.second} -> ${size.first}x${size.second}")
         val panel = panelBounds()
         SessionState.upscaleRatio = maxOf(panel.width(), panel.height()).toFloat() / maxOf(size.first, size.second).coerceAtLeast(1)
         WaylandCompositor.nativeResizeOutput(size.first, size.second)
+    }
+
+    private fun publishMonitorGameSizes() {
+        val file = File(LinuxRuntime.sessionRoot(this), "monitor-game-size")
+        val sizes = monitorPanelSize?.let { SessionDisplay.monitorGameSizes(SessionDisplay.panelSize(this), it) }
+        runCatching {
+            if (sizes == null) file.delete()
+            else {
+                file.parentFile?.mkdirs()
+                val tmp = File(file.path + ".tmp")
+                tmp.writeText(sizes + "\n")
+                if (!tmp.renameTo(file)) tmp.delete()
+            }
+        }.onFailure { Log.w(TAG, "could not publish the monitor's game size", it) }
     }
 
     private fun followPortrait(): Boolean = glassesScreen == null && SessionPrefs.portrait(this, SessionState.mode)
@@ -5137,7 +5185,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun dockDrawer(): Boolean {
         if (pipUi || !started || glassesScreen != null || bottomGame != null || !::displayManager.isInitialized) return false
         val target = com.droiddeck.launcher.input.DualScreen.sessionDisplay(this, displayManager, shownOnDisplayId) ?: return false
-        if (secondScreenDisplays.none { it.id == target.displayId }) return false
+        // An external monitor has no touch, so a menu docked there leaves the phone with no way to reach it.
+        if (secondScreenDisplays.none { it.id == target.displayId } || !com.droiddeck.launcher.input.DualScreen.builtIn(target)) return false
         val shown = secondScreenPresentation?.display?.displayId
         return shown == null || shown == target.displayId
     }
@@ -6318,8 +6367,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.ui.SessionTyping.focusDisplay(this, presentation.display.displayId)
     }
 
-    private fun keyboardBelongsOnPrimary() = SecondScreenDisplays.keyboardOnPrimary(gameOnBottom, selectedSecondScreenDisplay,
-        secondScreenDisplays.map { it.id }, taken = com.droiddeck.launcher.input.DualScreen::taken)
+    private fun selectedExternalMonitor(): Boolean = ::displayManager.isInitialized &&
+        dualScreenSessionMode != com.droiddeck.launcher.input.DualScreen.MODE_OFF &&
+        secondScreenDisplays.any { it.id == selectedSecondScreenDisplay } &&
+        displayManager.getDisplay(selectedSecondScreenDisplay)?.let {
+            it.isValid && it.displayId != sessionActivityDisplayId && !com.droiddeck.launcher.input.DualScreen.builtIn(it)
+        } == true
+
+    private fun keyboardBelongsOnPrimary(visible: Boolean = true) = SecondScreenDisplays.keyboardOnPrimary(
+        gameOnBottom, selectedSecondScreenDisplay, secondScreenDisplays.map { it.id }, visible,
+        externalSelected = selectedExternalMonitor(), taken = com.droiddeck.launcher.input.DualScreen::taken)
 
     private fun retryFieldKeyboard(hasFocus: Boolean) {
         if (!pendingFieldKeyboard || !hasFocus || !resumed || pipUi) return
@@ -6425,8 +6482,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             SessionPrefs.androidTextFieldKeyboard(this),
             secondScreenPresentation?.showsKeyboard == true,
             dockDrawer(),
-            SecondScreenDisplays.keyboardOnPrimary(gameOnBottom, selectedSecondScreenDisplay,
-                secondScreenDisplays.map { it.id }, resumed && !pipUi, com.droiddeck.launcher.input.DualScreen::taken)))
+            keyboardBelongsOnPrimary(resumed && !pipUi)))
     }
 
     private fun dropDockedDrawer() {
@@ -8498,6 +8554,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (shown != null) {
             closeSecondScreen(reset = false)
+            val external = !com.droiddeck.launcher.input.DualScreen.builtIn(shown)
+            monitorResolution = if (external) SessionPrefs.monitorResolution(this, SessionDisplay.monitorKey(shown)) else null
+            monitorPanelSize = if (external) SessionDisplay.orientedPanelSize(shown) else null
             bottomPalmFilter.reset()
             val screen = com.droiddeck.launcher.ui.BottomGameScreen(this, shown, this, ::onBottomGameTouch, ::onBottomGameHover,
                 bottomPalmFilter::dispatch)
@@ -8543,6 +8602,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (bottomGame !== screen) return
         bottomGame = null
         bottomOutputActive = false
+        if (!com.droiddeck.launcher.input.DualScreen.builtIn(screen.display)) restoreAfterMonitor = true
+        monitorResolution = null
+        monitorPanelSize = null
+        publishMonitorGameSizes()
         if (::pip.isInitialized) pip.refresh(true)
         if (!started && startedScreens == 0) SessionService.setActivityVisible(this, false, sessionActivityDisplayId)
         updateOnScreenPad()

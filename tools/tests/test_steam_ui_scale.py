@@ -372,7 +372,7 @@ class SteamGameResolutionTest(unittest.TestCase):
         self.assertEqual('1280x720', self.setting())
         self.assertTrue(self.config.read_text().endswith(
             '\t}\n\t"Gamescope"\n\t{\n\t\t"GameResolutionGlobal"\t\t"1280x720"\n\t}\n}\n'))
-        self.assertTrue(self.marker.exists())
+        self.assertEqual('1280x720\n', self.marker.read_text())
         self.assertFalse((self.root / 'userdata/39734273/config/localconfig.vdf').exists())
 
     def test_it_goes_beside_other_gamescope_settings(self):
@@ -385,7 +385,7 @@ class SteamGameResolutionTest(unittest.TestCase):
         self.config.write_text('"UserLocalConfigStore"\n{\n\t"Gamescope"\n\t{\n\t\t"GameResolutionGlobal"\t\t"Native"\n\t}\n}\n')
         self.assertFalse(initialize_game_resolution(self.root, 1920, 1080))
         self.assertEqual('Native', self.setting())
-        self.assertTrue(self.marker.exists())
+        self.assertEqual('1\n', self.marker.read_text())
 
     def test_a_later_change_survives_restart(self):
         initialize_game_resolution(self.root, 1920, 1080)

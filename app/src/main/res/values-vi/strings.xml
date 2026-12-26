@@ -2049,6 +2049,8 @@
     <string name="swap_screens_unavailable">Màn hình dưới hiện đang bận</string>
     <string name="swap_game_screen_group">Màn hình trò chơi</string>
     <string name="swap_game_screen">Hiển thị trò chơi trên</string>
+    <string name="monitor_resolution">Độ phân giải màn hình</string>
+    <string name="monitor_resolution_hint">Trò chơi dùng độ phân giải được đặt trong Steam.</string>
     <string name="swap_game_screen_top">Màn hình trên</string>
     <string name="swap_game_screen_bottom">Màn hình dưới</string>
     <string name="bottom_page_downloads">Tải xuống</string>

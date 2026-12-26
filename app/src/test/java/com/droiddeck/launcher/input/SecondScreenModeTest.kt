@@ -63,6 +63,14 @@ class SecondScreenModeTest {
         }
     }
 
+    @Test fun externalMonitorKeepsFieldKeyboardOnPrimaryWhenGameIsOnPhone() {
+        val fallback = SecondScreenDisplays.keyboardOnPrimary(false, 2, listOf(2), externalSelected = true) { false }
+        assertTrue(fallback)
+        assertTrue(SecondScreenDisplays.routeKeyboard(true, true, false, false, fallback))
+        assertFalse(SecondScreenDisplays.keyboardOnPrimary(false, 2, listOf(2), externalSelected = false) { false })
+        assertFalse(SecondScreenDisplays.keyboardOnPrimary(false, 2, listOf(2), visible = false, externalSelected = true) { false })
+    }
+
     @Test fun keyboardRouteIncludesOccupiedDisplayFallbackOnlyWhenEnabled() {
         val fallback = SecondScreenDisplays.keyboardOnPrimary(true, 2, listOf(2)) { it == 2 }
         assertTrue(fallback)
