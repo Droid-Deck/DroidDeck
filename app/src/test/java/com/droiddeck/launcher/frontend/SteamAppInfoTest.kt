@@ -61,6 +61,33 @@ class SteamAppInfoTest {
         assertNull(SteamAppInfo.controllerSupport(file, 42))
     }
 
+    @Test fun mixedCaseBinaryKeysAreRecognised() {
+        val file = file()
+        writeV28(file, 42, "Game", "PaRtIaL")
+        file.writeBytes(file.readBytes().toString(Charsets.ISO_8859_1)
+            .replace("appinfo", "AppInfo").replace("common", "Common")
+            .replace("controller_support", "CONTROLLER_Support").toByteArray(Charsets.ISO_8859_1))
+        assertEquals(SteamAppInfo.ControllerSupport.PARTIAL, SteamAppInfo.controllerSupport(file, 42))
+    }
+
+    @Test fun textKeyValuesRequireMatchingAppIdAndWellFormedBoundedInput() {
+        val file = file()
+        val common = """"Common" { "Controller_Support" "FuLL" }"""
+        for (text in listOf(""" "AppInfo" { "AppID" "42" $common } """, "42 { $common }", "appinfo { 42 { $common } }")) {
+            file.writeText(text)
+            assertEquals(SteamAppInfo.ControllerSupport.FULL, SteamAppInfo.controllerSupport(file, 42))
+            assertNull(SteamAppInfo.controllerSupport(file, 41))
+        }
+        for (text in listOf(
+            "AppInfo { $common }", "42 { appid 43 $common }", "AppInfo { appid 43 $common }",
+            "42 { $common", "42 { $common } }", "42 { $common } trailing \"",
+            "42 { $common }" + " ".repeat(2 * 1024 * 1024), "a { ".repeat(100) + "}".repeat(100),
+        )) {
+            file.writeText(text)
+            assertNull(SteamAppInfo.controllerSupport(file, 42))
+        }
+    }
+
     @Test fun anAppInTheClientsCacheIsToldApartFromOneMissingFromIt() {
         val file = file()
         WinCompSourcesTest.writeAppinfo(file, 17470)

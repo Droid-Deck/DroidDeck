@@ -3,6 +3,7 @@ package com.droiddeck.launcher.stores
 import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.mutableStateMapOf
+import com.droiddeck.launcher.frontend.InstallSize
 import com.droiddeck.launcher.stores.amazon.AmazonApiClient
 import com.droiddeck.launcher.stores.amazon.AmazonCredentialStore
 import com.droiddeck.launcher.stores.amazon.AmazonManifest
@@ -84,6 +85,12 @@ object StoreSizes {
             val source = runCatching(start).getOrElse { failure ->
                 CompletableFuture<Long?>().apply { completeExceptionally(failure) }
             }
+            shared.whenComplete { _, _ ->
+                if (shared.isCancelled) {
+                    requests.remove(key, shared)
+                    source.cancel(false)
+                }
+            }
             source.whenComplete { bytes, error ->
                 if (bytes == null) requests.remove(key, shared)
                 if (error != null) shared.completeExceptionally(error) else shared.complete(bytes)
@@ -93,26 +100,34 @@ object StoreSizes {
     }
 
     val onDisk = mutableStateMapOf<String, Long>()
+    private val diskVersions = ConcurrentHashMap<String, String>()
+
+    private fun diskVersion(game: InstalledStoreGame) =
+        "disk:v2:${game.sidecar.installedAt}:${game.sidecar.installVersion}:${game.folder.absolutePath}"
 
     fun requestDisk(context: Context, key: String, game: InstalledStoreGame) {
         resolveDisk(context, key, game).thenAccept { bytes ->
-            if (bytes != null) StoresState.post { onDisk[key] = bytes }
+            if (bytes != null) StoresState.post {
+                if (diskVersions[key] == diskVersion(game)) onDisk[key] = bytes
+            }
         }
     }
 
     fun resolveDisk(context: Context, key: String, game: InstalledStoreGame): CompletableFuture<Long?> {
-        onDisk[key]?.let { return CompletableFuture.completedFuture(it) }
+        val version = diskVersion(game)
+        val previous = diskVersions.put(key, version)
+        if (previous == version) {
+            onDisk[key]?.let { return CompletableFuture.completedFuture(it) }
+        } else {
+            if (previous != null) diskRequests.remove("$key:$previous")?.cancel(false)
+            onDisk.remove(key)
+        }
         val app = context.applicationContext
-        val version = "disk:${game.sidecar.installedAt}:${game.sidecar.installVersion}"
-        return shared(diskRequests, key) {
-            CompletableFuture.supplyAsync({
+        return shared(diskRequests, "$key:$version") {
+            InstallSize.submit { cancelled ->
                 val c = cache(app, game.sidecar.store)
-                c.get("disk:${game.sidecar.id}", version)
-                    ?: game.folder.walkTopDown().filter { it.isFile && !it.name.startsWith(".droiddeck") }
-                        .sumOf { it.length() }.also { c.put("disk:${game.sidecar.id}", version, it) }
-            }, pool).thenApply { it.takeIf { bytes -> bytes > 0 } }.exceptionally { error ->
-                Log.w(TAG, "$key: disk size resolution failed", error)
-                null
+                val id = "disk:${game.sidecar.id}"
+                c.get(id, version) ?: InstallSize.measure(game.folder, cancelled = cancelled)?.also { c.put(id, version, it) }
             }
         }
     }

@@ -1466,7 +1466,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         MenuItem(stringResource(R.string.game_settings_default), checked = false, enabled = ready,
             detail = stringResource(R.string.game_settings_default_detail)) {
             save {
-                val failure = runCatching { com.droiddeck.launcher.session.GameProfileManager.reset(it, scope) }.exceptionOrNull()
+                val failure = runCatching { com.droiddeck.launcher.session.GameProfileManager.reset(it, scope, game.hintKey) }.exceptionOrNull()
                 com.droiddeck.launcher.stores.StoresState.post {
                     android.widget.Toast.makeText(
                         it,

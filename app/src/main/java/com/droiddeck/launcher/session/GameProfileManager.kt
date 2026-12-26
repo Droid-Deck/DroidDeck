@@ -6,7 +6,7 @@ import com.droiddeck.launcher.core.GameEnvironment
 
 object GameProfileManager {
     @Synchronized
-    fun reset(context: Context, scope: String) {
+    fun reset(context: Context, scope: String, hintKey: String = scope) {
         require(scope.isNotEmpty() && GameEnvironment.validScope(scope))
         val failures = mutableListOf<Pair<String, Throwable>>()
         fun clear(name: String, action: () -> Unit) {
@@ -29,7 +29,7 @@ object GameProfileManager {
                 ?.let { com.droiddeck.launcher.companion.CompanionStore.setEnabled(context, it, null) }
         }
         clear("performance mode") { com.droiddeck.launcher.core.RedmagicPerformance.setForGame(context, scope, null) }
-        clear("game hints") { SessionHealthRecorder.reset(context, scope) }
+        clear("game hints") { SessionHealthRecorder.reset(context, hintKey) }
         clear("controls") {
             val keys = listOf(scope, "game:$scope")
             if (InputLibraries.read(context).games.keys.any { it in keys }) {

@@ -12,6 +12,7 @@ internal object SessionHealthRecorder {
     enum class Outcome { EARLY, ABNORMAL, KILLED, SLOW, HOT, HEALTHY }
 
     class Run(val scope: String, private val started: Long) {
+        @Volatile var missingSince = 0L
         private var previous = 0L
         private var frames = 0L
         private var slowMillis = 0L
@@ -31,15 +32,42 @@ internal object SessionHealthRecorder {
             if (hotMillis >= 30_000) hot = true
         }
 
-        fun outcome(now: Long, status: Int, stopped: Boolean): Outcome? = when {
+        fun outcome(now: Long, status: Int?, stopped: Boolean): Outcome? = when {
             stopped -> null
             status == 137 -> Outcome.KILLED
-            status != 0 -> Outcome.ABNORMAL
+            status != null && status != 0 -> Outcome.ABNORMAL
             now - started < 30_000 -> Outcome.EARLY
             hot -> Outcome.HOT
             slow -> Outcome.SLOW
-            now - started >= 60_000 -> Outcome.HEALTHY
+            status == 0 && now - started >= 60_000 -> Outcome.HEALTHY
             else -> null
+        }
+    }
+
+    class Tracker(private val context: Context) {
+        @Volatile var current: Run? = null
+            private set
+
+        @Volatile private var watchToken = 0
+
+        fun watching(run: Run?, token: Int) = run != null && run === current && token == watchToken
+
+        fun begin(scope: String, now: Long, previousRunning: Boolean = false, resume: Boolean = false, token: Int = 0): Run {
+            watchToken = token
+            current?.let { previous ->
+                if (resume && previous.scope == scope) {
+                    previous.missingSince = 0
+                    return previous
+                }
+                end(previous, null, previousRunning, now)
+            }
+            return start(context, scope, now).also { current = it }
+        }
+
+        fun end(run: Run?, status: Int?, stopped: Boolean, now: Long) {
+            if (run == null || current !== run) return
+            current = null
+            finish(context, run, status, stopped, run.missingSince.takeIf { it > 0 } ?: now)
         }
     }
 
@@ -77,7 +105,7 @@ internal object SessionHealthRecorder {
     }
 
     @Synchronized
-    fun finish(context: Context, run: Run, status: Int, stopped: Boolean, now: Long = SystemClock.elapsedRealtime()) {
+    fun finish(context: Context, run: Run, status: Int?, stopped: Boolean, now: Long = SystemClock.elapsedRealtime()) {
         val p = prefs(context)
         if (p.getString("active", null) != run.scope) return
         val edit = p.edit().remove("active").remove("pid").remove("since")
@@ -110,6 +138,6 @@ internal object SessionHealthRecorder {
         val severe = active && Build.VERSION.SDK_INT >= 29 && runCatching {
             context.getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
         }.getOrDefault(false)
-        run.sample(SystemClock.elapsedRealtime(), WaylandCompositor.gameFrameCount(), severe, active, SessionState.fpsLimit)
+        run.sample(SystemClock.elapsedRealtime(), WaylandCompositor.gameFrameCount(), severe, active, GameThreadHints.frameLimit())
     }
 }

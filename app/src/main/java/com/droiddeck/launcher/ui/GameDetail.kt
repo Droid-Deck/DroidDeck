@@ -300,7 +300,7 @@ internal fun GameDetail(
                     Spacer(Modifier.height(if (narrow) 8.dp else 20.dp))
                     GameTitle(title, game?.logo ?: item?.logoUrl, if (narrow) 30.sp else 40.sp)
                     GameStatusLine(source, game, item, installed, download?.location ?: failed?.location, s.sessionRunning)
-                    if (game != null && !s.shortcutPicker && GameTab.LAUNCH in tabs) key(game.profileKey) {
+                    if (game != null && !s.shortcutPicker && GameTab.LAUNCH in tabs) key(game.hintKey) {
                         GameHint(game, installed, lead) {
                             picked = GameTab.LAUNCH
                             steppedTo = GameTab.LAUNCH
@@ -385,8 +385,6 @@ internal fun SourceBadge(source: String) {
 @Composable
 private fun GameStatusLine(source: String, game: Library.SteamGame?, item: CatalogItem?, installed: InstalledStoreGame?, downloadAt: String?, sessionRunning: Boolean) {
     val ctx = LocalContext.current
-    val colors = MaterialTheme.colorScheme
-    val pal = LocalPalette.current
     val folder = installed?.folder ?: game?.gameFiles
     val passName = item?.includedWith.orEmpty()
     val state = when {
@@ -402,23 +400,26 @@ private fun GameStatusLine(source: String, game: Library.SteamGame?, item: Catal
     }
     val size = if (folder != null && (installed != null || game != null)) diskSize(installed, folder) else catalogSize(item).takeIf { it > 0 }
     val where = state.filter { it.isNotBlank() }.joinToString(" · ").replaceFirstChar { it.uppercase() }
-    Row(
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-    ) {
+    val controller = if (game != null && Library.fromSteamClient(game)) key(game.appId) {
+        produceState<ControllerSupport?>(null, game.appId, sessionRunning) {
+            value = withContext(Dispatchers.IO) { runCatching { GameContextHints.controller(ctx, game) }.getOrNull() }
+        }.value
+    } else null
+    GameStatusChips(source, where, size, controller)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun GameStatusChips(source: String, where: String, size: Long?, controller: ControllerSupport?) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SourceBadge(source)
         if (where.isNotBlank()) StatusChip(where)
         if (size != null) StatusChip(formatBytes(size))
-        if (game != null && Library.fromSteamClient(game)) key(game.appId) {
-            val controller by produceState<ControllerSupport?>(null, game.appId, sessionRunning) {
-                value = withContext(Dispatchers.IO) { runCatching { GameContextHints.controller(ctx, game) }.getOrNull() }
-            }
-            when (controller) {
-                ControllerSupport.NONE -> StatusChip(stringResource(R.string.game_hint_trackpad))
-                ControllerSupport.PARTIAL -> StatusChip(stringResource(R.string.game_hint_partial))
-                ControllerSupport.FULL -> StatusChip(stringResource(R.string.game_hint_gamepad), Icons.Outlined.VideogameAsset)
-                else -> Unit
-            }
+        when (controller) {
+            ControllerSupport.NONE -> StatusChip(stringResource(R.string.game_hint_trackpad))
+            ControllerSupport.PARTIAL -> StatusChip(stringResource(R.string.game_hint_partial))
+            ControllerSupport.FULL -> StatusChip(stringResource(R.string.game_hint_gamepad), Icons.Outlined.VideogameAsset)
+            null -> Unit
         }
     }
 }
@@ -426,7 +427,7 @@ private fun GameStatusLine(source: String, game: Library.SteamGame?, item: Catal
 @Composable
 private fun GameHint(game: Library.SteamGame, installed: InstalledStoreGame?, lead: FocusRequester, onSettings: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = game.profileKey
+    val scope = game.hintKey
     val ram = remember { GameContextHints.totalMemory(ctx) }
     val bytes = installed?.let { StoreSizes.onDisk[it.key] } ?: game.gameFiles?.let { FolderSizes.known[it.path] }
     val prefs = remember { SessionHealthRecorder.prefs(ctx) }

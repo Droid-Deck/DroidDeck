@@ -53,6 +53,61 @@ class SessionHealthRecorderTest {
         SessionHealthRecorder.finish(app, SessionHealthRecorder.start(app, scope, 0), status, stopped, duration)
     }
 
+    @Test fun successfulSwitchFinishesMissingGameAndRejectsItsLateExit() {
+        val tracker = SessionHealthRecorder.Tracker(app)
+        val first = tracker.begin("42", 0)
+        first.missingSince = 21_000
+        val second = tracker.begin("43", 35_000)
+        assertEquals(Outcome.EARLY, SessionHealthRecorder.last(app, "42"))
+        tracker.end(first, 137, false, 40_000)
+        assertEquals(second, tracker.current)
+        assertEquals("43", SessionHealthRecorder.prefs(app).getString("active", null))
+        tracker.end(second, 0, false, 100_000)
+        assertNull(tracker.current)
+    }
+
+    @Test fun failedSwitchResumesLiveGameOrReleasesItsGuardWhenGone() {
+        val tracker = SessionHealthRecorder.Tracker(app)
+        val first = tracker.begin("42", 0, token = 1)
+        assertTrue(tracker.watching(first, 1))
+        assertFalse(tracker.watching(first, 2))
+        assertEquals(first, tracker.begin("42", 10_000, resume = true, token = 2))
+        assertFalse(tracker.watching(first, 1))
+        assertTrue(tracker.watching(first, 2))
+        first.missingSince = 15_000
+        tracker.end(first, null, false, 1_200_000)
+        assertNull(tracker.current)
+        assertNull(SessionHealthRecorder.prefs(app).getString("active", null))
+        assertEquals(Outcome.EARLY, SessionHealthRecorder.last(app, "42"))
+    }
+
+    @Test fun sameGameRelaunchGetsANewClockAndIgnoresTheOldWatcher() {
+        val tracker = SessionHealthRecorder.Tracker(app)
+        val first = tracker.begin("42", 0)
+        val next = tracker.begin("42", 65_000)
+        tracker.end(first, null, false, 70_000)
+        assertEquals(next, tracker.current)
+        tracker.end(next, null, false, 75_000)
+        assertEquals(Outcome.EARLY, SessionHealthRecorder.last(app, "42"))
+    }
+
+    @Test fun steamDisappearanceCannotClearAnEarlierWarning() {
+        finish("42", 137)
+        val tracker = SessionHealthRecorder.Tracker(app)
+        tracker.end(tracker.begin("42", 0), null, false, 90_000)
+        assertEquals(Outcome.KILLED, SessionHealthRecorder.last(app, "42"))
+        tracker.end(tracker.begin("42", 100_000), 0, false, 160_000)
+        assertNull(SessionHealthRecorder.last(app, "42"))
+    }
+
+    @Test fun steamQuickAccessLimitDoesNotCountAsSlowPlay() {
+        val limit = GameThreadHints.frameLimit(60, noSteam = false) { 20 }
+        val run = Run("42", 0)
+        for (i in 1..9) run.sample(5_000L * i, 100L * i, false, true, limit)
+        assertNull(run.outcome(90_000, null, false))
+        assertEquals(18, GameThreadHints.frameLimit(18, noSteam = true) { error("unexpected compositor query") })
+    }
+
     @Test fun dismissalAppliesToOneRunAndANewHealthyRunClearsTheWarning() {
         finish("42", 137)
         assertEquals(Outcome.KILLED, SessionHealthRecorder.last(app, "42"))

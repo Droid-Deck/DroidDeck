@@ -54,6 +54,7 @@ private fun NpuFlow(percent: Int) = PreviewHost {
 @DroidDeckPreviews @Composable private fun GameHintsPreview() = PreviewHost {
     GameBackdrop(null, null, 215f, fadeTop = false, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.padding(24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+            GameStatusChips("steam", "Internal storage", 31L shl 30, com.droiddeck.launcher.frontend.SteamAppInfo.ControllerSupport.NONE)
             GameHintBanner(Outcome.KILLED, {}, {})
             GameHintBanner(Outcome.SLOW, {}, {})
             GameHintBanner(null, {}, {})

@@ -125,8 +125,10 @@ object GameThreadHints {
     internal fun scanDue(pacedFor: Int, boosted: Set<Int>): Boolean =
         pacedFor < PACE_LEAVE_S || boosted.isNotEmpty() || pacedFor % PACED_SCAN_EVERY == 0
 
-    private fun frameLimit(): Int = SessionState.fpsLimit.takeIf { it > 0 && SessionState.noSteam }
-        ?: WaylandCompositor.refreshTargetFrameRate().coerceAtLeast(0)
+    internal fun frameLimit(
+        limit: Int = SessionState.fpsLimit, noSteam: Boolean = SessionState.noSteam,
+        steamTarget: () -> Int = { WaylandCompositor.refreshTargetFrameRate() },
+    ): Int = limit.takeIf { it > 0 && noSteam } ?: steamTarget().coerceAtLeast(0)
 
     private fun near(fps: Double, rate: Double) = abs(fps - rate) < PACE_TOLERANCE * rate
 

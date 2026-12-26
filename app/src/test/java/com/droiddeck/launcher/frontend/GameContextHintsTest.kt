@@ -4,7 +4,11 @@ import android.app.ActivityManager
 import android.content.Context
 import com.droiddeck.launcher.input.InputLibraries
 import com.droiddeck.launcher.input.InputProfile
+import com.droiddeck.launcher.session.GameProfileManager
+import com.droiddeck.launcher.session.NoSteamLaunch
 import com.droiddeck.launcher.session.PageCacheTrim
+import com.droiddeck.launcher.session.SessionHealthRecorder
+import com.droiddeck.launcher.session.SteamGameProcess
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.Store
 import org.junit.Assert.assertEquals
@@ -38,7 +42,7 @@ class GameContextHintsTest {
         assertFalse(GameContextHints.followsDefault(library.selectProfile(false, InputProfile.DESKTOP), "42"))
         assertFalse(GameContextHints.followsDefault(library.withGameProfile("game:42", "Game", InputProfile.GAME), "42"))
         InputLibraries.update(app) { it.withGameProfile("42", "Game", InputProfile.DESKTOP) }
-        assertNull(GameContextHints.controller(app, game))
+        assertNull(GameContextHints.controller(app, game) { _, _ -> error("override must skip appinfo") })
         assertEquals(InputProfile.DESKTOP, InputLibraries.read(app).activeId(false, "42"))
         assertTrue(GameContextHints.followsDefault(InputLibraries.read(app), "43"))
     }
@@ -63,10 +67,45 @@ class GameContextHintsTest {
                 assertEquals("$size GiB on $ram GiB", expected, GameContextHints.largeForMemory(size * gib, ram * gib))
             }
         }
+        assertTrue(GameContextHints.largeForMemory(25 * gib, 72 * gib / 10))
+        assertFalse(GameContextHints.largeForMemory(25 * gib, 112 * gib / 10))
+        assertTrue(GameContextHints.largeForMemory(60 * gib, 112 * gib / 10))
         assertFalse(GameContextHints.largeForMemory(null, 6 * gib))
         assertFalse(GameContextHints.largeForMemory(90 * gib, 0))
         assertFalse(GameContextHints.largeForMemory(25 * gib - 1, 8 * gib))
         assertFalse(GameContextHints.largeForMemory(60 * gib - 1, 12 * gib))
+    }
+
+    @Test fun battleNetTitlesShareSettingsButHaveIndependentGuardsOutcomesAndDismissals() {
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(
+            ActivityManager.MemoryInfo().apply { totalMem = 8 * gib },
+        )
+        fun title(id: Long, bytes: Long): Library.SteamGame {
+            val folder = File(app.filesDir, id.toString())
+            val game = Library.SteamGame(id.toInt(), "Game", null, Library.ADDED, (id shl 32) or 0x02000000L,
+                gameFiles = folder, source = Store.BATTLENET.id, storeId = id.toString())
+            assertEquals(SteamGameProcess.steamAppIdForGameId(game.gameIdString), game.hintKey)
+            GameContextHints.prepare(app, game)
+            FolderSizes.known[folder.path] = bytes
+            return game
+        }
+        val a = title(3_000_000_001L, 40 * gib)
+        val b = title(3_000_000_002L, gib)
+        assertEquals(NoSteamLaunch.scope(a), NoSteamLaunch.scope(b))
+        assertTrue(GameContextHints.guarded(a.hintKey))
+        assertFalse(GameContextHints.guarded(b.hintKey))
+        val tracker = SessionHealthRecorder.Tracker(app)
+        tracker.begin(a.hintKey, 0)
+        val second = tracker.begin(b.hintKey, 10_000, previousRunning = true)
+        tracker.end(second, 137, false, 15_000)
+        assertNull(SessionHealthRecorder.last(app, a.hintKey))
+        SessionHealthRecorder.dismiss(app, a.hintKey, memory = true)
+        assertFalse(SessionHealthRecorder.memoryDismissed(app, b.hintKey))
+        GameProfileManager.reset(app, a.profileKey, a.hintKey)
+        assertFalse(SessionHealthRecorder.memoryDismissed(app, a.hintKey))
+        assertEquals(SessionHealthRecorder.Outcome.KILLED, SessionHealthRecorder.last(app, b.hintKey))
+        GameProfileManager.reset(app, b.profileKey, b.hintKey)
+        assertNull(SessionHealthRecorder.last(app, b.hintKey))
     }
 
     @Test fun guardTrimsEarlierWithoutChangingTheSteamSleepChoice() {

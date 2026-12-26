@@ -88,7 +88,7 @@ class SteamPicsTest {
     }
 
     private fun writeMultiV29Appinfo(file: File, entries: List<Triple<Int, String, Int>>) {
-        val strings = listOf("appinfo", "common", "name", "depots", "228986", "depotfromapp", "pad")
+        val strings = listOf("appinfo", "common", "name", "depots", "228986", "depotfromapp", "pad", "controller_support")
         fun key(s: String) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(strings.indexOf(s)).array()
         val recs = ByteArrayOutputStream()
         for ((appId, name, padLen) in entries) {
@@ -97,6 +97,7 @@ class SteamPicsTest {
                 fun str(k: String, v: String) { write(0x01); write(key(k)); write(v.toByteArray()); write(0) }
                 fun end() = write(0x08)
                 map("appinfo"); map("common"); str("name", name)
+                str("controller_support", if (appId == 42) "partial" else "full")
                 if (padLen > 0) str("pad", "x".repeat(padLen))
                 end()
                 map("depots"); map("228986"); str("depotfromapp", "228980"); end(); end()
@@ -116,6 +117,17 @@ class SteamPicsTest {
             .putInt(0x07564429).putInt(1).putLong(16L + recBytes.size).array()
         file.parentFile!!.mkdirs()
         file.writeBytes(head + recBytes + table)
+    }
+
+    @Test fun controllerIndexServesDifferentTitlesAndInvalidatesWhenTheFileChanges() {
+        val file = File(RuntimeEnvironment.getApplication().cacheDir, "controllers.vdf")
+        writeMultiV29Appinfo(file, listOf(Triple(42, "First", 20), Triple(43, "Second", 80)))
+        assertEquals(SteamAppInfo.ControllerSupport.PARTIAL, SteamAppInfo.controllerSupport(file, 42))
+        assertEquals(SteamAppInfo.ControllerSupport.FULL, SteamAppInfo.controllerSupport(file, 43))
+        writeMultiV29Appinfo(file, listOf(Triple(44, "Updated", 30)))
+        assertNull(SteamAppInfo.controllerSupport(file, 42))
+        assertNull(SteamAppInfo.controllerSupport(file, 43))
+        assertEquals(SteamAppInfo.ControllerSupport.FULL, SteamAppInfo.controllerSupport(file, 44))
     }
 
     private fun writeInlineAppinfo(file: File, version: Int, entries: List<Pair<Int, String>>) {

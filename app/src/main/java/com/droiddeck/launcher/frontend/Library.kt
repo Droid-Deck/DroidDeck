@@ -31,6 +31,7 @@ object Library {
 
         val gameIdString: String get() = java.lang.Long.toUnsignedString(gameId)
         val launchKey: String get() = if (storeId != null) "$source:$storeId" else gameIdString
+        val hintKey: String get() = if (library == ADDED) Integer.toUnsignedString(appId) else profileKey
         val profileKey: String get() = when {
             source == com.droiddeck.launcher.stores.Store.BATTLENET.id -> com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString()
             library == ADDED || library == STEAM_SHORTCUT -> java.lang.Integer.toUnsignedString(appId)

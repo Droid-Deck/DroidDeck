@@ -14,10 +14,13 @@ import com.droiddeck.launcher.stores.StoresState
 internal object GameContextHints {
     private const val GIB = 1L shl 30
 
-    fun controller(context: Context, game: Library.SteamGame): ControllerSupport? {
+    fun controller(
+        context: Context, game: Library.SteamGame,
+        lookup: (java.io.File, Int) -> ControllerSupport? = SteamAppInfo::controllerSupport,
+    ): ControllerSupport? {
         if (!Library.fromSteamClient(game) || game.soundtrack || game.appId <= 0) return null
-        val support = SteamAppInfo.controllerSupport(SteamAppInfo.appinfoFile(context), game.appId) ?: return null
-        return support.takeIf { followsDefault(InputLibraries.read(context), game.profileKey) }
+        if (!followsDefault(InputLibraries.read(context), game.profileKey)) return null
+        return lookup(SteamAppInfo.appinfoFile(context), game.appId)
     }
 
     internal fun followsDefault(library: InputLibrary, scope: String): Boolean {
@@ -58,7 +61,7 @@ internal object GameContextHints {
         }
         val install = Install(ram, folder.path, installed?.key)
         synchronized(launches) {
-            launches[game.profileKey] = install
+            launches[game.hintKey] = install
             if (launches.size > 8) launches.remove(launches.keys.first())
         }
     }
