@@ -210,6 +210,7 @@ internal class ProtonMenu(
         activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE).edit()
             .remove("${tool.id}.tag").remove("${tool.id}.at").apply()
         if (ProtonExtras.ownProtonInstalled(activity)) {
+            Onboarding.finish(Onboarding.Step.PROTON)
             Onboarding.recheck(activity)
             return
         }
