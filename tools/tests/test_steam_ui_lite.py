@@ -19,11 +19,11 @@ DOWNLOAD_HARNESS = r"""
 let now = 1000;
 Date.now = () => now;
 const calls = [], store = {}, steps = [];
-let paused = false, reported = false, rate = 3000000, appid = 7, inputCb = null, overviewCb = null, page = "/routes/library/home";
+let paused = false, reported = false, rate = 3000000, appid = 7, inputCb = null, overviewCb = null, page = "/routes/library/home", failRead = false, failRemove = false, failSet = false;
 const entry = { get paused() { return reported; }, get update_appid() { return appid; },
   get update_network_bytes_per_second() { return rate; } };
 globalThis.window = globalThis;
-globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: k => { delete store[k]; } };
+globalThis.localStorage = { getItem: k => { if (failRead) throw Error("blocked"); return store[k] ?? null; }, setItem: (k, v) => { if (failSet) throw Error("blocked"); store[k] = v; }, removeItem: k => { if (scenario === "storage-failure") throw Error("blocked"); if (scenario === "retry-marker" && calls.includes("resume:0") && !store.retryDone) { store.retryDone = "1"; throw Error("blocked"); } if (scenario === "live-resume-marker-failure" && calls.includes("resume:0")) throw Error("blocked"); if (failRemove) throw Error("blocked"); delete store[k]; } };
 globalThis.downloadsStore = { m_DownloadOverview: { get: k => (k === "0" ? entry : null) } };
 globalThis.g_PopupManager = { GetPopups: () => [{ window: { location: { get pathname() { return page; } } } }] };
 globalThis.SteamClient = {
@@ -32,14 +32,123 @@ globalThis.SteamClient = {
   Input: { RegisterForControllerInputMessages: cb => { inputCb = cb; } },
 };
 const press = () => inputCb(0, 21, true);
-const tick = () => window.__droiddeckDlPause.tick();
+const tick = () => (window.__droiddeckDlPauseRecovery || window.__droiddeckDlPause).tick();
 const report = () => { reported = paused; };
 // Steam's download update, then the microtask the script queues after it
 const update = async () => { report(); overviewCb(); await null; await null; };
-const [script, scenario, flag] = process.argv.slice(1);
+const [script, scenario, flag, prior] = process.argv.slice(1);
 if (flag) store.droiddeckDownloadsPaused = "1";
-const first = eval(require("fs").readFileSync(script, "utf8"));
 (async () => {
+if (scenario === "legacy-tick-read-failure") {
+  const handler = { ours: true, stopped: false, tick() {
+    this.ours = false;
+    try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {}
+    return "left to the user";
+  } };
+  window.__droiddeckDlPause = handler;
+  failRead = true; failRemove = true;
+  const first = eval(require("fs").readFileSync(script, "utf8"));
+  const fenced = !!window.__droiddeckDlPauseMarkerUnsafe;
+  const detached = !window.__droiddeckDlPause;
+  failRead = false; failRemove = false;
+  const second = eval(require("fs").readFileSync(script, "utf8"));
+  console.log(JSON.stringify({ first, second, fenced, detached, calls,
+    flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
+if (scenario === "owned-read-failure") {
+  const first = eval(require("fs").readFileSync(prior, "utf8"));
+  press(); report(); await update();
+  now += 40000;
+  failRead = true; failRemove = true;
+  const state = eval(require("fs").readFileSync(script, "utf8"));
+  console.log(JSON.stringify({ first, state, calls, ours: window.__droiddeckDlPause?.ours ?? false,
+    hasHandler: !!window.__droiddeckDlPause, hasRecovery: !!window.__droiddeckDlPauseRecovery,
+    unsafe: !!window.__droiddeckDlPauseMarkerUnsafe, flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
+if (scenario === "live-resume-marker-failure") {
+  const first = eval(require("fs").readFileSync(prior, "utf8"));
+  press(); report(); await update();
+  now += 40000;
+  const resumed = tick();
+  const state = eval(require("fs").readFileSync(script, "utf8"));
+  const reinstalled = eval(require("fs").readFileSync(prior, "utf8"));
+  console.log(JSON.stringify({ first, resumed, state, reinstalled, calls,
+    unsafe: !!window.__droiddeckDlPauseMarkerUnsafe, flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
+if (scenario === "missing-marker-later-manual-pause") {
+  const first = eval(require("fs").readFileSync(prior, "utf8"));
+  failSet = true; press();
+  reported = true; appid = 8; rate = 0;
+  failSet = false;
+  const state = eval(require("fs").readFileSync(script, "utf8"));
+  console.log(JSON.stringify({ first, state, calls, hasHandler: !!window.__droiddeckDlPause,
+    flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
+if (scenario === "unowned-marker-failure") {
+  const handler = { ours: false, stopped: false };
+  window.__droiddeckDlPause = handler;
+  failRemove = true;
+  const state = eval(require("fs").readFileSync(script, "utf8"));
+  const unsafeAfterCleanup = !!window.__droiddeckDlPauseMarkerUnsafe;
+  const stoppedAfterCleanup = handler.stopped;
+  const reinstalled = eval(require("fs").readFileSync(prior, "utf8"));
+  console.log(JSON.stringify({ state, unsafeAfterCleanup, stoppedAfterCleanup, reinstalled, stopped: handler.stopped,
+    hasHandler: window.__droiddeckDlPause === handler, hasFreshHandler: !!window.__droiddeckDlPause && window.__droiddeckDlPause !== handler, calls,
+    unsafeAfterRollback: !!window.__droiddeckDlPauseMarkerUnsafe, flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
+if (scenario === "owned-state") {
+  const handler = { ours: true, stopped: false, last: 42, tick: () => "paused" };
+  window.__droiddeckDlPause = handler;
+  const state = eval(require("fs").readFileSync(script, "utf8"));
+  console.log(JSON.stringify({ state, ours: handler.ours, stopped: handler.stopped, last: handler.last,
+    hasHandler: window.__droiddeckDlPause === handler, hasRecovery: !!window.__droiddeckDlPauseRecovery,
+    flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
+if (scenario === "superseded-recovery") {
+  const active = { ours: false, stopped: false };
+  const oldOwner = { ours: true, stopped: true };
+  window.__droiddeckDlPause = active;
+  window.__droiddeckDlPauseRecovery = oldOwner;
+  const state = eval(require("fs").readFileSync(script, "utf8"));
+  console.log(JSON.stringify({ state, hasActive: window.__droiddeckDlPause === active,
+    hasRecovery: !!window.__droiddeckDlPauseRecovery }));
+  return;
+}
+if (scenario === "reactivate-existing") {
+  const first = eval(require("fs").readFileSync(script, "utf8"));
+  window.__droiddeckDlPause.stopped = true;
+  const reactivated = eval(require("fs").readFileSync(script, "utf8"));
+  press(); await update();
+  console.log(JSON.stringify({ first, reactivated, calls, stopped: window.__droiddeckDlPause.stopped }));
+  return;
+}
+if (scenario === "undo-existing") {
+  const first = eval(require("fs").readFileSync(prior, "utf8"));
+  press(); await update();
+  const undone = eval(require("fs").readFileSync(script, "utf8"));
+  const handler = window.__droiddeckDlPauseRecovery;
+  now += 40000;
+  const recovered = tick();
+  if (recovered !== "paused" && window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
+  press(); await update();
+  console.log(JSON.stringify({ first, undone, recovered, calls, left: handler.left, stopped: handler.stopped, hasHandler: !!window.__droiddeckDlPause, hasRecovery: !!window.__droiddeckDlPauseRecovery, flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
+if (scenario === "undo-unowned") {
+  const first = eval(require("fs").readFileSync(prior, "utf8"));
+  press(); await update();
+  paused = false; rate = 3000000; await update();
+  const undone = eval(require("fs").readFileSync(script, "utf8"));
+  console.log(JSON.stringify({ first, undone, calls, stopped: window.__droiddeckDlPause?.stopped ?? true, hasHandler: !!window.__droiddeckDlPause, flag: store.droiddeckDownloadsPaused ?? null }));
+  return;
+}
+const first = eval(require("fs").readFileSync(script, "utf8"));
 if (scenario === "quick-resume") {
   press(); await update();
   paused = false; rate = 3000000; await update();
@@ -156,11 +265,202 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(r["calls"], ["resume:0"])
         self.assertIsNone(r["flag"])
 
+    def test_auto_reactivates_a_stopped_handler_after_software_is_confirmed(self):
+        r = self.download("reactivate-existing")
+        self.assertEqual((r["first"], r["reactivated"]), ("installed", "present"))
+        self.assertEqual(r["calls"], ["pause:0"])
+        self.assertFalse(r["stopped"])
+
     def test_with_the_pause_off_only_a_leftover_pause_is_undone(self):
         left = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "none", "1")
         self.assertEqual((left["first"], left["calls"], left["flag"]), ("resumed", ["resume:0"], None))
         clean = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "none", "")
         self.assertEqual((clean["first"], clean["calls"]), ("", []))
+
+    def test_cleanup_can_resume_if_removing_the_marker_fails(self):
+        harness = DOWNLOAD_HARNESS
+        r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "storage-failure", "1")
+        self.assertEqual(r["first"], "unavailable")
+        self.assertEqual(r["calls"], ["resume:0"])
+        self.assertEqual(r["flag"], "1")
+
+    def test_cleanup_retries_marker_removal_without_resuming_twice(self):
+        harness = DOWNLOAD_HARNESS
+        retry = """if (scenario === "retry-marker") {
+  const first = eval(require("fs").readFileSync(script, "utf8"));
+  const second = eval(require("fs").readFileSync(script, "utf8"));
+  console.log(JSON.stringify({ first, second, calls, flag: store.droiddeckDownloadsPaused ?? null }));
+  process.exit(0);
+}
+"""
+        harness = harness.replace('if (scenario === "reactivate-existing") {', retry + 'if (scenario === "reactivate-existing") {')
+        r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "retry-marker", "1")
+        self.assertEqual((r["first"], r["second"]), ("unavailable", "resumed"))
+        self.assertEqual(r["calls"], ["resume:0"])
+        self.assertIsNone(r["flag"])
+
+    def test_cleanup_keeps_marker_if_resume_fails(self):
+        harness = DOWNLOAD_HARNESS.replace(
+            'EnableAllDownloads: (on, id) => { calls.push((on ? "resume:" : "pause:") + id); paused = !on; rate = on ? 3000000 : 0; },',
+            'EnableAllDownloads: (on, id) => { if (scenario === "resume-failure") throw Error("blocked"); calls.push((on ? "resume:" : "pause:") + id); paused = !on; rate = on ? 3000000 : 0; },')
+        r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "resume-failure", "1")
+        self.assertEqual(r["first"], "unavailable")
+        self.assertEqual(r["calls"], [])
+        self.assertEqual(r["flag"], "1")
+
+    def test_legacy_tick_read_failure_fences_leftover_marker(self):
+        r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"],
+                      "legacy-tick-read-failure", "1")
+        self.assertEqual(r["first"], "left to the user")
+        self.assertTrue(r["fenced"])
+        self.assertTrue(r["detached"])
+        self.assertEqual(r["second"], "resumed")
+        self.assertEqual(r["calls"], [])
+        self.assertIsNone(r["flag"])
+
+    def test_decided_cleanup_resumes_owned_pause_when_marker_read_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prior = Path(tmp, "pause.js")
+            prior.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
+            r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "owned-read-failure", "",
+                          str(prior))
+        self.assertEqual(r["state"], "resumed")
+        self.assertEqual(r["calls"], ["pause:0", "resume:0"])
+        self.assertFalse(r["ours"])
+        self.assertFalse(r["hasHandler"])
+        self.assertFalse(r["hasRecovery"])
+        self.assertTrue(r["unsafe"])
+        self.assertEqual(r["flag"], "1")
+
+    def test_live_resume_marker_failure_cannot_authorize_a_second_resume(self):
+        harness = DOWNLOAD_HARNESS
+        with tempfile.TemporaryDirectory() as tmp:
+            prior = Path(tmp, "pause.js")
+            prior.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
+            r = self.node(harness, LIVE["DOWNLOAD_PAUSE_OWNED_STATE_JS"], "live-resume-marker-failure", "",
+                          str(prior))
+        self.assertEqual(r["first"], "installed")
+        self.assertEqual(r["resumed"], "resumed")
+        self.assertEqual(r["state"], "")
+        self.assertEqual(r["reinstalled"], "installed")
+        self.assertEqual(r["calls"], ["pause:0", "resume:0"])
+        self.assertTrue(r["unsafe"])
+        self.assertEqual(r["flag"], "1")
+
+    def test_invalid_file_dialog_options_do_not_consume_a_valid_request_id(self):
+        helper = object.__new__(LIVE["Helper"])
+        events = [
+            {"method": "Runtime.bindingCalled", "params": {"name": LIVE["FILE_BINDING"],
+             "payload": json.dumps({"id": 17, "options": []})}},
+            {"method": "Runtime.bindingCalled", "params": {"name": LIVE["FILE_BINDING"],
+             "payload": json.dumps({"id": 17, "options": {}})}},
+        ]
+        helper.page = mock.Mock()
+        helper.page.drain.return_value = events
+        helper.open_chooser = mock.Mock(side_effect=lambda payload: isinstance(
+            json.loads(payload).get("options"), dict))
+        helper.vr_launch = None
+        helper.drain()
+        self.assertEqual(helper.open_chooser.call_count, 2)
+        self.assertEqual(json.loads(helper.open_chooser.call_args_list[1].args[0])["options"], {})
+    def test_auto_defers_a_stale_marker_until_ownership_is_known(self):
+        script = LIVE["DOWNLOAD_PAUSE_UNDO_JS"].replace("const deferOwned = false;", "const deferOwned = true;")
+        r = self.node(DOWNLOAD_HARNESS, script, "none", "1")
+        self.assertEqual(r["first"], "deferred")
+        self.assertEqual(r["calls"], [])
+
+    def test_undecided_auto_stops_new_pauses_without_extending_idle_deadline(self):
+        script = LIVE["DOWNLOAD_PAUSE_UNDO_JS"].replace("const deferOwned = false;", "const deferOwned = true;")
+        r = self.node(DOWNLOAD_HARNESS, script, "owned-state", "1")
+        self.assertEqual(r["state"], "owned")
+        self.assertTrue(r["stopped"])
+        self.assertEqual(r["last"], 42)
+        self.assertTrue(r["hasHandler"])
+        self.assertFalse(r["hasRecovery"])
+        self.assertEqual(r["flag"], "1", "Auto must preserve the live owner's marker until the compositor decision")
+
+    def test_missing_marker_does_not_resume_a_later_manual_pause(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            enabled = Path(tmp, "enabled.js")
+            enabled.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
+            r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"],
+                          "missing-marker-later-manual-pause", "", str(enabled))
+        self.assertEqual(r["first"], "installed")
+        self.assertEqual(r["state"], "unavailable")
+        self.assertEqual(r["calls"], ["pause:0"])
+        self.assertFalse(r["hasHandler"])
+        self.assertIsNone(r["flag"])
+
+    def test_failed_stale_marker_cleanup_retires_callback_for_enabled_rollback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            enabled = Path(tmp, "enabled.js")
+            enabled.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
+            r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_UNDO_JS"],
+                          "unowned-marker-failure", "1", str(enabled))
+        self.assertEqual(r["state"], "unavailable")
+        self.assertEqual(r["reinstalled"], "installed")
+        self.assertTrue(r["stoppedAfterCleanup"])
+        self.assertTrue(r["stopped"])
+        self.assertFalse(r["hasHandler"])
+        self.assertTrue(r["hasFreshHandler"], "an enabled rollback must install a fresh callback")
+        self.assertEqual(r["calls"], [])
+        self.assertTrue(r["unsafeAfterCleanup"])
+        self.assertTrue(r["unsafeAfterRollback"])
+        self.assertEqual(r["flag"], "1")
+
+    def test_failed_marker_read_does_not_let_stale_marker_resume_downloads(self):
+        harness = DOWNLOAD_HARNESS.replace(
+            'if (scenario === "unowned-marker-failure") {',
+            'if (scenario === "unowned-read-failure") {\n'
+            '  const handler = { ours: false, stopped: false };\n'
+            '  window.__droiddeckDlPause = handler; failRead = true;\n'
+            '  const first = eval(require("fs").readFileSync(script, "utf8"));\n'
+            '  const fenced = !!window.__droiddeckDlPauseMarkerUnsafe;\n'
+            '  const detached = !window.__droiddeckDlPause;\n'
+            '  failRead = false;\n'
+            '  const second = eval(require("fs").readFileSync(script, "utf8"));\n'
+            '  console.log(JSON.stringify({ first, second, fenced, detached, calls, flag: store.droiddeckDownloadsPaused ?? null }));\n'
+            '  return;\n'
+            '}\n'
+            'if (scenario === "unowned-marker-failure") {')
+        r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "unowned-read-failure", "1")
+        self.assertEqual(r["first"], "unavailable")
+        self.assertTrue(r["fenced"])
+        self.assertTrue(r["detached"])
+        self.assertEqual(r["second"], "resumed")
+        self.assertEqual(r["calls"], [])
+        self.assertIsNone(r["flag"])
+
+    def test_pause_undo_stops_and_recovers_the_existing_handler(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            undo = Path(tmp, "undo.js")
+            pause = Path(tmp, "pause.js")
+            undo.write_text(LIVE["DOWNLOAD_PAUSE_UNDO_JS"])
+            pause.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
+            r = self.node(DOWNLOAD_HARNESS, undo.read_text(), "undo-existing", "", str(pause))
+        self.assertEqual(r["first"], "installed")
+        self.assertEqual(r["undone"], "owned")
+        self.assertEqual(r["recovered"], "resumed")
+        self.assertEqual(r["calls"], ["pause:0", "resume:0"])
+        self.assertEqual(r["left"], 0, "the stopped handler must not claim the resumed app")
+        self.assertTrue(r["stopped"])
+        self.assertFalse(r["hasHandler"], "an older helper must be able to install a fresh handler after rollback")
+        self.assertFalse(r["hasRecovery"])
+        self.assertIsNone(r["flag"])
+
+    def test_pause_undo_stops_an_unowned_handler_without_resuming(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            undo = Path(tmp, "undo.js")
+            pause = Path(tmp, "pause.js")
+            undo.write_text(LIVE["DOWNLOAD_PAUSE_UNDO_JS"])
+            pause.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
+            r = self.node(DOWNLOAD_HARNESS, undo.read_text(), "undo-unowned", "", str(pause))
+        self.assertEqual(r["first"], "installed")
+        self.assertEqual(r["undone"], "")
+        self.assertEqual(r["calls"], ["pause:0"])
+        self.assertTrue(r["stopped"])
+        self.assertFalse(r["hasHandler"])
+        self.assertIsNone(r["flag"])
 
     def test_the_lighter_ui_stops_long_animations_only(self):
         r = self.node(LITE_HARNESS, LIVE["UI_LITE_JS"])
@@ -176,6 +476,20 @@ class ScriptTest(unittest.TestCase):
         ]))
 
 
+    def test_owned_pause_state_script_preserves_the_active_handler(self):
+        r = self.node(DOWNLOAD_HARNESS, LIVE["DOWNLOAD_PAUSE_OWNED_STATE_JS"], "owned-state")
+        self.assertEqual(r["state"], "paused")
+        self.assertTrue(r["ours"])
+        self.assertFalse(r["stopped"])
+        self.assertTrue(r["hasHandler"])
+        self.assertFalse(r["hasRecovery"])
+
+    def test_install_retires_a_superseded_recovery_owner(self):
+        r = self.download("superseded-recovery")
+        self.assertEqual(r["state"], "present")
+        self.assertTrue(r["hasActive"])
+        self.assertFalse(r["hasRecovery"])
+
 class Target:
     def __init__(self, ident, url, kind="page"):
         self.data = {"id": ident, "type": kind, "url": url, "title": ident,
@@ -183,6 +497,15 @@ class Target:
 
 
 class HelperTest(unittest.TestCase):
+    def test_gpu_compositing_status_requires_an_explicit_answer(self):
+        parse = LIVE["gpu_compositing_status"]
+        self.assertTrue(parse({"gpu_compositing": "enabled"}))
+        self.assertTrue(parse({"gpu_compositing": "enabled_on"}))
+        self.assertFalse(parse({"gpu_compositing": "disabled_software"}))
+        self.assertFalse(parse({"gpu_compositing": "unavailable_software"}))
+        self.assertIsNone(parse({"gpu_compositing": "disabled_off"}))
+        self.assertIsNone(parse({}))
+
     def helper(self, **env):
         with mock.patch.dict(os.environ, env, clear=True):
             return LIVE["Helper"]("/steam", 1)
@@ -218,9 +541,41 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(helper.page.evaluate.call_count, 2)
         self.assertTrue(helper.download_pause_undone)
 
+    def test_undecided_auto_retries_pause_recovery(self):
+        helper = self.helper()
+        helper.page = mock.Mock(evaluate=mock.Mock(side_effect=["owned", "owned:paused"]))
+        helper.software_ui = None
+        with mock.patch.dict(helper.sync_download_pause.__globals__, {"say": mock.Mock(), "software_ui": mock.Mock(return_value=None)}):
+            helper.sync_download_pause()
+        self.assertFalse(helper.download_pause_undone)
+        self.assertEqual(helper.page.evaluate.call_count, 2)
+        self.assertIn("const deferOwned = true;", helper.page.evaluate.call_args_list[0].args[0])
+        self.assertEqual(helper.page.evaluate.call_args_list[1].args[0], LIVE["DOWNLOAD_PAUSE_OWNED_STATE_JS"])
+
+    def test_recovery_keeps_handler_when_a_different_app_is_still_owned(self):
+        helper = self.helper(DD_STEAM_DOWNLOAD_PAUSE="0")
+        helper.page = mock.Mock(evaluate=mock.Mock(side_effect=["owned", "owned:left to the user"]))
+        helper.software_ui = True
+        with mock.patch.dict(helper.sync_download_pause.__globals__, {"say": mock.Mock(), "software_ui": mock.Mock(return_value=True)}):
+            helper.sync_download_pause()
+        self.assertFalse(helper.download_pause_undone)
+        self.assertEqual(helper.download_pause_state, "left to the user")
+
+    def test_inline_cleanup_keeps_retrying_when_its_tick_still_owns_a_pause(self):
+        helper = self.helper(DD_STEAM_DOWNLOAD_PAUSE="0")
+        helper.page = mock.Mock(evaluate=mock.Mock(return_value="owned:paused"))
+        helper.software_ui = True
+        with mock.patch.dict(helper.sync_download_pause.__globals__, {"say": mock.Mock(), "software_ui": mock.Mock(return_value=True)}):
+            helper.sync_download_pause()
+        self.assertFalse(helper.download_pause_undone)
+        self.assertEqual(helper.download_pause_state, "paused")
+        self.assertEqual(helper.page.evaluate.call_count, 1)
+
     def test_auto_stays_off_on_the_gpu_and_until_the_web_helper_runs(self):
         self.assertEqual(self.assert_idle(self.helper(), software=False), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]])
-        self.assertEqual(self.assert_idle(self.helper(), software=None), [], "nothing before Auto is decided")
+        self.assertEqual(self.assert_idle(self.helper(), software=None),
+                         [LIVE["DOWNLOAD_PAUSE_UNDO_JS"].replace("const deferOwned = false;", "const deferOwned = true;")] * 2,
+                         "recovery stays pending while Auto is undecided")
 
     def test_auto_turns_both_on_for_a_software_web_helper(self):
         helper = self.helper()
