@@ -117,7 +117,9 @@ static int logged;
 static void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; logged++; }
 static int state_allocations;
 static void *test_calloc(size_t n, size_t size) { state_allocations++; return calloc(n, size); }
+static void *test_malloc(size_t size) { state_allocations++; return malloc(size); }
 #define calloc test_calloc
+#define malloc test_malloc
 static void send_buffer_release(struct wl_resource *r) { r->released++; }
 static unsigned feedback_discard_all(struct wl_list *list) {
     unsigned n = 0; struct wl_resource *r, *t; wl_resource_for_each_safe(r, t, list) { wl_resource_destroy(r); n++; } return n;
