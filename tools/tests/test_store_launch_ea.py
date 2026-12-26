@@ -160,6 +160,22 @@ class EaHook(unittest.TestCase):
             self.assertEqual(asked['hardware'], probe)
             self.assertEqual((compat / 'pfx/drive_c/ProgramData/L/x.dlf').read_bytes(), b'z')
 
+    def test_setup_waits_for_an_unfinished_registry_repair_and_the_session_is_still_made(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat = Path(tmp) / 'compat'
+            (compat / 'pfx').mkdir(parents=True)
+            (compat / 'pfx/user.reg').write_text('')
+            refuse = lambda *a, **k: self.fail('the registry is not repaired yet')
+            with patch.object(store, 'ask', return_value={'ok': True, 'licenses': []}), patch.object(store, 'ea_registry', refuse), \
+                    patch.object(store, 'ea_touchup', refuse), patch.object(store, 'ea_hardware', return_value=({}, 'cached')):
+                answer = store.prepare_ea(Path(tmp), {'id': 'Origin.OFR.1'}, str(compat), str(Path(tmp) / 'launch'), settled=False)
+            self.assertTrue(answer['ok'])
+
+    def test_a_steam_launch_passes_on_that_the_registry_needs_a_repair(self):
+        with patch.object(store, 'check_registry', return_value=False), patch.object(store, 'prepare_steam_ea', return_value=store.REPLACED) as prepare:
+            self.assertEqual(store.REPLACED, store.main(['steam2ea://launchgame/1233570']))
+        self.assertIs(False, prepare.call_args.args[-1])
+
     def test_an_incomplete_cached_probe_is_probed_again(self):
         with tempfile.TemporaryDirectory() as tmp:
             pfx = Path(tmp) / 'pfx'

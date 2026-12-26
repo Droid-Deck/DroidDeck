@@ -860,7 +860,11 @@ def heal_launch_prefix(env, proton):
         return
     try:
         game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
-        game_env["heal_prefix"](prefix, resolve(proton[0], env), env)
+        program = resolve(proton[0], env)
+        settled = game_env["guard_registry"](prefix, program, env)
+        game_env["heal_prefix"](prefix, program, env)
+        if settled:
+            game_env["guard_registry"](prefix, program, env, keep=True)
     except FileNotFoundError:
         pass
     except Exception as error:

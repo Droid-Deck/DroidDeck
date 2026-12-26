@@ -495,6 +495,7 @@ dd_anticheat() {
   dd_game_cpus
   declare -F dd_components >/dev/null && dd_components "$tool"
   if declare -F dd_store_launch >/dev/null; then
+    DD_RUN_PROTON="$tool/proton"; export DD_RUN_PROTON
     dd_store_launch "$@"
     DD_STORE_ARGS=("$@")
   fi
@@ -599,8 +600,15 @@ dd_directaudio() {
     if [ "$(readlink "$pfx/drive_c/windows/system32/winedirectaudio.drv" 2>/dev/null)" != "$da/lib/wine/aarch64-windows/winedirectaudio.drv" ]; then
       echo "droiddeck-proton: DirectAudio could not be placed in the prefix; Proton's own audio stays" >&2
     elif ! DD_KEY="$key" awk 'index($0, "[") == 1 { inside = index($0, ENVIRON["DD_KEY"] " ") == 1 } inside && index($0, "\\"Audio\\"=") == 1 { last = $0 } END { exit last != "\\"Audio\\"=\\"directaudio,pulse\\"" }' "$reg" 2>/dev/null; then
-      printf '\\n%s %s\\n"Audio"="directaudio,pulse"\\n' "$key" "$(date +%s)" >> "$reg"
-      echo "droiddeck-proton: DirectAudio selected in the prefix" >&2
+      {
+        flock 7 2>/dev/null
+        if [ -e "$pfx/.droiddeck-registry-repair.zip" ] || [ -n "$(tail -c 1 "$reg" 2>/dev/null)" ]; then
+          echo "droiddeck-proton: DirectAudio waits for the registry to be repaired; it is selected at the next launch" >&2
+        else
+          printf '\\n%s %s\\n"Audio"="directaudio,pulse"\\n' "$key" "$(date +%s)" >> "$reg"
+          echo "droiddeck-proton: DirectAudio selected in the prefix" >&2
+        fi
+      } 7< "$pfx"
       srv="${DD_WINE_SERVER_BASE:-/tmp/.wine-$(id -u)}/server-$(printf '%x-%x' $(stat -c '%d %i' "$pfx" 2>/dev/null || echo 0 0))/socket"
       if [ -S "$srv" ]; then
         echo "droiddeck-proton: a wineserver is already running for this prefix; DirectAudio may only engage on the next launch" >&2
@@ -720,6 +728,7 @@ fi
 dd_light
 if dd_x86_64_proton "$here"; then
   dd_arm64_store_proton "$here"
+  DD_RUN_PROTON="$here/%s"; export DD_RUN_PROTON
   dd_game_cpus
   dd_store_launch "$@"
   DD_STORE_ARGS=("$@")
@@ -781,7 +790,7 @@ DD_ARM64_STORE_PROTON_SETUP = DD_ARM64_STORE_PROTON_TEMPLATE % " ".join('"%s"' %
 
 
 def extra_wrapper_sh(entry_point):
-    return (EXTRA_WRAPPER_SH % (entry_point, entry_point)).replace(
+    return (EXTRA_WRAPPER_SH % (entry_point, entry_point, entry_point)).replace(
         "here=. ;; esac\n",
         "here=. ;; esac\n" + DD_UNPACK_GAME + DD_ANTICHEAT_SETUP + DD_ARM64_STORE_PROTON_SETUP + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
         + DD_IDTECH3_SETUP + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_LIGHT_SETUP + DD_STORE_SETUP, 1)

@@ -139,6 +139,29 @@ prefix. The restore pass checks file metadata only for DLLs with a matching
 `.foreign-arch` or numbered backup. The separate repair pass still checks for
 incompatible DLLs, including those without a backup.
 
+Before each launch, DroidDeck also keeps a compressed copy of the prefix's
+registry files in `pfx/.droiddeck-registry.zip`, together with the records of what
+was installed into them, and flushes it to storage. Wine replaces the registry
+files without flushing them, so a power loss can leave them empty, cut short or
+filled with zeros, and Wine refuses a prefix whose registry has no header. A damaged
+registry file is replaced with the last good copy, and its records go back with it.
+The repair is noted in `pfx/.droiddeck-registry-repair.zip` before anything changes, so
+one that is cut short is finished on the next launch, and until then neither the copy nor
+the Windows components are touched. An empty `<name>.droiddeck-pending` file stays until that
+registry file is replaced, so the records still go back if Wine saves the file before the
+repair is finished. Without a copy, a file that lost its header is replaced with the one the selected
+Proton ships, and the records are cleared so that the game's installers run again.
+A damaged file is never copied, and what is left of it is kept as `<name>.damaged`.
+A file cut exactly at the end of a line looks complete to Wine and to this check, so
+it is not recognised as damaged. The copy is not renewed when the registry changes
+while it is read, or from the launch where the game's Windows components could not be
+prepared until one where they could. Neither the copy nor a `.damaged` file holds the
+sign-in that a store launcher hands to a single launch. For a store game the check runs
+before the store launcher writes anything into the registry. A record that describes two
+registry files goes back only when the file that was not lost agrees with it.
+Game files and saves in the prefix are not touched, and neither is the record of files
+a store's install script copied.
+
 **Reset game profile** removes all overrides owned by the selected game: Proton,
 FEX preset, component packages, environment variables, texture filtering and
 Windows components. The game then inherits the Default profile again.

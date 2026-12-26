@@ -165,6 +165,14 @@ class RockstarLaunch(unittest.TestCase):
             self.assertEqual('rockstar-launch', requests[0]['op'])
             self.assertEqual(b'compiled-helper', path.with_name('Launcher.exe').read_bytes())
 
+    def test_the_install_folder_waits_for_an_unfinished_registry_repair_and_the_game_still_starts(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, sidecar, prefix, service, answer = self.setup_game(root)
+            with patch.object(store, 'ROCKSTAR_SERVICE', service), \
+                    patch.object(store, 'rockstar_registry', side_effect=AssertionError('the registry is not repaired yet')):
+                self.assertEqual('ready', store.prepare_rockstar(folder, sidecar, str(prefix), str(Path(root) / 'channel'),
+                                                                 ask_app=lambda *a, **k: answer, settled=False))
+
     def test_a_missing_service_is_fetched_from_the_app_before_launch(self):
         with tempfile.TemporaryDirectory() as root:
             folder, sidecar, prefix, service, answer = self.setup_game(root)
