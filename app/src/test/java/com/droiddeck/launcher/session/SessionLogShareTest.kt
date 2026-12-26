@@ -34,6 +34,52 @@ class SessionLogShareTest {
     private val secret = "GET /x?sessionid=abcdef123456 200"
     private val leaked = "abcdef123456"
 
+    @Test fun clearStandalonePreservesAnActivelyRecordingBenchmark() {
+        val context = RuntimeEnvironment.getApplication()
+        val originalConsent = SessionPrefs.performanceBenchmarkLogs(context)
+        val folder = File(com.droiddeck.launcher.runtime.LinuxRuntime.logDir(context),
+            "9999-12-31-03-active-benchmark-clear").apply { mkdirs() }
+        SessionPrefs.setPerformanceBenchmarkLogs(context, true)
+        var active: File? = null
+        try {
+            SessionPerformanceLog.start(context, folder)
+            val token = SessionPerformanceLog.clearToken(context)
+            active = token.output
+            assertTrue(active != null && active.isFile)
+            SessionPerformanceLog.clearStandalone(context, token)
+            assertTrue("Clear Logs must not stop or delete an opted-in active recording", active!!.isFile)
+            assertTrue(active!!.readText().startsWith("elapsed_ms,interval_seconds"))
+        } finally {
+            SessionPerformanceLog.stop(context, preserveCsvOnly = false)
+            active?.let { file ->
+                file.delete()
+                File(file.parentFile, file.name + ".recorder").delete()
+                File(file.parentFile, file.name + ".opted-out").delete()
+            }
+            folder.deleteRecursively()
+            SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
+        }
+    }
+
+    @Test fun finishAbandonedDoesNotRepopulateADirectoryMarkedCleared() {
+        val context = RuntimeEnvironment.getApplication()
+        val folder = File(com.droiddeck.launcher.runtime.LinuxRuntime.logDir(context),
+            "9999-12-31-04-cleared-before-collector").apply { mkdirs() }
+        val marker = File(folder, ".diagnostics-cleared").apply { writeText("ordinary diagnostics intentionally cleared\\n") }
+        val previousRunning = SessionState.running
+        try {
+            SessionState.running = false
+            SessionArtifacts.finishAbandoned(context)
+            assertTrue(marker.isFile)
+            assertFalse(File(folder, "crash.log").exists())
+            assertFalse(File(folder, "memory-pressure.log").exists())
+            assertFalse(File(folder, SessionArtifacts.COMPLETE_MARKER).exists())
+        } finally {
+            SessionState.running = previousRunning
+            folder.deleteRecursively()
+        }
+    }
+
     private fun zip(folder: File): Map<String, String> =
         ZipFile(SessionLogShare.zipFolder(RuntimeEnvironment.getApplication(), folder)!!).use { z ->
             z.entries().toList().associate { it.name.substringAfter('/') to z.getInputStream(it).bufferedReader().readText() }
