@@ -141,7 +141,7 @@ internal fun DrawerInputPrompt(
 ) {
     val reveal = remember { BringIntoViewRequester() }
     var positioned by remember { mutableStateOf(false) }
-    LaunchedEffect(positioned) { if (positioned) reveal.bringIntoView() }
+    LaunchedEffect(positioned) { if (positioned) reveal.scrollIntoView() }
     Surface(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
         .bringIntoViewRequester(reveal).onGloballyPositioned { positioned = true },
         shape = MaterialTheme.shapes.medium, tonalElevation = 3.dp) {

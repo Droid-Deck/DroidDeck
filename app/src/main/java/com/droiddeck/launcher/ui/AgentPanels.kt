@@ -445,7 +445,7 @@ internal fun ToolsField(value: String, onValue: (String) -> Unit, hint: String, 
     val window = androidx.compose.ui.platform.LocalView.current
     // An EditText's focus does not scroll its Compose parent, so the field follows the keyboard as it opens.
     val keyboard = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
-    LaunchedEffect(focused, keyboard) { if (focused) view.bringIntoView() }
+    LaunchedEffect(focused, keyboard) { if (focused) view.scrollIntoView() }
     AdbTextField(
         value = value, onValueChange = onValue, label = hint, keyboardType = KeyboardType.Text, imeAction = ImeAction.Done,
         modifier = Modifier.bringIntoViewRequester(view).testTag(tag), placeholder = hint, compact = true, showLabel = false,
