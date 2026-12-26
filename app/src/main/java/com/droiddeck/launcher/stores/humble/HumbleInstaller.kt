@@ -39,6 +39,7 @@ internal class HumbleInstaller(
     private val unpacker = StoreArchiveUnpacker(app, cancelled, "Humble", R.string.stores_gamejolt_archive, R.string.stores_gamejolt_extract_failed, "humble-unrar")
 
     private var queue: DownloadQueue.JobHandle? = null
+    private var session = 0
 
     /** Whether the install should stop: its own cancel, or the queue's when the queue cancelled before handing over the job. */
     private fun stopped(): Boolean {
@@ -48,6 +49,7 @@ internal class HumbleInstaller(
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
         queue = handle
+        session = HumbleAuth.generation
         if (stopped()) return null
         if (!HumbleAuth.signedIn(app)) throw IllegalStateException(app.getString(R.string.stores_sync_sign_in))
         val itemId = item.extra[HumbleLibrary.ITEM_ID].orEmpty().ifBlank { throw IllegalStateException(app.getString(R.string.stores_humble_not_owned)) }
@@ -181,9 +183,8 @@ internal class HumbleInstaller(
             if (stopped()) return
             val have = target.length()
             if (trustListing && expected > 0 && have == expected) return
-            val session = HumbleAuth.generation
             val url = try {
-                HumbleApi.signedUrl(app, itemId, build.variant.key, build.file.web, session)
+                HumbleApi.signedUrl(app, itemId, build.variant.key, build.file.web, HumbleAuth.generation)
             } catch (e: HumbleApi.SessionExpired) {
                 HumbleAuth.markExpired(session)
                 throw IllegalStateException(app.getString(R.string.stores_sync_sign_in))
