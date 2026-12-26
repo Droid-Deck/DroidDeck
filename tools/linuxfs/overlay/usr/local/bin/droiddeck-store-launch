@@ -314,7 +314,7 @@ def configured_env(module, env):
 
 def check_registry(compat_data, proton):
     if not proton or not compat_data or not (Path(compat_data) / "pfx/user.reg").is_file():
-        return
+        return True
     try:
         module = game_env_module()
         env = dict(os.environ)
@@ -322,9 +322,10 @@ def check_registry(compat_data, proton):
             env = configured_env(module, env)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
-        module["guard_registry"](compat_data, proton, env)
+        return module["guard_registry"](compat_data, proton, env)
     except Exception as error:
         log("registry check skipped (%s)" % type(error).__name__)
+        return True
 
 
 def running_proton():

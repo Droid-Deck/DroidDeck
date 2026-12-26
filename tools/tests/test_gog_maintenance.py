@@ -71,13 +71,33 @@ class GogMaintenance(unittest.TestCase):
                 G["write"](self.control / "operation.json", {"phase": "patch-starting", "before": {"id": "1"}})
                 def setup_main():
                     pass
-                with mock.patch.dict(setup_main.__globals__, {"apply_gog_registry": lambda *a, **k: result}), \
+                with mock.patch.dict(setup_main.__globals__, {"apply_gog_registry": lambda *a, **k: result,
+                                                              "check_registry": lambda *a: True}), \
                      mock.patch.dict(G, {"runner": lambda *a: ("/proton", {}, str(self.folder / "prefix")), "active": lambda *a: []}), \
                      mock.patch.object(G["runpy"], "run_path", return_value={"main": setup_main}), \
                      mock.patch.object(G["subprocess"], "Popen") as spawn:
                     self.assertEqual(1, G["run_patch"](str(self.folder), "1", str(patch), "game.exe"))
                 spawn.assert_not_called()
                 self.assertIn("registry preparation failed", G["read"](self.control / "patch-status.json")["reason"])
+
+    def test_unfinished_registry_repair_starts_nothing_in_the_prefix(self):
+        download = self.control / "downloads"; download.mkdir()
+        patch = download / "patch.exe"; patch.write_bytes(b"MZtest")
+        (self.folder / "prefix/pfx").mkdir(parents=True)
+        G["write"](self.control / "operation.json", {"phase": "patch-starting", "before": {"id": "1"}})
+        checked = []
+        def setup_main():
+            pass
+        with mock.patch.dict(setup_main.__globals__, {"apply_gog_registry": mock.Mock(side_effect=AssertionError),
+                                                      "check_registry": lambda *a: checked.append(a)}), \
+             mock.patch.dict(G, {"runner": lambda *a: ("/proton", {}, str(self.folder / "prefix")), "active": lambda *a: []}), \
+             mock.patch.object(G["runpy"], "run_path", return_value={"main": setup_main}), \
+             mock.patch.object(G["subprocess"], "run") as run, mock.patch.object(G["subprocess"], "Popen") as spawn:
+            self.assertEqual(1, G["run_patch"](str(self.folder), "1", str(patch), "game.exe"))
+        self.assertEqual([(str(self.folder / "prefix"), "/proton")], checked)
+        run.assert_not_called()
+        spawn.assert_not_called()
+        self.assertIn("still needs a repair", G["read"](self.control / "patch-status.json")["reason"])
 
     def test_only_recognized_inno_installers_get_the_gog_ui_compatibility_argument(self):
         path = self.folder / "patch.exe"
@@ -196,6 +216,7 @@ class GogMaintenance(unittest.TestCase):
         def setup_main():
             pass
         setup_main.__globals__["apply_gog_registry"] = lambda *a, **k: calls.append(("registry", a[1])) or "written=1"
+        setup_main.__globals__["check_registry"] = lambda *a: True
         fake = mock.Mock(); fake.wait.return_value = 0
         def spawn(argv, **kwargs):
             self.assertEqual("run", argv[1])

@@ -245,6 +245,8 @@ def run_patch(folder, appid, installer, game):
                 os.environ.update(env)
                 os.environ["DD_STORE_PROTON"] = command
                 pfx = Path(prefix) / "pfx"
+                if not setup["check_registry"](prefix, command):
+                    raise ValueError("The game's registry still needs a repair; the patch was not applied")
                 if not (pfx / "system.reg").is_file() or not (pfx / "drive_c/windows/system32/reg.exe").is_file():
                     subprocess.run([command, "run", "wineboot.exe", "-u"], env=env, timeout=90, check=True)
                 if not (pfx / "drive_c/windows/system32/reg.exe").is_file():

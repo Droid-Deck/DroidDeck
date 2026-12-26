@@ -2736,8 +2736,8 @@ class GameEnvironmentTest(unittest.TestCase):
                 self.assertEqual(restored, record.read_bytes())
 
     def test_removing_ea_markers_keeps_the_record_a_repair_put_back_meanwhile(self):
-        marker = ["software\\ea", "installed", '"true"']
-        restored = json.dumps([marker, ["software\\other", "value", '"1"']]).encode()
+        marker = ["software\\ea", "installed", "true"]
+        restored = json.dumps([marker, ["software\\other", "value", "1"]]).encode()
         repaired = b'WINE REGISTRY Version 2\n\n[Software\\\\EA] 1\n"Installed"="true"\n"x"="1"\n'
         scan = MODULE["registry_value"]
         for found in (False, True):
