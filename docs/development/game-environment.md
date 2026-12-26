@@ -147,7 +147,9 @@ filled with zeros, and Wine refuses a prefix whose registry has no header. A dam
 registry file is replaced with the last good copy, and its records go back with it.
 The repair is noted in `pfx/.droiddeck-registry-repair.zip` before anything changes, so
 one that is cut short is finished on the next launch, and until then neither the copy nor
-the Windows components are touched. Without a copy, a file that lost its header is replaced with the one the selected
+the Windows components are touched. An empty `<name>.droiddeck-pending` file stays until that
+registry file is replaced, so the records still go back if Wine saves the file before the
+repair is finished. Without a copy, a file that lost its header is replaced with the one the selected
 Proton ships, and the records are cleared so that the game's installers run again.
 A damaged file is never copied, and what is left of it is kept as `<name>.damaged`.
 A file cut exactly at the end of a line looks complete to Wine and to this check, so

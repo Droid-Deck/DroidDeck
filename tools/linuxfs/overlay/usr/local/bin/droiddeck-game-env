@@ -2912,7 +2912,9 @@ HIVE_HEADER = re.compile(rb"WINE REGISTRY Version 2\r?\n")
 HIVE_COPIES = ".droiddeck-registry.zip"
 HIVE_REPAIR = ".droiddeck-registry-repair.zip"
 REPAIR_PLAN = "plan.json"
+HIVE_PENDING = ".droiddeck-pending"
 COMPONENTS_UNFINISHED = ".droiddeck-components-unfinished"
+COMPONENTS_FINISHED = ".droiddeck-components-finished"
 HIVE_RECORDS = {
     "winetricks.log": HIVES, ".droiddeck-bionic": HIVES,
     ".droiddeck-gog-registry": HIVES,
@@ -3088,6 +3090,8 @@ def plan_repair(pfx, proton, env):
         if data is not None:
             files["earlier/" + record] = data
     files[REPAIR_PLAN] = json.dumps(plan).encode()
+    for name in plan:
+        write_synced(pfx / (name + HIVE_PENDING), b"", 0o600)
     write_synced(pfx / HIVE_REPAIR, packed(files), 0o600)
     return files
 
@@ -3099,7 +3103,8 @@ def finish_repair(prefix_path, files):
     plan, broken = json.loads(files[REPAIR_PLAN]), {}
     for name, (_, damaged) in plan.items():
         current = read_or_none(pfx / name)
-        if current is not None and hashlib.sha256(current).hexdigest() == damaged:
+        if (pfx / (name + HIVE_PENDING)).exists() and current is not None and \
+                hashlib.sha256(current).hexdigest() == damaged:
             broken[name] = current
     for record, hives in list(hive_records(pfx)):
         if broken.keys() & set(hives):
@@ -3107,7 +3112,7 @@ def finish_repair(prefix_path, files):
     sync_folder(pfx)
     replaced, unfinished = {}, set()
     for name, (from_copy, _) in plan.items():
-        reg, data = pfx / name, files["new/" + name]
+        reg, data, waiting = pfx / name, files["new/" + name], pfx / (name + HIVE_PENDING)
         current = broken[name] if name in broken else read_or_none(reg)
         if name in broken:
             try:
@@ -3120,13 +3125,16 @@ def finish_repair(prefix_path, files):
             current = read_or_none(reg)
             if current != data:
                 unfinished.add(name)
-        if current == data:
+        if current == data or not waiting.exists():
+            waiting.unlink(missing_ok=True)
             replaced[name] = from_copy
     if replaced:
         write_component_registry(prefix_path, replaced, component_registry(kept.get(WINCOMPONENTS_STATE))[1])
         restore_records(pfx, kept, earlier, replaced, unfinished)
     if not unfinished:
         (pfx / HIVE_REPAIR).unlink()
+        for name in plan:
+            (pfx / (name + HIVE_PENDING)).unlink(missing_ok=True)
         sync_folder(pfx)
     return replaced
 
@@ -3182,12 +3190,22 @@ def keep_hives(prefix_path, env):
 
 
 def note_components(prefix_path, finished):
-    note = Path(prefix_path) / "pfx" / COMPONENTS_UNFINISHED
+    pfx = Path(prefix_path) / "pfx"
+    unfinished, done = pfx / COMPONENTS_UNFINISHED, pfx / COMPONENTS_FINISHED
+    if not finished:
+        if done.exists():
+            os.replace(done, unfinished)
+            sync_folder(pfx)
+        elif pfx.is_dir() and not unfinished.exists():
+            try:
+                write_synced(unfinished, b"", 0o644)
+            except OSError:
+                if (pfx / HIVE_COPIES).exists():
+                    raise
+        return
     try:
-        if finished:
-            note.unlink(missing_ok=True)
-        elif note.parent.is_dir():
-            write_synced(note, b"", 0o644)
+        if unfinished.exists():
+            os.replace(unfinished, done)
     except OSError as error:
         print("droiddeck-game-env: component state not noted (%s)" % error, file=sys.stderr)
 
@@ -3221,7 +3239,7 @@ def guard_registry(prefix_path, proton, env, keep=False):
             return False
     finally:
         os.close(lock)
-    return not (pfx / HIVE_REPAIR).exists()
+    return not (pfx / HIVE_REPAIR).exists() and (readable_hives(pfx) or not _wineserver_running(pfx, env))
 
 
 def heal_prefix(prefix_path, proton, env):

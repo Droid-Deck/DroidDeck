@@ -7299,6 +7299,80 @@ class UnreadableRegistryTest(unittest.TestCase):
             self.assertEqual("d3d9=n", MODULE["win_components"](str(self.compat), "1"))
         self.assertEqual(1, len(applied))
 
+    def test_components_wait_when_their_change_cannot_be_noted_and_a_good_copy_exists(self):
+        applied = []
+        module = {"wait_for_pending": lambda _: True, "apply": lambda *a, **k: applied.append(a) or ([], []),
+                  "overrides_value": lambda names: "d3d9=n"}
+        self.hives(self.GOOD)
+        self.guard()
+        full = mock.patch.dict(MODULE["win_components"].__globals__, write_synced=mock.Mock(side_effect=OSError("full")))
+        with mock.patch.object(MODULE["win_components"].__globals__["runpy"], "run_path", return_value=module), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with full:
+                self.assertIsNone(MODULE["win_components"](str(self.compat), "1"))
+            self.assertEqual([], applied)
+            self.assertEqual("d3d9=n", MODULE["win_components"](str(self.compat), "1"))
+            with full:
+                self.assertEqual("d3d9=n", MODULE["win_components"](str(self.compat), "1"))
+        self.assertEqual(2, len(applied))
+
+    def test_a_damaged_file_holds_the_components_back_while_wine_runs(self):
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        self.hives(self.GOOD)
+        self.guard()
+        (self.pfx / "system.reg").write_bytes(self.GOOD + b'"cut')
+        with mock.patch.dict(MODULE["restore_hives"].__globals__, _wineserver_running=lambda *_: True):
+            self.assertFalse(MODULE["guard_registry"](*args))
+        self.assertTrue(MODULE["guard_registry"](*args))
+        self.assertEqual(self.GOOD, (self.pfx / "system.reg").read_bytes())
+
+    def test_ownership_returns_even_when_wine_saved_the_replaced_file_first(self):
+        state = self.compat / ".droiddeck-wincomponents.json"
+        owned = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}}
+        real = MODULE["write_synced"]
+        self.hives(self.GOOD)
+        state.write_text(json.dumps({"files": {}, "registry": owned}))
+        self.guard()
+        state.write_text(json.dumps({"files": {}, "registry": {}}))
+        self.hives(b"")
+
+        def full(path, data, mode):
+            if path == state:
+                raise OSError("no space")
+            real(path, data, mode)
+
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=full), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(MODULE["guard_registry"](*args))
+        saved = self.GOOD + b"[Saved by Wine]\n"
+        self.hives(saved)
+        self.assertTrue(MODULE["guard_registry"](*args))
+        self.assertEqual(owned, json.loads(state.read_text())["registry"])
+        self.assertEqual(saved, (self.pfx / "system.reg").read_bytes())
+        self.assertFalse((self.pfx / ".droiddeck-registry-repair.zip").exists())
+
+    def test_a_damaged_file_wine_saved_again_before_the_repair_gets_no_records_from_the_copy(self):
+        state = self.compat / ".droiddeck-wincomponents.json"
+        owned = {"HKLM\ta\tx": {"prev": None, "hive": "HKLM"}}
+        real = MODULE["write_synced"]
+        self.hives(self.GOOD)
+        state.write_text(json.dumps({"files": {}, "registry": owned}))
+        self.guard()
+        state.write_text(json.dumps({"files": {}, "registry": {}}))
+        self.hives(b"")
+
+        def full(path, data, mode):
+            if path.name in self.HIVES:
+                raise OSError("no space")
+            real(path, data, mode)
+
+        args = (str(self.compat), str(self.tool / "proton"), self.env)
+        with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=full), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(MODULE["guard_registry"](*args))
+        self.hives(self.GOOD + b"[Saved by Wine]\n")
+        self.assertTrue(MODULE["guard_registry"](*args))
+        self.assertEqual({}, json.loads(state.read_text())["registry"])
+
     def test_a_copy_that_cannot_be_unpacked_is_passed_over(self):
         self.template()
         self.hives(self.GOOD)
@@ -7350,8 +7424,9 @@ class UnreadableRegistryTest(unittest.TestCase):
 
         with mock.patch.dict(MODULE["restore_hives"].__globals__, write_synced=spy):
             self.guard()
-        self.assertEqual([(note.name, False)] + [(name, True) for name in (*self.HIVES, record.name)], written)
+        self.assertEqual([(name + ".droiddeck-pending", False) for name in self.HIVES] + [(note.name, False)] + [(name, True) for name in (*self.HIVES, record.name)], written)
         self.assertFalse(note.exists())
+        self.assertEqual([], list(self.pfx.glob("*.droiddeck-pending")))
         self.assertEqual("done", record.read_text())
 
     def test_components_keep_what_they_own_until_the_registry_file_is_replaced(self):
