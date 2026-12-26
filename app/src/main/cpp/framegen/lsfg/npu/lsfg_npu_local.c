@@ -405,13 +405,14 @@ static unsigned char *dll_read(const char *dll_path, const char *dir, size_t *dl
     return dll;
 }
 // The last DLL whose LSFG 4 was refused, by the name of its folder (its contents), and why. A host asks again every few seconds, and a
-// refusal can take as long as making the parameters.
+// refusal can take as long as making the parameters. The same DLL is read again after a minute: the reason may have been want of memory.
+#define L4_REFUSED_S 60.0
 static pthread_mutex_t l4_refused_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct { char dll[20], why[200]; } l4_refused;
+static struct { char dll[20], why[200]; double until; } l4_refused;
 static const char *dll_name(const char *dir) { const char *last = strrchr(dir, '/'); return last ? last + 1 : dir; }
 static int l4_was_refused(const char *dir, char *why, size_t n) {
     pthread_mutex_lock(&l4_refused_mu);
-    const int was = l4_refused.dll[0] && !strcmp(l4_refused.dll, dll_name(dir));
+    const int was = now_s() < l4_refused.until && !strcmp(l4_refused.dll, dll_name(dir));
     if (was) snprintf(why, n, "%s", l4_refused.why);
     pthread_mutex_unlock(&l4_refused_mu);
     return was;
@@ -420,6 +421,7 @@ static void l4_refuse(const char *dir, const char *why) {
     pthread_mutex_lock(&l4_refused_mu);
     snprintf(l4_refused.dll, sizeof l4_refused.dll, "%s", dll_name(dir));
     snprintf(l4_refused.why, sizeof l4_refused.why, "%s", why);
+    l4_refused.until = now_s() + L4_REFUSED_S;
     pthread_mutex_unlock(&l4_refused_mu);
 }
 // LSFG 4's parameters: the file kept in the folder, else made from the DLL and kept. Without a DLL: the file (the engine checks it). NULL with the reason
@@ -442,10 +444,9 @@ static uint8_t *l4_params(const char *dll_path, const char *dir, size_t *len, in
     if (b && !lsfg_npu_l4_check(b, *len, dll, dll_len)) *kept = 1;
     else {
         free(b); b = NULL;
-        int rc = LSFG_NPU_PARAMS_EFORMAT;
         if (!lsfg_npu_l4_present(dll, dll_len)) snprintf(why, n, "the DLL has no LSFG 4 (Lossless Scaling 3.3 or newer has it)");
-        else if (!(rc = lsfg_npu_l4_build(dll, dll_len, &b, len, why, n))) write_file(dir, name, b, *len);   // (not kept: made again next time)
-        if (rc && rc != LSFG_NPU_PARAMS_ENOMEM) l4_refuse(dir, why);   // (want of memory passes)
+        else if (!lsfg_npu_l4_build(dll, dll_len, &b, len, why, n)) write_file(dir, name, b, *len);   // (not kept: made again next time)
+        if (!b) l4_refuse(dir, why);
     }
     free(dll);
     return b;
