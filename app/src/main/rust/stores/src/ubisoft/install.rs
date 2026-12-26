@@ -13,6 +13,7 @@ use super::manifest::{self, File};
 use super::service::{Downloads, Ownership};
 use crate::amazon::install::{cancelled, until_cancelled, Events, Stop};
 use crate::grow_write::{holes_supported, is_cancel, GrowFront};
+use crate::steam::depot_writer::available_space_bytes;
 
 const SIGN_BATCH: usize = 200;
 const WINDOW: usize = 16;
@@ -280,6 +281,15 @@ impl Part {
     }
 }
 
+fn room_for(needed: u64, available: Option<u64>) -> Result<(), String> {
+    match available {
+        Some(free) if free > 0 && free < needed => {
+            Err(format!("Not enough space: need {} MiB, have {} MiB", needed.div_ceil(1024 * 1024), free / (1024 * 1024)))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn unwritten(name: &str, e: std::io::Error) -> Stop {
     if is_cancel(&e) {
         Stop::Cancelled
@@ -383,6 +393,10 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
         for (si, s) in f.slices.iter().enumerate() {
             jobs.push(Job { file: i, slice: si, path: manifest::slice_path(bucketed, &slice_hash(s)) });
         }
+    }
+
+    if !holes {
+        room_for(pending_bytes, available_space_bytes(&req.folder)).map_err(fail)?;
     }
 
     let progress = AtomicU64::new(done_bytes);
@@ -555,6 +569,15 @@ mod tests {
         assert_eq!(data, b"abclate\0\0");
         assert_eq!(kept, [b"longer", b"longer"]);
         assert_eq!((stop, left), (Err(Stop::Cancelled), 0));
+    }
+
+    #[test]
+    fn a_download_that_cannot_fit_is_refused_before_it_starts() {
+        const MIB: u64 = 1024 * 1024;
+        assert_eq!(Err("Not enough space: need 3 MiB, have 2 MiB".to_string()), room_for(3 * MIB, Some(2 * MIB)));
+        assert_eq!(Ok(()), room_for(3 * MIB, Some(3 * MIB)));
+        assert_eq!(Ok(()), room_for(3 * MIB, Some(0)));
+        assert_eq!(Ok(()), room_for(3 * MIB, None));
     }
 
     #[test]
