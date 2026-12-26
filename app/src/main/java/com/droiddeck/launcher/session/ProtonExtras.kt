@@ -180,30 +180,60 @@ object ProtonExtras {
 
     private fun assetCacheFile(context: Context) = File(context.filesDir, "proton-assets.json")
 
-    internal fun newestAsset(context: Context, tool: Tool, fetch: () -> JSONArray?): Asset? {
-        val latest = cachedLatest(context, tool)
-        val releases = fetch()
-        if (releases != null) {
-            val fresh = pickAsset(tool, releases)
-            val cache = readJson(assetCacheFile(context))
-            if (fresh == null) {
-                cache.remove(tool.id)
-                runCatching { assetCacheFile(context).writeText(cache.toString()) }
-                return null
+    private val assetCacheLock = Any()
+
+    private fun writeAssetCacheLocked(context: Context, cache: JSONObject) {
+        val file = assetCacheFile(context)
+        val temp = File(file.parentFile, "${file.name}.tmp")
+        try {
+            temp.writeText(cache.toString())
+            if (!temp.renameTo(file)) {
+                file.writeText(cache.toString())
+                temp.delete()
             }
-            if (latest != null && compareVersions(fresh.tag, latest) < 0) return null
-            cache.put(tool.id, JSONObject()
-                .put("tag", fresh.tag).put("name", fresh.name).put("url", fresh.url)
-                .put("sha512", fresh.sha512).put("size", fresh.size).put("sha256", fresh.sha256)
-                .put("releaseName", fresh.releaseName))
-            runCatching { assetCacheFile(context).writeText(cache.toString()) }
-            return fresh
+        } catch (t: Throwable) {
+            temp.delete()
+            throw t
         }
-        val saved = readJson(assetCacheFile(context)).optJSONObject(tool.id) ?: return null
+    }
+
+    private fun assetFromCache(saved: JSONObject, latest: String?): Asset? {
         val tag = saved.optString("tag")
         if (tag.isEmpty() || latest != null && compareVersions(tag, latest) < 0) return null
         return Asset(tag, saved.optString("name"), saved.optString("url"), saved.optString("sha512").takeIf { it.isNotEmpty() },
             saved.optLong("size"), saved.optString("sha256").takeIf { it.isNotEmpty() }, saved.optString("releaseName", tag))
+    }
+
+    internal fun newestAsset(context: Context, tool: Tool, fetch: () -> JSONArray?): Asset? {
+        // Fetch outside the cache lock so network latency does not block other cache users.
+        val releases = fetch()
+        if (releases != null) {
+            val fresh = pickAsset(tool, releases)
+            return synchronized(assetCacheLock) {
+                val latest = cachedLatest(context, tool)
+                val file = assetCacheFile(context)
+                val cache = readJson(file)
+                if (fresh == null) {
+                    cache.remove(tool.id)
+                    writeAssetCacheLocked(context, cache)
+                    return@synchronized null
+                }
+                if (latest != null && compareVersions(fresh.tag, latest) < 0) {
+                    return@synchronized assetFromCache(cache.optJSONObject(tool.id) ?: return@synchronized null, latest)
+                }
+                cache.put(tool.id, JSONObject()
+                    .put("tag", fresh.tag).put("name", fresh.name).put("url", fresh.url)
+                    .put("sha512", fresh.sha512).put("size", fresh.size).put("sha256", fresh.sha256)
+                    .put("releaseName", fresh.releaseName))
+                writeAssetCacheLocked(context, cache)
+                fresh
+            }
+        }
+        return synchronized(assetCacheLock) {
+            val latest = cachedLatest(context, tool)
+            val saved = readJson(assetCacheFile(context)).optJSONObject(tool.id) ?: return@synchronized null
+            assetFromCache(saved, latest)
+        }
     }
 
     internal fun partlyDownloaded(context: Context, tool: Tool, tag: String): Boolean {
