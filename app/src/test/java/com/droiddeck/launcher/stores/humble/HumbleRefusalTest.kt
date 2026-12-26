@@ -150,4 +150,11 @@ class HumbleRefusalTest {
     @Test fun aBrokenAnswerIsATransportFailure() {
         assertEquals(0, answered("200 OK", "half").code)
     }
+
+    @Test fun onlyAnUnfinishedDownloadOutlivesANewSignIn() {
+        assertFalse(HumbleInstaller.resumesAfterSignIn(false, 10, 100))
+        assertTrue(HumbleInstaller.resumesAfterSignIn(true, 10, 100))
+        assertTrue(HumbleInstaller.resumesAfterSignIn(true, 10, 0))
+        assertFalse(HumbleInstaller.resumesAfterSignIn(true, 100, 100))
+    }
 }

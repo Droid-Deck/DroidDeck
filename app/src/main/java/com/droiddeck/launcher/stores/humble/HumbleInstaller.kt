@@ -80,7 +80,7 @@ internal class HumbleInstaller(
             handle.stage(DownloadStage.INSTALL)
             install(archive, filename, linux, handle, resuming)
         } catch (t: Throwable) {
-            if (!stopped() && t !is HumbleApi.AccountChanged) dropCaches(scratch)
+            if (!stopped() && !resumesAfterSignIn(session != HumbleAuth.generation, archive.length(), build.file.size)) dropCaches(scratch)
             throw t
         }
         if (exe == null) {
@@ -375,5 +375,10 @@ internal class HumbleInstaller(
     private fun pick(linux: Boolean, filename: String): String {
         val hint = filename.takeIf { !linux && it.endsWith(".exe", ignoreCase = true) }
         return if (linux) StoreExe.pickLinux(work, null, item.title) else StoreExe.pick(work, hint, item.title)
+    }
+
+    companion object {
+        internal fun resumesAfterSignIn(changed: Boolean, have: Long, size: Long) =
+            changed && (size <= 0 || have < size)
     }
 }
