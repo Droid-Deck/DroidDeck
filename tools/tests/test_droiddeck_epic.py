@@ -1486,7 +1486,18 @@ class StoreLaunchClientTest(unittest.TestCase):
                                     "through_client": lambda folder, sidecar, timeout=0: calls.append("client") or "timeout",
                                     "ask": lambda channel, request, timeout=0, claim=False: calls.append(request["op"]) or {"ok": True, "code": True}}):
             S["main"]([str(self.folder / ".droiddeck-launch.bat")])
-        self.assertEqual(["client", "epic-code", "cloud-down"], calls)
+        self.assertEqual(["client", "cloud-down", "epic-code"], calls)
+
+    def test_a_game_without_cloud_sync_still_gets_its_code(self):
+        calls = []
+        (self.folder / ".droiddeck-store.json").write_text(json.dumps(dict(self.sidecar, cloud=False)))
+        env = {"DD_LAUNCH_DIR": str(self.tmp / "launch"), "STEAM_COMPAT_DATA_PATH": ""}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.dict(S, {"client_wanted": lambda: False,
+                                    "provision_prefix": lambda compat_data: calls.append("prefix") or "",
+                                    "ask": lambda channel, request, timeout=0, claim=False: calls.append(request["op"]) or {"ok": True, "code": True}}):
+            self.assertEqual(0, S["main"]([str(self.folder / ".droiddeck-launch.bat")]))
+        self.assertEqual(["prefix", "epic-code"], calls)
 
     def test_epic_code_waits_for_a_claimed_answer(self):
         claims = {}

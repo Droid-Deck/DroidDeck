@@ -57,6 +57,9 @@
 #define ZR_PTRACE_SETOPTIONS 0x4200
 #define ZR_PTRACE_O_EXITKILL (1 << 20)
 #define ZR_SPILL_CHUNK (8UL << 20)
+#define ZR_READERS 3
+#define ZR_READ_CHUNK (4UL << 20)
+#define ZR_READ_IOV 64
 #define ZR_SPILL_RUNS ((16UL << 20) / sizeof(struct zr_run))
 #define ZR_SPILL_TIDS 8192
 #define ZR_PARK_MS 3000
@@ -230,7 +233,8 @@ static unsigned long zr_visits;
 static struct zr_run {
   unsigned long addr, len, off, writable;
 } *zr_runs;
-static char *zr_bounce;
+static char *zr_bounce;  // followed by the readers' stacks
+#define ZR_BOUNCE (ZR_SPILL_CHUNK + ZR_READERS * ZR_STACK)
 static unsigned long zr_run_count;
 static long zr_owner;
 static long zr_reaper;
@@ -963,31 +967,109 @@ static long zr_io(long call, int fd, unsigned long addr, unsigned long len, unsi
   return 0;
 }
 
+static struct {
+  int fd, direct, active, failed;
+  unsigned long next, total;
+} zr_job;
+
+static int zr_readv(struct iovec *iov, int count, unsigned long off) {
+  while (count > 0) {
+    long n = zr_sys(SYS_preadv, zr_job.fd, iov, count, off);
+    if (n == -EINTR) continue;
+    if (n == -EINVAL && __atomic_load_n(&zr_job.direct, __ATOMIC_ACQUIRE)) {
+      long flags = zr_sys(SYS_fcntl, zr_job.fd, F_GETFL);
+      if (flags < 0 || zr_sys(SYS_fcntl, zr_job.fd, F_SETFL, flags & ~O_DIRECT) < 0) return -1;
+      __atomic_store_n(&zr_job.direct, 0, __ATOMIC_RELEASE);
+      continue;
+    }
+    if (n <= 0) return -1;
+    zr_sys(SYS_fadvise64, zr_job.fd, off, n, 4);
+    off += (unsigned long)n;
+    for (; count > 0 && (unsigned long)n >= iov->iov_len; iov++, count--) n -= (long)iov->iov_len;
+    if (count > 0) {
+      iov->iov_base = (char *)iov->iov_base + n;
+      iov->iov_len -= (unsigned long)n;
+    }
+  }
+  return 0;
+}
+
+// Each reader takes the next chunk of the file and reads it straight into the pages it came from, so that one
+// reader's page faults overlap another's wait for storage.
+static void zr_read_part(void) {
+  struct iovec iov[ZR_READ_IOV];
+  while (!__atomic_load_n(&zr_job.failed, __ATOMIC_ACQUIRE)) {
+    unsigned long at = __atomic_fetch_add(&zr_job.next, ZR_READ_CHUNK, __ATOMIC_ACQ_REL);
+    if (at >= zr_job.total) return;
+    unsigned long end = zr_job.total - at > ZR_READ_CHUNK ? at + ZR_READ_CHUNK : zr_job.total;
+    unsigned long i = 0, last = zr_run_count;
+    while (i < last) {
+      unsigned long mid = (i + last) / 2;
+      if (zr_runs[mid].off + zr_runs[mid].len <= at) i = mid + 1;
+      else last = mid;
+    }
+    for (unsigned long pos = at; pos < end;) {
+      unsigned long from = pos;
+      int count = 0;
+      while (count < ZR_READ_IOV && pos < end && zr_runs[i].writable) {
+        const struct zr_run *run = &zr_runs[i];
+        unsigned long to = run->off + run->len < end ? run->off + run->len : end;
+        iov[count].iov_base = (void *)(run->addr + (pos - run->off));
+        iov[count++].iov_len = to - pos;
+        pos = to;
+        if (to == run->off + run->len) i++;
+      }
+      if (count > 0) {
+        if (zr_readv(iov, count, from) < 0) __atomic_store_n(&zr_job.failed, 1, __ATOMIC_RELEASE);
+      } else {
+        // Not writable in place: left for zr_restore_runs.
+        pos = zr_runs[i].off + zr_runs[i].len;
+        i++;
+      }
+    }
+  }
+}
+
 // The runs are in the file in order and without gaps, so it is read in whole chunks, which storage serves many times
 // faster than each run on its own. Pages that cannot be written in place go back through /proc/<pid>/mem, which the
 // tracer may write.
 static int zr_restore_runs(int fd, int mem, int *direct) {
-  unsigned long total = zr_run_count ? zr_runs[zr_run_count - 1].off + zr_runs[zr_run_count - 1].len : 0;
-  for (unsigned long at = 0, i = 0; at < total; at += ZR_SPILL_CHUNK) {
-    unsigned long step = total - at > ZR_SPILL_CHUNK ? ZR_SPILL_CHUNK : total - at;
-    if (zr_io(SYS_pread64, fd, (unsigned long)zr_bounce, step, at, direct) < 0) return -1;
-    for (; i < zr_run_count && zr_runs[i].off < at + step; i++) {
-      const struct zr_run *run = &zr_runs[i];
-      unsigned long from = run->off > at ? run->off : at;
-      unsigned long to = run->off + run->len < at + step ? run->off + run->len : at + step;
-      unsigned long addr = run->addr + (from - run->off);
-      if (run->writable) {
-        memcpy((void *)addr, zr_bounce + (from - at), to - from);
-      } else {
-        for (unsigned long put = 0; put < to - from;) {
-          long n = mem < 0 ? -1 : zr_sys(SYS_pwrite64, mem, zr_bounce + (from - at) + put, to - from - put, addr + put);
-          if (n == -EINTR) continue;
-          if (n <= 0) return -1;
-          put += (unsigned long)n;
-        }
+  zr_job.fd = fd;
+  zr_job.direct = *direct;
+  zr_job.failed = 0;
+  zr_job.next = 0;
+  zr_job.total = zr_run_count ? zr_runs[zr_run_count - 1].off + zr_runs[zr_run_count - 1].len : 0;
+  __atomic_store_n(&zr_job.active, 1, __ATOMIC_RELEASE);
+  long readers[ZR_READERS];
+  for (int i = 0; i < ZR_READERS; i++)
+    readers[i] = zr_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SYSVSEM,
+                          zr_bounce + ZR_SPILL_CHUNK + (i + 1) * ZR_STACK, NULL, NULL, NULL);
+  zr_read_part();
+  for (int i = 0; i < ZR_READERS; i++) {
+    int status = 0;
+    long got = 0;
+    if (readers[i] <= 0) continue;
+    while ((got = zr_sys(SYS_wait4, readers[i], &status, __WALL, NULL)) == -EINTR) {
+    }
+    // A reader that was killed left its chunk unread.
+    if (got != readers[i] || status != 0) zr_job.failed = 1;
+  }
+  __atomic_store_n(&zr_job.active, 0, __ATOMIC_RELEASE);
+  *direct = zr_job.direct;
+  if (zr_job.failed) return -1;
+  for (unsigned long i = 0; i < zr_run_count; i++) {
+    const struct zr_run *run = &zr_runs[i];
+    if (run->writable) continue;
+    for (unsigned long done = 0; done < run->len;) {
+      unsigned long step = run->len - done > ZR_SPILL_CHUNK ? ZR_SPILL_CHUNK : run->len - done;
+      if (zr_io(SYS_pread64, fd, (unsigned long)zr_bounce, step, run->off + done, direct) < 0) return -1;
+      for (unsigned long put = 0; put < step;) {
+        long n = mem < 0 ? -1 : zr_sys(SYS_pwrite64, mem, zr_bounce + put, step - put, run->addr + done + put);
+        if (n == -EINTR) continue;
+        if (n <= 0) return -1;
+        put += (unsigned long)n;
       }
-      // The rest of it is in the next chunk.
-      if (to < run->off + run->len) break;
+      done += step;
     }
   }
   return 0;
@@ -1092,6 +1174,36 @@ static int zr_resumed(void) {
   return digits > 0 && count != zr_baseline;
 }
 
+// Watched rather than polled for, so that the read back starts as soon as the resume count is written.
+static int zr_watch_resume(void) {
+  char dir[sizeof(zr_resume)];
+  size_t n = 0;
+  for (size_t i = 0; zr_resume[i]; i++) {
+    dir[i] = zr_resume[i];
+    if (zr_resume[i] == '/') n = i;
+  }
+  dir[n] = 0;
+  int watch = (int)zr_sys(SYS_inotify_init1, O_NONBLOCK | O_CLOEXEC);
+  if (watch >= 0 && zr_sys(SYS_inotify_add_watch, watch, dir, 0x88 /* IN_CLOSE_WRITE | IN_MOVED_TO */) < 0) {
+    zr_sys(SYS_close, watch);
+    watch = -1;
+  }
+  return watch;
+}
+
+// The resume count is looked at again when the folder changes, and each second for a lost owner.
+static void zr_wait_resume(int watch, int *idle) {
+  if (watch < 0) {
+    zr_nap(idle, 0, ZR_RESUME_POLL_MS);
+    return;
+  }
+  struct { int fd; short events, revents; } wait = {watch, 1 /* POLLIN */, 0};
+  struct { long sec, nsec; } time = {1, 0};
+  if (zr_sys(SYS_ppoll, &wait, 1, &time, NULL, 0) > 0)
+    while (zr_sys(SYS_read, watch, zr_maps, sizeof(zr_maps)) > 0) {
+    }
+}
+
 // Runs in a process that shares the owner's memory, so it keeps running while every owner thread is stopped.
 // Once pages are dropped, the owner must not outlive a helper that ends without detaching: the kernel kills
 // every thread still traced when its tracer exits. Only a stopped tracee takes options, which all are here.
@@ -1123,14 +1235,16 @@ static void zr_helper(void) {
   // nothing written (a full volume): the owner pages out to zram instead and acknowledges that
   if (spilled > 0) {
     zr_answer_to(zr_spill_by_session, (long)(spilled / 1024), ".ack.");
+    int watch = zr_watch_resume();
     while (!zr_resumed()) {
       // reparented: the owner is gone and there is nothing to read back into
       if (zr_sys(SYS_getppid) != zr_owner) {
         zr_sys(SYS_close, fd);
         return;
       }
-      zr_nap(&idle, 0, ZR_RESUME_POLL_MS);
+      zr_wait_resume(watch, &idle);
     }
+    if (watch >= 0) zr_sys(SYS_close, watch);
     char path[48] = "/proc/";
     size_t n = 6 + zr_digits(path + 6, zr_owner);
     for (const char *p = "/mem"; *p; p++) path[n++] = *p;
@@ -1158,7 +1272,7 @@ static void zr_helper(void) {
 static int zr_spill(void) {
   if (zr_runs == NULL) zr_runs = zr_area(ZR_SPILL_RUNS * sizeof(struct zr_run));
   if (zr_helper_stack == NULL) zr_helper_stack = zr_area(ZR_STACK);
-  if (zr_bounce == NULL) zr_bounce = zr_area(ZR_SPILL_CHUNK);
+  if (zr_bounce == NULL) zr_bounce = zr_area(ZR_BOUNCE);
   if (zr_runs == NULL || zr_helper_stack == NULL || zr_bounce == NULL) return 0;
   zr_baseline = zr_request_arg;
   zr_spill_by_session = zr_by_session;
@@ -1195,7 +1309,7 @@ static void zr_move(void) {
       {(unsigned long)zr_stack, (unsigned long)zr_stack + ZR_STACK},
       {(unsigned long)zr_helper_stack, (unsigned long)zr_helper_stack + ZR_STACK},
       {(unsigned long)zr_runs, zr_runs ? (unsigned long)(zr_runs + ZR_SPILL_RUNS) : 0},
-      {(unsigned long)zr_bounce, zr_bounce ? (unsigned long)zr_bounce + ZR_SPILL_CHUNK : 0},
+      {(unsigned long)zr_bounce, zr_bounce ? (unsigned long)zr_bounce + ZR_BOUNCE : 0},
   };
   for (int i = 0; i < DD_MOVE_OWN; i++) dd_spill.own[i][0] = own[i][0], dd_spill.own[i][1] = own[i][1];
   zr_tool = tool;
@@ -1266,6 +1380,12 @@ void zr_thread(void) {
 #if defined(__aarch64__) || defined(__x86_64__)
   long owner = __atomic_load_n(&zr_owner, __ATOMIC_ACQUIRE);
   if (owner != 0 && zr_sys(SYS_getpid) != owner) {
+#if defined(__aarch64__)
+    if (__atomic_load_n(&zr_job.active, __ATOMIC_ACQUIRE)) {
+      zr_read_part();
+      return;
+    }
+#endif
     if (zr_tool != 0) zr_mover();
 #if defined(__aarch64__)
     else zr_helper();
