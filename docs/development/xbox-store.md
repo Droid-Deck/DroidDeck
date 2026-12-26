@@ -57,10 +57,12 @@ does not run UWP titles in a packaged-app host.
    fresh licensed streaming and the existing download queue. Interrupted updates
    remain resumable; do not judge an interrupted package as a complete install.
 8. If you own related PC DLC, open Manage content. Only licensed, unambiguous
-   MSIXVC content associated with this game's package family is offered. Install
-   it, then relaunch and check that the game recognizes it. An account with no
-   such content should get an empty-content message. Base-game uninstall also
-   removes its managed content.
+   MSIXVC content associated with this game's package family is offered, whether
+   the game's manifest names it or only the catalogue lists it as its add-on. An
+   add-on without a package of its own is not listed. Install it, then relaunch
+   and check that the game recognizes it. An account with no such content should
+   get an empty-content message. Base-game uninstall also removes its managed
+   content.
 9. Stop a game and launch it again. A delayed release from the first launch must
    not clear the second launch's activity. Suspend/resume while playing; the
    launch lease should survive suspension. Stop the session during preparation

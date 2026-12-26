@@ -34,7 +34,7 @@ internal class XboxInstaller(
         val content = !item.extra["baseId"].isNullOrBlank()
         if (content) {
             check(!XboxRuntime.isActive(item.extra["baseId"].orEmpty())) { "Close the base game before changing Xbox content." }
-            check(item.id in XboxManifest.read(XboxContent.base(app, item).folder).related) { "This content is not related to the base game." }
+            check(XboxContent.belongs(item, XboxManifest.read(XboxContent.base(app, item).folder))) { "This content is not related to the base game." }
             val base = XboxContent.base(app, item)
             require(folder.canonicalPath == base.folder.canonicalPath + "/.xbox-content/${item.id}")
             val installed = File(folder, ".droiddeck-content.json")
