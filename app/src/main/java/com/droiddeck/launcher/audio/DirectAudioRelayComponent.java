@@ -26,6 +26,7 @@ public class DirectAudioRelayComponent extends SessionPart {
     private final File micControl;
     private final File outputControl;
     public java.util.function.Consumer<Boolean> onMicEnabled;
+    public java.util.function.Consumer<String> onOutputLine;
 
     public DirectAudioRelayComponent(File socketPath, File micFifoPath) {
         this.socketPath = socketPath;
@@ -101,6 +102,7 @@ public class DirectAudioRelayComponent extends SessionPart {
                 app().getFilesDir(), null,
                 line -> {
                     if (helperLog == null || helperLog.line(line)) Log.i(TAG, line);
+                    if (onOutputLine != null) onOutputLine.accept(line);
                     trackOutput(line);
                     if (withMic) trackMic(line);
                 });
